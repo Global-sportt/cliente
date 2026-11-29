@@ -2,14 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { getAuthProviders, startGoogleOAuth } from '../api/client';
 
 export function GoogleButton({ label }: { label?: string }) {
-  const { data } = useQuery({
+  const { data, isPending, isError } = useQuery({
     queryKey: ['auth-providers'],
     queryFn: getAuthProviders,
     staleTime: 5 * 60 * 1000,
     retry: 0,
   });
 
-  if (!data?.google) return null;
+  if (isPending || (!isError && !data?.google)) return null;
 
   return (
     <button
