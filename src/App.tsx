@@ -14,6 +14,7 @@ import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { CalendarPage } from './pages/dashboard/CalendarPage';
 import { CourtsPage } from './pages/dashboard/CourtsPage';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
+import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
 import { ReservationsPage } from './pages/dashboard/ReservationsPage';
 import { SettingsPage } from './pages/dashboard/SettingsPage';
@@ -39,6 +40,7 @@ export default function App() {
             <Route path="/panel/calendario" element={<CalendarPage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />
             <Route path="/panel/configuracion" element={<SettingsPage />} />
+            <Route path="/panel/contrasenas" element={<PasswordsPage />} />
           </Route>
         </Route>
       </Route>

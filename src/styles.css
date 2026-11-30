@@ -2817,7 +2817,8 @@ h3 {
   font-weight: 700;
 }
 
-.dash-settings input {
+.dash-settings input,
+.dash-password-search input {
   min-height: 46px;
   padding: 0 12px;
   border: 1.5px solid #d5e2ef;
@@ -2826,6 +2827,94 @@ h3 {
   color: var(--ink);
   font: inherit;
   font-weight: 600;
+}
+
+.dash-password-search {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  color: var(--blue-deep);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dash-password-list {
+  display: grid;
+  gap: 6px;
+  max-height: 420px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.dash-password-user {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash-password-user.is-on {
+  border-color: var(--blue-deep);
+  background: #f4f7fb;
+}
+
+.dash-password-user strong,
+.dash-password-user small {
+  display: block;
+}
+
+.dash-password-user strong {
+  color: var(--blue-deep);
+}
+
+.dash-password-user small,
+.dash-password-user em {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+
+.dash-settings h2 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 20px;
+}
+
+.dash-settings > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.dash-password-done {
+  margin: 0;
+  color: #217a0d;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.dash-settings button.dash-lime {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.dash-settings button.dash-lime:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 @media (max-width: 1100px) {
