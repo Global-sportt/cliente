@@ -2784,14 +2784,55 @@ h3 {
   text-align: center;
 }
 
-.dash-calendar-grid span {
+.dash-calendar-grid span,
+.dash-calendar-grid button {
   display: grid;
   min-height: 64px;
   place-items: center;
+  border: 0;
   border-radius: 12px;
   background: #f4f7fb;
   color: var(--blue-deep);
+  font: inherit;
   font-weight: 700;
+}
+
+.dash-calendar-grid button {
+  cursor: pointer;
+}
+
+.dash-calendar-grid button.is-selected {
+  background: #082b55;
+  color: #fff;
+}
+
+.dash-calendar-grid button.is-today:not(.is-selected) {
+  outline: 2px solid #19a8e0;
+  outline-offset: -2px;
+}
+
+.dash-calendar-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.dash-calendar-nav button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1.5px solid #d5e2ef;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--blue-deep);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dash-calendar-nav strong {
+  color: var(--blue-deep);
 }
 
 .dash-calendar-grid span:empty {
@@ -2817,7 +2858,8 @@ h3 {
   font-weight: 700;
 }
 
-.dash-settings input {
+.dash-settings input,
+.dash-password-search input {
   min-height: 46px;
   padding: 0 12px;
   border: 1.5px solid #d5e2ef;
@@ -2826,6 +2868,253 @@ h3 {
   color: var(--ink);
   font: inherit;
   font-weight: 600;
+}
+
+.dash-password-search {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  color: var(--blue-deep);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dash-password-list {
+  display: grid;
+  gap: 6px;
+  max-height: 420px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.dash-password-user {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash-password-user.is-on {
+  border-color: var(--blue-deep);
+  background: #f4f7fb;
+}
+
+.dash-password-user strong,
+.dash-password-user small {
+  display: block;
+}
+
+.dash-password-user strong {
+  color: var(--blue-deep);
+}
+
+.dash-password-user small,
+.dash-password-user em {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+
+.dash-settings h2 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 20px;
+}
+
+.dash-settings > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.dash-password-done {
+  margin: 0;
+  color: #217a0d;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.dash-settings button.dash-lime {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.dash-settings button.dash-lime:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.dash-venue-switch {
+  display: grid;
+  gap: 4px;
+  min-width: 180px;
+  color: var(--blue-deep);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dash-venue-switch select,
+.dash-create label.dash-field input {
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+}
+
+.dash-venue-switch select {
+  padding: 0 10px;
+  border: 1.5px solid #d5e2ef;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.dash-create label.dash-field {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dash-slots {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.dash-slots button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1.5px solid #d5e2ef;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dash-slots button.is-on {
+  border-color: #082b55;
+  background: #f4f7fb;
+}
+
+.dash-slots small {
+  color: #6d829b;
+}
+
+.dash-form-error,
+.dash-form-ok {
+  position: relative;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.dash-form-error {
+  color: #b42318;
+}
+
+.dash-form-ok {
+  color: #217a0d;
+}
+
+.dash-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.dash-status-actions button,
+.dash-closes .dash-card-head button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1.5px solid #d5e2ef;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--blue-deep);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dash-status-actions button:disabled,
+.dash-closes .dash-card-head button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.dash-agenda {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.dash-agenda h3,
+.dash-agenda-total {
+  margin: 0 0 8px;
+  color: var(--blue-deep);
+}
+
+.dash-closes,
+.dash-page > .dash-card + .dash-card {
+  margin-top: 16px;
+}
+
+.dash-closes > p,
+.dash-page .dash-card > p {
+  margin: 0 0 12px;
+  color: #6d829b;
+  font-size: 14px;
+}
+
+.dash-close-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-close-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid #e6eef6;
+}
+
+.dash-close-list strong {
+  color: var(--blue-deep);
+}
+
+.dash-close-list span,
+.dash-close-list em {
+  color: #6d829b;
+  font-style: normal;
+  font-size: 13px;
 }
 
 @media (max-width: 1100px) {

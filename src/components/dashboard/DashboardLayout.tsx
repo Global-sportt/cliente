@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
+import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { SampleBadge } from './SampleBadge';
 import { previewNotifications } from '../../dashboard/model';
 
@@ -23,6 +24,7 @@ function initials(name: string, email: string): string {
 
 export function DashboardLayout() {
   const { user, logout } = useAuth();
+  const { isMaster } = useMasterAccess();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
@@ -73,6 +75,16 @@ export function DashboardLayout() {
               {item.label}
             </NavLink>
           ))}
+          {isMaster && (
+            <NavLink
+              to="/panel/contrasenas"
+              className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
+              onClick={() => setNavOpen(false)}
+            >
+              <NavIcon name="key" />
+              Contraseñas
+            </NavLink>
+          )}
         </nav>
         <button className="dash-link dash-logout" type="button" onClick={() => void signOut()} disabled={leaving}>
           <NavIcon name="logout" />
@@ -207,6 +219,14 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <circle cx="12" cy="12" r="3" />
         <path d="M12 3.5v2.2M12 18.3v2.2M4.8 6.2l1.6 1.6M17.6 16.2l1.6 1.6M3.5 12h2.2M18.3 12h2.2M4.8 17.8l1.6-1.6M17.6 7.8l1.6-1.6" />
+      </svg>
+    );
+  }
+  if (name === 'key') {
+    return (
+      <svg {...common}>
+        <circle cx="8" cy="14" r="3.2" />
+        <path d="M11 14h9l-2 2M16 14l2-2" />
       </svg>
     );
   }

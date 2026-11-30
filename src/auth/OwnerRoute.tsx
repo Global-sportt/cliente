@@ -1,11 +1,13 @@
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useOwnerCourts } from '../dashboard/useOwnerCourts';
+import { useMasterAccess } from '../dashboard/useMasterAccess';
 
 export function OwnerRoute() {
   const location = useLocation();
   const { pendingEstablishments, establishmentsError, establishmentsStatus, canManage } = useOwnerCourts();
+  const master = useMasterAccess();
 
-  if (pendingEstablishments) {
+  if (pendingEstablishments || (!canManage && master.checking)) {
     return (
       <div className="page-loader" role="status" aria-live="polite">
         <span className="spinner" aria-hidden="true" />
@@ -24,7 +26,7 @@ export function OwnerRoute() {
     );
   }
 
-  if (establishmentsError || !canManage) {
+  if (!master.isMaster && (establishmentsError || !canManage)) {
     return <NoVenues failed={establishmentsError} />;
   }
 

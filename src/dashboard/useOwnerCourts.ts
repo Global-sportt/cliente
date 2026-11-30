@@ -8,7 +8,7 @@ import {
   type SpaceSummary,
 } from '../api/establishments';
 import { useAuth } from '../auth/AuthProvider';
-import { courtPhotoSrc, type CourtItem } from './model';
+import { courtPhotoSrc, type CourtItem, type SportKind } from './model';
 
 const MANAGER_GROUPS = ['owner', 'staff'] as const;
 
@@ -18,13 +18,23 @@ function isManager(membership: MyEstablishment): boolean {
   return MANAGER_GROUPS.some((group) => membership.groups.includes(group));
 }
 
+function sportKind(sport: string | null): SportKind {
+  const value = (sport ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (value.includes('fut')) return 'futbol';
+  if (value.includes('ten')) return 'tenis';
+  if (value.includes('bas')) return 'basquet';
+  return 'padel';
+}
+
 function toCourt(space: SpaceSummary, establishmentId: string): CourtItem {
   return {
     id: space.id,
+    establishmentId,
     name: space.name,
     status: space.status === 'active' ? 'active' : 'inactive',
     image: courtPhotoSrc(),
     href: `/panel/${establishmentId}/espacios`,
+    sport: sportKind(space.sport),
   };
 }
 

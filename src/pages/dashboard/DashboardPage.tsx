@@ -1,62 +1,129 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import type { BookingStatus } from '../../api/venue';
+import { updateBookingStatus, venueKeys } from '../../api/venue';
+import { apiMessage } from '../../api/establishments';
 import { ReservationChart } from '../../components/dashboard/ReservationChart';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
-import { SampleBadge } from '../../components/dashboard/SampleBadge';
+import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
+import {
+  chartFromBookings,
+  monthSummary,
+  toBookingView,
+  type BookingView,
+} from '../../dashboard/bookingView';
 import {
   formatCount,
-  formatMoney,
-  previewReservations,
-  previewStats,
+  formatMinor,
+  type ChartPoint,
+  type ChartRange,
   type CourtItem,
-  type ReservationItem,
   type SportKind,
 } from '../../dashboard/model';
-import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
+import { useVenueData } from '../../dashboard/useVenueData';
+
+const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
 
 export function DashboardPage() {
-  const { courts, courtCount, courtsStatus } = useOwnerCourts();
-  const [selected, setSelected] = useState<ReservationItem | null>(null);
-  const courtValue = courtsStatus === 'ready' ? formatCount(courtCount) : courtsStatus === 'error' ? '—' : '…';
+  const data = useVenueData();
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = useState<BookingView | null>(null);
+  const courtValue = data.courtsStatus === 'ready'
+    ? formatCount(data.courtCount)
+    : data.courtsStatus === 'error'
+      ? '—'
+      : '…';
+
+  const month = data.timeZone && data.today && data.bookings.data
+    ? monthSummary(data.bookings.data, data.timeZone, data.today)
+    : null;
+  const series = data.timeZone && data.today && data.bookings.data
+    ? chartFromBookings(data.bookings.data, data.timeZone, data.today)
+    : EMPTY_SERIES;
+  const customers = data.customers.data;
+  const customerValue = !data.establishmentId
+    ? '—'
+    : data.customers.isPending
+      ? '…'
+      : data.customers.isError
+        ? '—'
+        : customers && customers.length >= 100
+          ? '100+'
+          : formatCount(customers?.length ?? 0);
+
+  const views = useMemo(() => {
+    if (!data.timeZone || !data.bookings.data) return [];
+    return [...data.bookings.data]
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .slice(0, 4)
+      .map((booking) =>
+        toBookingView(
+          booking,
+          data.timeZone!,
+          data.courts,
+          data.customers.data ?? [],
+          data.memberships.data ?? [],
+          formatMinor(booking.totalMinor),
+        ),
+      );
+  }, [data.bookings.data, data.courts, data.customers.data, data.memberships.data, data.timeZone]);
+
+  const statusChange = useMutation({
+    mutationFn: (input: { id: string; status: BookingStatus }) =>
+      updateBookingStatus(data.establishmentId!, input.id, input.status),
+    onSuccess: async (booking) => {
+      await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId!) });
+      if (!data.timeZone) return;
+      setSelected(
+        toBookingView(
+          booking,
+          data.timeZone,
+          data.courts,
+          data.customers.data ?? [],
+          data.memberships.data ?? [],
+          formatMinor(booking.totalMinor),
+        ),
+      );
+    },
+  });
 
   return (
     <div className="dash-home">
+      <div className="dash-page-head">
+        <div>
+          <h2>Dashboard</h2>
+          <p>{data.venue ? data.venue.name : 'Sede activa del panel.'}</p>
+        </div>
+        <VenueSwitch />
+      </div>
       <section className="dash-stats" aria-label="Resumen">
-        <Stat
-          to="/panel/canchas"
-          icon="courts"
-          value={courtValue}
-          label="Canchas registradas"
-        />
+        <Stat to="/panel/canchas" icon="courts" value={courtValue} label="Canchas registradas" />
         <Stat
           to="/panel/reservas"
           icon="calendar"
-          value={formatCount(previewStats.reservations)}
+          value={statValue(data.establishmentId, data.bookings.isPending || !month, data.bookings.isError, month ? formatCount(month.reservations) : '0')}
           label="Reservas este mes"
-          sample
         />
         <Stat
           to="/panel/reportes"
           icon="wallet"
-          value={formatMoney(previewStats.incomeMinor)}
-          label="Ingresos este mes"
-          sample
+          value={statValue(data.establishmentId, data.bookings.isPending || !month, data.bookings.isError, month ? formatMinor(month.income) : formatMinor(0))}
+          label="Ingresos del mes"
         />
-        <Stat
-          to="/panel/reportes"
-          icon="people"
-          value={formatCount(previewStats.clients)}
-          label="Clientes activos"
-          sample
-        />
+        <Stat to="/panel/reportes" icon="people" value={customerValue} label="Clientes con reservas" />
       </section>
 
       <div className="dash-split">
-        <ReservationChart />
+        <ReservationChart
+          series={series}
+          pending={Boolean(data.establishmentId) && (data.bookings.isPending || data.detail.isPending)}
+          error={data.bookings.isError ? apiMessage(data.bookings.error) : null}
+        />
         <Link className="dash-card dash-create dash-create-link" to="/panel/reservas">
           <div className="dash-create-art" aria-hidden="true" />
           <h2 id="create-title">Crear Reserva</h2>
-          <p>Elige la cancha y los horarios desde Reservas.</p>
+          <p>Elige la cancha y una franja libre desde Reservas.</p>
           <span className="dash-lime">
             <CalendarPlus /> Ir a reservas
           </span>
@@ -72,63 +139,59 @@ export function DashboardPage() {
             <Link to="/panel/canchas">Ver todas</Link>
           </div>
           <div className="dash-courts">
-            <CourtCards courts={courts} status={courtsStatus} />
+            <CourtCards courts={data.courts} status={data.courtsStatus} />
           </div>
         </section>
 
         <section className="dash-card" aria-labelledby="latest-title">
           <div className="dash-card-head">
             <h2 id="latest-title">Últimas Reservas</h2>
-            <span className="dash-card-tools">
-              <SampleBadge />
-              <Link to="/panel/reservas">Ver todas</Link>
-            </span>
+            <Link to="/panel/reservas">Ver todas</Link>
           </div>
+          {data.bookings.isPending && data.establishmentId && <p className="dash-empty">Cargando reservas…</p>}
+          {data.bookings.isError && <p className="dash-empty">{apiMessage(data.bookings.error)}</p>}
+          {data.bookings.isSuccess && views.length === 0 && (
+            <p className="dash-empty">Todavía no hay reservas en esta sede.</p>
+          )}
           <ul className="dash-bookings">
-            {previewReservations.map((reservation) => (
+            {views.map((reservation) => (
               <BookingRow
                 key={reservation.id}
                 reservation={reservation}
-                onOpen={() => setSelected(reservation)}
+                onOpen={() => {
+                  statusChange.reset();
+                  setSelected(reservation);
+                }}
               />
             ))}
           </ul>
         </section>
       </div>
-      <ReservationDetail reservation={selected} onClose={() => setSelected(null)} />
+      <ReservationDetail
+        reservation={selected}
+        onClose={() => setSelected(null)}
+        onStatus={
+          data.establishmentId && selected
+            ? (status) => statusChange.mutate({ id: selected.id, status })
+            : undefined
+        }
+        statusPending={statusChange.isPending}
+        statusError={statusChange.isError ? apiMessage(statusChange.error) : null}
+      />
     </div>
   );
 }
 
-function Stat({
-  to,
-  icon,
-  value,
-  label,
-  sample = false,
-}: {
-  to: string;
-  icon: 'courts' | 'calendar' | 'wallet' | 'people';
-  value: string;
-  label: string;
-  sample?: boolean;
-}) {
-  return (
-    <Link className="dash-stat" to={to}>
-      <span className={`dash-stat-icon dash-stat-${icon}`} aria-hidden="true">
-        {icon === 'courts' && <CourtGlyph />}
-        {icon === 'calendar' && <CalendarPlus />}
-        {icon === 'wallet' && <WalletGlyph />}
-        {icon === 'people' && <PeopleGlyph />}
-      </span>
-      <span>
-        {sample && <SampleBadge />}
-        <strong>{value}</strong>
-        <small>{label}</small>
-      </span>
-      <Chevron />
-    </Link>
-  );
+function statValue(
+  establishmentId: string | null,
+  pending: boolean,
+  failed: boolean,
+  value: string,
+): string {
+  if (!establishmentId) return '—';
+  if (pending) return '…';
+  if (failed) return '—';
+  return value;
 }
 
 function CourtCards({
@@ -168,9 +231,13 @@ function BookingRow({
   reservation,
   onOpen,
 }: {
-  reservation: ReservationItem;
+  reservation: BookingView;
   onOpen: () => void;
 }) {
+  const settled =
+    reservation.status === 'confirmed' ||
+    reservation.status === 'checked_in' ||
+    reservation.status === 'completed';
   return (
     <li>
       <button type="button" className="dash-booking" onClick={onOpen}>
@@ -179,9 +246,7 @@ function BookingRow({
           <strong>{reservation.court}</strong>
           <small>{reservation.when}</small>
         </span>
-        <em className={reservation.status === 'confirmed' ? 'is-ok' : 'is-pending'}>
-          {reservation.status === 'confirmed' ? 'Confirmada' : 'Pendiente'}
-        </em>
+        <em className={settled ? 'is-ok' : 'is-pending'}>{reservation.statusLabel}</em>
       </button>
     </li>
   );
@@ -189,6 +254,34 @@ function BookingRow({
 
 function SportMark({ sport }: { sport: SportKind }) {
   return <span className={`dash-sport dash-sport-${sport}`} aria-hidden="true" />;
+}
+
+function Stat({
+  to,
+  icon,
+  value,
+  label,
+}: {
+  to: string;
+  icon: 'courts' | 'calendar' | 'wallet' | 'people';
+  value: string;
+  label: string;
+}) {
+  return (
+    <Link className="dash-stat" to={to}>
+      <span className={`dash-stat-icon dash-stat-${icon}`} aria-hidden="true">
+        {icon === 'courts' && <CourtGlyph />}
+        {icon === 'calendar' && <CalendarPlus />}
+        {icon === 'wallet' && <WalletGlyph />}
+        {icon === 'people' && <PeopleGlyph />}
+      </span>
+      <span>
+        <strong>{value}</strong>
+        <small>{label}</small>
+      </span>
+      <Chevron />
+    </Link>
+  );
 }
 
 function Chevron() {
