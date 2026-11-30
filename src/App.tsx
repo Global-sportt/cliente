@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router-dom';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
+import { CollectionsPage } from './pages/CollectionsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
@@ -35,6 +36,9 @@ export default function App() {
           element={<PermissionRoute permission="establishment:read" />}
         >
           <Route path="espacios" element={<SpacesPage />} />
+          <Route element={<PermissionRoute permission="report:read" />}>
+            <Route path="recaudo" element={<CollectionsPage />} />
+          </Route>
         </Route>
       </Route>
 
