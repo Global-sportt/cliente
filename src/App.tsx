@@ -1,5 +1,5 @@
 import { Route, Routes } from 'react-router-dom';
-import { ProtectedRoute } from './auth/ProtectedRoute';
+import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { HomePage } from './pages/HomePage';
@@ -22,12 +22,20 @@ export default function App() {
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
       <Route element={<ProtectedRoute />}>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/panel" element={<PanelPage />} />
+        <Route element={<PermissionRoute permission="booking:read" />}>
+          <Route path="/" element={<HomePage />} />
+        </Route>
+
+        <Route element={<PermissionRoute permission="booking:read" />}>
+          <Route path="/panel" element={<PanelPage />} />
+        </Route>
+
         <Route
-          path="/panel/:establishmentId/espacios"
-          element={<SpacesPage />}
-        />
+          path="/panel/:establishmentId"
+          element={<PermissionRoute permission="establishment:read" />}
+        >
+          <Route path="espacios" element={<SpacesPage />} />
+        </Route>
       </Route>
 
       <Route path="*" element={<NotFoundPage />} />
