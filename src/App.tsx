@@ -1,4 +1,5 @@
 import { Route, Routes } from 'react-router-dom';
+import { OwnerRoute } from './auth/OwnerRoute';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
@@ -29,15 +30,17 @@ export default function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route path="/" element={<HomePage />} />
-        <Route element={<DashboardLayout />}>
-          <Route path="/panel" element={<DashboardPage />} />
-          <Route path="/panel/canchas" element={<CourtsPage />} />
-          <Route path="/panel/reservas" element={<ReservationsPage />} />
-          <Route path="/panel/calendario" element={<CalendarPage />} />
-          <Route path="/panel/reportes" element={<ReportsPage />} />
-          <Route path="/panel/configuracion" element={<SettingsPage />} />
-        </Route>
         <Route path="/panel/:establishmentId/espacios" element={<SpacesPage />} />
+        <Route element={<OwnerRoute />}>
+          <Route element={<DashboardLayout />}>
+            <Route path="/panel" element={<DashboardPage />} />
+            <Route path="/panel/canchas" element={<CourtsPage />} />
+            <Route path="/panel/reservas" element={<ReservationsPage />} />
+            <Route path="/panel/calendario" element={<CalendarPage />} />
+            <Route path="/panel/reportes" element={<ReportsPage />} />
+            <Route path="/panel/configuracion" element={<SettingsPage />} />
+          </Route>
+        </Route>
       </Route>
 
       <Route path="*" element={<NotFoundPage />} />

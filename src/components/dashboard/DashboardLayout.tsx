@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
+import { SampleBadge } from './SampleBadge';
 import { previewNotifications } from '../../dashboard/model';
 
 const NAV = [
@@ -90,7 +91,7 @@ export function DashboardLayout() {
             <NavIcon name="menu" />
           </button>
           <div className="dash-welcome">
-            <h1>Bienvenido, Propietario</h1>
+            <h1>Bienvenido, {displayName}</h1>
             <p>Gestiona tus espacios deportivos de forma simple y eficiente</p>
           </div>
           <div className="dash-top-actions">
@@ -98,7 +99,7 @@ export function DashboardLayout() {
               <button
                 className="dash-bell"
                 type="button"
-                aria-label="Notificaciones, 3 sin leer"
+                aria-label="Notificaciones de ejemplo"
                 aria-expanded={alertsOpen}
                 onClick={() => {
                   setAlertsOpen((open) => !open);
@@ -106,10 +107,10 @@ export function DashboardLayout() {
                 }}
               >
                 <NavIcon name="bell" />
-                <span>3</span>
               </button>
               {alertsOpen && (
                 <div className="dash-popover" role="menu">
+                  <SampleBadge />
                   {previewNotifications.map((item) => (
                     <button key={item.id} type="button" role="menuitem" onClick={() => setAlertsOpen(false)}>
                       <strong>{item.title}</strong>

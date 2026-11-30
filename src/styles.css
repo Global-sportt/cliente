@@ -2124,6 +2124,30 @@ h3 {
   font-size: 12px;
 }
 
+.dash-create-link {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  color: inherit;
+  text-decoration: none;
+}
+
+.dash-create-link .dash-lime {
+  margin-top: auto;
+}
+
+.dash-create button.dash-lime {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dash-create button.dash-lime:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .dash-create {
   position: relative;
   overflow: hidden;
@@ -2172,6 +2196,100 @@ h3 {
   font-size: 14px;
 }
 
+.dash-schedule {
+  position: relative;
+  z-index: 2;
+  margin-top: 12px;
+}
+
+.dash-schedule-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1.5px solid #d5e2ef;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash-schedule-trigger svg {
+  flex: none;
+  color: var(--blue);
+}
+
+.dash-schedule.is-open .dash-schedule-trigger {
+  border-color: var(--blue);
+}
+
+.dash-schedule-panel {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1.5px solid #d5e2ef;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.dash-schedule-panel .rdp-root {
+  --rdp-accent-color: #082b55;
+  --rdp-accent-background-color: #e7f4fb;
+  --rdp-today-color: #087cc1;
+  --rdp-day-height: 36px;
+  --rdp-day-width: 36px;
+  --rdp-day_button-height: 34px;
+  --rdp-day_button-width: 34px;
+  --rdp-nav-height: 2.2rem;
+  --rdp-weekday-padding: 0.2rem 0;
+  margin: 0 auto;
+}
+
+.dash-schedule-panel .has-slots .rdp-day_button {
+  box-shadow: inset 0 -3px 0 #76d900;
+}
+
+.dash-schedule-day {
+  margin: 12px 0 8px;
+  color: var(--blue-deep);
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: capitalize;
+}
+
+.dash-schedule-slots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.dash-schedule-slots button {
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid #d5e2ef;
+  border-radius: 10px;
+  background: #f8fbfe;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dash-schedule-slots button.is-on {
+  border-color: #6ed10a;
+  background: #e5f8d8;
+  color: #217a0d;
+}
+
+.dash-schedule-slots button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
 .dash-lime {
   display: flex;
   align-items: center;
@@ -2206,6 +2324,86 @@ h3 {
 
 .dash-courts-page {
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.dash-sample {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 8px;
+  border: 1px solid rgba(138, 90, 0, 0.28);
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.dash-stat .dash-sample,
+.dash-report-stats .dash-sample,
+.dash-popover > .dash-sample {
+  margin-bottom: 6px;
+  color: var(--warning);
+  font-size: 11px;
+}
+
+.dash-card-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dash-popover > .dash-sample {
+  margin: 4px 6px 8px;
+}
+
+.dash-empty {
+  grid-column: 1 / -1;
+  margin: 4px 0;
+  padding: 22px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.dash-gate {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 32px 20px;
+  background: var(--paper);
+}
+
+.dash-gate section {
+  width: min(100%, 440px);
+  padding: 28px 24px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: var(--shadow);
+}
+
+.dash-gate h1 {
+  margin: 0 0 8px;
+  color: var(--blue-deep);
+  font-size: 28px;
+  letter-spacing: -0.03em;
+}
+
+.dash-gate p {
+  margin: 0 0 18px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.dash-gate a {
+  color: var(--blue);
+  font-weight: 800;
+  text-decoration: none;
 }
 
 .dash-court {
@@ -2254,11 +2452,224 @@ h3 {
 }
 
 .dash-bookings li {
+  padding: 0;
+}
+
+.dash-booking {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  padding: 8px 0;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash-booking:hover {
+  background: #f4f7fb;
+}
+
+.dash-modal {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 43, 85, 0.42);
+  animation: dash-modal-in 180ms ease;
+}
+
+.dash-modal-card {
+  width: min(100%, 420px);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 28px 70px -28px rgba(8, 43, 85, 0.5);
+  overflow: hidden;
+  animation: dash-card-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.dash-modal-stage {
+  position: relative;
+  height: 92px;
+  background:
+    linear-gradient(180deg, rgba(183, 242, 58, 0.28), transparent 42%),
+    linear-gradient(180deg, #e7f4fb 0%, #f7fafc 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+.dash-modal-stage::before,
+.dash-modal-stage::after {
+  content: "";
+  position: absolute;
+  left: 28px;
+  right: 28px;
+  height: 1px;
+  background: rgba(8, 43, 85, 0.1);
+}
+
+.dash-modal-stage::before {
+  top: 18px;
+}
+
+.dash-modal-stage::after {
+  bottom: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(8, 43, 85, 0.16);
+}
+
+.dash-ball,
+.dash-ball-shadow {
+  position: absolute;
+  left: 50%;
+}
+
+.dash-ball {
+  bottom: 18px;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  animation: dash-bounce 1.05s cubic-bezier(0.28, 0.84, 0.42, 1) infinite;
+}
+
+.dash-ball svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 0 rgba(8, 43, 85, 0.08));
+}
+
+.dash-ball-shadow {
+  bottom: 14px;
+  width: 22px;
+  height: 6px;
+  margin-left: -11px;
+  border-radius: 50%;
+  background: rgba(8, 43, 85, 0.18);
+  animation: dash-shadow 1.05s ease-in-out infinite;
+}
+
+.dash-modal-body {
+  padding: 18px 18px 16px;
+}
+
+.dash-modal-card header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dash-modal-card header p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dash-modal-card h2 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.dash-modal-card header button {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: #fff;
+  color: var(--blue-deep);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dash-modal-card header button:hover {
+  border-color: var(--line-strong);
+  background: var(--paper);
+}
+
+.dash-modal-body > .dash-pill {
+  margin-top: 12px;
+}
+
+.dash-modal-card dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 14px 0 0;
+}
+
+.dash-modal-card dl div {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+
+.dash-modal-card dl div:nth-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+
+.dash-modal-card dt {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.dash-modal-card dd {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+@keyframes dash-modal-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dash-card-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes dash-bounce {
+  0%, 100% { transform: translateY(0) scaleX(1.08) scaleY(0.9) rotate(-8deg); }
+  16% { transform: translateY(0) scale(1) rotate(-4deg); }
+  50% { transform: translateY(-46px) scaleX(0.94) scaleY(1.06) rotate(14deg); }
+  84% { transform: translateY(0) scale(1) rotate(2deg); }
+}
+
+@keyframes dash-shadow {
+  0%, 100% { transform: scaleX(1); opacity: 0.42; }
+  50% { transform: scaleX(0.45); opacity: 0.14; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-modal,
+  .dash-modal-card,
+  .dash-ball,
+  .dash-ball-shadow {
+    animation: none;
+  }
 }
 
 .dash-bookings strong,

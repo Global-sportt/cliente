@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
 
 export function CourtsPage() {
-  const { courts, venue, venues } = useOwnerCourts();
+  const { courts, courtsStatus, venue, venues } = useOwnerCourts();
 
   return (
     <section className="dash-page">
@@ -28,7 +28,12 @@ export function CourtsPage() {
         </ul>
       )}
       <div className="dash-courts dash-courts-page">
-        {courts.map((court) => {
+        {courtsStatus === 'loading' && <p className="dash-empty">Cargando canchas…</p>}
+        {courtsStatus === 'error' && <p className="dash-empty">No pudimos cargar las canchas.</p>}
+        {courtsStatus === 'ready' && courts.length === 0 && (
+          <p className="dash-empty">Todavía no tienes canchas registradas.</p>
+        )}
+        {courtsStatus === 'ready' && courts.map((court) => {
           const body = (
             <>
               <img src={court.image} alt="" />
