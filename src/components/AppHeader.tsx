@@ -1,4 +1,4 @@
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import logo from '../assets/logo.png';
 
@@ -8,6 +8,7 @@ import logo from '../assets/logo.png';
  */
 export function AppHeader() {
   const { user } = useAuth();
+  const { establishmentId } = useParams();
   const displayName = user?.displayName ?? user?.email ?? '';
 
   return (
@@ -25,6 +26,26 @@ export function AppHeader() {
           >
             Panel
           </NavLink>
+          {establishmentId && (
+            <>
+              <NavLink
+                to={`/panel/${establishmentId}/espacios`}
+                className={({ isActive }) =>
+                  isActive ? 'header-link header-link-active' : 'header-link'
+                }
+              >
+                Espacios
+              </NavLink>
+              <NavLink
+                to={`/panel/${establishmentId}/recaudo`}
+                className={({ isActive }) =>
+                  isActive ? 'header-link header-link-active' : 'header-link'
+                }
+              >
+                Recaudo
+              </NavLink>
+            </>
+          )}
           <Link to="/" className="header-link">
             Mi cuenta
           </Link>

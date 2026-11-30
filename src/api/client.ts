@@ -1,3 +1,8 @@
+import axios, {
+  AxiosError,
+  type AxiosRequestConfig,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import type {
   AuthProviders,
   AuthSession,
@@ -15,6 +20,35 @@ const API_BASE = (
 export const API_BASE_URL = API_BASE;
 
 const CSRF_COOKIE = 'reservas_csrf';
+const CSRF_HEADER = 'X-CSRF-Token';
+const SAFE_METHODS = new Set(['get', 'head', 'options']);
+
+/**
+ * Rutas que no deben intentar renovar la sesión: si fallan con 401/403 el
+ * problema es la credencial que se está enviando, no un access token vencido.
+ */
+const NON_REFRESHABLE_PATHS = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/refresh',
+  '/auth/verify-email',
+  '/auth/password/forgot',
+  '/auth/password/reset',
+  '/auth/csrf',
+  '/auth/providers',
+  '/auth/oauth',
+];
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Desactiva el reintento automático tras un 401. */
+    skipAuthRefresh?: boolean;
+    /** Desactiva el reintento automático tras un CSRF inválido. */
+    skipCsrfRetry?: boolean;
+    _retry?: boolean;
+    _csrfRetried?: boolean;
+  }
+}
 
 let accessToken: string | null = null;
 let refreshPromise: Promise<AuthSession | null> | null = null;
@@ -65,7 +99,7 @@ function clearLocalSession(): void {
   sessionListener?.(null);
 }
 
-function readCookie(name: string): string | undefined {
+export function readCookie(name: string): string | undefined {
   const prefix = `${name}=`;
   for (const part of document.cookie.split(';')) {
     const value = part.trim();
@@ -74,30 +108,6 @@ function readCookie(name: string): string | undefined {
     }
   }
   return undefined;
-}
-
-async function parseProblem(response: Response): Promise<ProblemDetails> {
-  try {
-    const data = (await response.json()) as Partial<ProblemDetails>;
-    if (data && typeof data === 'object') {
-      return {
-        status: data.status ?? response.status,
-        code: data.code ?? defaultCode(response.status),
-        message: data.message ?? 'Ocurrió un error.',
-        details: data.details,
-        trace_id: data.trace_id,
-      };
-    }
-  } catch {
-    // El proxy o el servidor pueden devolver HTML/texto.
-  }
-
-  return {
-    status: response.status,
-    code: defaultCode(response.status),
-    message:
-      response.statusText || 'No pudimos completar la solicitud. Intenta de nuevo.',
-  };
 }
 
 function defaultCode(status: number): string {
@@ -121,104 +131,173 @@ function defaultCode(status: number): string {
   }
 }
 
+function toProblem(data: unknown, status: number, statusText?: string): ProblemDetails {
+  if (data && typeof data === 'object') {
+    const body = data as Partial<ProblemDetails>;
+    return {
+      status: body.status ?? status,
+      code: body.code ?? defaultCode(status),
+      message: body.message ?? 'Ocurrió un error.',
+      details: body.details,
+      trace_id: body.trace_id,
+    };
+  }
+
+  return {
+    status,
+    code: defaultCode(status),
+    message:
+      statusText || 'No pudimos completar la solicitud. Intenta de nuevo.',
+  };
+}
+
+function isRefreshable(path: string): boolean {
+  return !NON_REFRESHABLE_PATHS.some((prefix) => path.startsWith(prefix));
+}
+
+function toHeaderRecord(headers: HeadersInit | undefined): Record<string, string> {
+  const record: Record<string, string> = {};
+  new Headers(headers).forEach((value, key) => {
+    record[key] = value;
+  });
+  return record;
+}
+
+/**
+ * Instancia única del front. Todas las pantallas pasan por aquí: la sesión y
+ * el CSRF viven en los interceptores, no en cada llamada.
+ */
+export const http = axios.create({
+  baseURL: API_BASE,
+  timeout: 30_000,
+  withCredentials: true,
+  headers: { Accept: 'application/json' },
+});
+
+http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  const path = config.url ?? '';
+  const method = (config.method ?? 'get').toLowerCase();
+
+  config.headers.set('Accept', 'application/json');
+
+  if (accessToken && !path.startsWith('/auth/login') && !path.startsWith('/auth/refresh')) {
+    config.headers.set('Authorization', `Bearer ${accessToken}`);
+  }
+
+  if (config.data !== undefined && config.data !== null && !config.headers.has('Content-Type')) {
+    config.headers.set('Content-Type', 'application/json');
+  }
+
+  if (!SAFE_METHODS.has(method)) {
+    const csrf = readCookie(CSRF_COOKIE);
+    if (csrf) config.headers.set(CSRF_HEADER, csrf);
+  }
+
+  config.withCredentials = true;
+  return config;
+});
+
+http.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError) => {
+    if (!error.response) {
+      throw new ApiError(0, {
+        status: 0,
+        code: error.code === 'ECONNABORTED' ? 'TIMEOUT' : 'NETWORK_ERROR',
+        message:
+          error.code === 'ECONNABORTED'
+            ? 'La solicitud tardó demasiado. Intenta de nuevo.'
+            : 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.',
+      });
+    }
+
+    const response = error.response;
+    const problem = toProblem(
+      response.data,
+      response.status,
+      response.statusText,
+    );
+    const config = error.config as (InternalAxiosRequestConfig & {
+      skipAuthRefresh?: boolean;
+      skipCsrfRetry?: boolean;
+      _retry?: boolean;
+      _csrfRetried?: boolean;
+    }) | undefined;
+
+    if (!config) throw new ApiError(response.status, problem);
+
+    const path = config.url ?? '';
+    const method = (config.method ?? 'get').toLowerCase();
+
+    if (
+      response.status === 401 &&
+      !config._retry &&
+      !config.skipAuthRefresh &&
+      isRefreshable(path)
+    ) {
+      config._retry = true;
+      const session = await refreshSession();
+      if (session) return http.request(config);
+    }
+
+    if (
+      response.status === 403 &&
+      problem.code === 'ACCOUNT_SUSPENDED'
+    ) {
+      // El access token puede seguir vivo, pero la cuenta ya no puede operar.
+      clearLocalSession();
+      throw new ApiError(response.status, problem);
+    }
+
+    if (
+      response.status === 403 &&
+      problem.code === 'CSRF_TOKEN_INVALID' &&
+      !config._csrfRetried &&
+      !config.skipCsrfRetry &&
+      !SAFE_METHODS.has(method)
+    ) {
+      config._csrfRetried = true;
+      await ensureCsrf(true);
+      return http.request(config);
+    }
+
+    throw new ApiError(response.status, problem);
+  },
+);
+
 export async function ensureCsrf(force = false): Promise<string | undefined> {
   const existing = readCookie(CSRF_COOKIE);
   if (existing && !force) return existing;
 
   try {
-    const response = await fetch(`${API_BASE}/auth/csrf`, {
-      credentials: 'include',
-      cache: 'no-store',
+    const response = await http.get<{ csrfToken?: string }>('/auth/csrf', {
+      skipAuthRefresh: true,
+      skipCsrfRetry: true,
     });
-    if (!response.ok) return existing;
-    const data = (await response.json()) as { csrfToken?: string };
-    return data.csrfToken ?? readCookie(CSRF_COOKIE) ?? existing;
+    return response.data.csrfToken ?? readCookie(CSRF_COOKIE) ?? existing;
   } catch {
     return existing;
   }
-}
-
-function isRefreshable(path: string): boolean {
-  return ![
-    '/auth/login',
-    '/auth/register',
-    '/auth/refresh',
-    '/auth/verify-email',
-    '/auth/password/forgot',
-    '/auth/password/reset',
-    '/auth/csrf',
-    '/auth/providers',
-    '/auth/oauth',
-  ].some((prefix) => path.startsWith(prefix));
 }
 
 export async function request<T>(
   path: string,
   init: RequestInit = {},
   retry = true,
-  csrfRetried = false,
 ): Promise<T> {
-  const method = (init.method ?? 'GET').toUpperCase();
-  const headers = new Headers(init.headers);
-  headers.set('accept', 'application/json');
+  const config: AxiosRequestConfig = {
+    url: path,
+    method: (init.method ?? 'GET').toUpperCase(),
+    headers: toHeaderRecord(init.headers),
+    data: init.body,
+    skipAuthRefresh: !retry,
+    signal: init.signal ?? undefined,
+  };
 
-  if (init.body && !headers.has('content-type')) {
-    headers.set('content-type', 'application/json');
-  }
-  if (accessToken) {
-    headers.set('authorization', `Bearer ${accessToken}`);
-  }
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    const csrf = readCookie(CSRF_COOKIE);
-    if (csrf) headers.set('x-csrf-token', csrf);
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      method,
-      headers,
-      credentials: 'include',
-      cache: 'no-store',
-    });
-  } catch {
-    throw new ApiError(0, {
-      status: 0,
-      code: 'NETWORK_ERROR',
-      message:
-        'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.',
-    });
-  }
-
-  if (!response.ok) {
-    const problem = await parseProblem(response);
-
-    if (
-      response.status === 401 &&
-      retry &&
-      isRefreshable(path)
-    ) {
-      const session = await refreshSession();
-      if (session) return request<T>(path, init, false, csrfRetried);
-    }
-
-    if (
-      response.status === 403 &&
-      problem.code === 'CSRF_TOKEN_INVALID' &&
-      !csrfRetried &&
-      !['GET', 'HEAD', 'OPTIONS'].includes(method)
-    ) {
-      await ensureCsrf(true);
-      return request<T>(path, init, retry, true);
-    }
-
-    throw new ApiError(response.status, problem);
-  }
+  const response = await http.request<T>(config);
 
   if (response.status === 204) return undefined as T;
-  const text = await response.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  return response.data;
 }
 
 export async function refreshSession(): Promise<AuthSession | null> {
@@ -229,50 +308,46 @@ export async function refreshSession(): Promise<AuthSession | null> {
       const csrf = await ensureCsrf();
 
       const attempt = () =>
-        fetch(`${API_BASE}/auth/refresh`, {
-          method: 'POST',
-          credentials: 'include',
-          cache: 'no-store',
-          headers: {
-            accept: 'application/json',
-            'content-type': 'application/json',
-            ...(csrf ? { 'x-csrf-token': csrf } : {}),
+        http.post<AuthSession>(
+          '/auth/refresh',
+          {},
+          {
+            skipAuthRefresh: true,
+            skipCsrfRetry: true,
+            headers: csrf ? { [CSRF_HEADER]: csrf } : undefined,
           },
-          body: '{}',
-        });
+        );
 
-      let response = await attempt();
-
-      if (response.status === 403) {
-        const problem = await parseProblem(response);
-        if (problem.code === 'CSRF_TOKEN_INVALID') {
+      let response;
+      try {
+        response = await attempt();
+      } catch (error) {
+        if (
+          error instanceof ApiError &&
+          error.status === 403 &&
+          error.code === 'CSRF_TOKEN_INVALID'
+        ) {
           const freshCsrf = await ensureCsrf(true);
-          response = await fetch(`${API_BASE}/auth/refresh`, {
-            method: 'POST',
-            credentials: 'include',
-            cache: 'no-store',
-            headers: {
-              accept: 'application/json',
-              'content-type': 'application/json',
-              ...(freshCsrf ? { 'x-csrf-token': freshCsrf } : {}),
+          response = await http.post<AuthSession>(
+            '/auth/refresh',
+            {},
+            {
+              skipAuthRefresh: true,
+              skipCsrfRetry: true,
+              headers: freshCsrf ? { [CSRF_HEADER]: freshCsrf } : undefined,
             },
-            body: '{}',
-          });
+          );
+        } else {
+          throw error;
         }
       }
 
-      if (!response.ok) {
-        if (response.status === 401 || response.status === 403) {
-          clearLocalSession();
-        }
-        return null;
+      applySession(response.data);
+      return response.data;
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        clearLocalSession();
       }
-
-      const session = (await response.json()) as AuthSession;
-      applySession(session);
-      return session;
-    } catch {
-      clearLocalSession();
       return null;
     }
   })().finally(() => {

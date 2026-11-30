@@ -1,8 +1,9 @@
 import { Route, Routes } from 'react-router-dom';
 import { OwnerRoute } from './auth/OwnerRoute';
-import { ProtectedRoute } from './auth/ProtectedRoute';
+import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
+import { CollectionsPage } from './pages/CollectionsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
@@ -29,8 +30,29 @@ export default function App() {
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
       <Route element={<ProtectedRoute />}>
+        {/* Solo sesión: la cuenta del jugador no exige una clave de sede. */}
         <Route path="/" element={<HomePage />} />
-        <Route path="/panel/:establishmentId/espacios" element={<SpacesPage />} />
+
+        <Route
+          path="/panel/:establishmentId"
+          element={
+            <PermissionRoute permission="establishment:read" scope="tenant" />
+          }
+        >
+          <Route
+            element={<PermissionRoute permission="space:read" scope="tenant" />}
+          >
+            <Route path="espacios" element={<SpacesPage />} />
+          </Route>
+
+          <Route
+            element={<PermissionRoute permission="report:read" scope="tenant" />}
+          >
+            <Route path="recaudo" element={<CollectionsPage />} />
+          </Route>
+        </Route>
+
+        {/* Solo sesión: el panel de muestra decide aparte si hay una sede. */}
         <Route element={<OwnerRoute />}>
           <Route element={<DashboardLayout />}>
             <Route path="/panel" element={<DashboardPage />} />

@@ -1,0 +1,89 @@
+import { Link } from 'react-router-dom';
+import type { MembershipStatus } from '../api/establishments';
+import type { PermissionScopeRequirement } from '../auth/permissionScope';
+
+type InactiveMembership = Exclude<MembershipStatus, 'active'>;
+
+const MEMBERSHIP_COPY: Record<
+  InactiveMembership,
+  { title: string; body: string }
+> = {
+  invited: {
+    title: 'Tu invitación está pendiente',
+    body: 'Aún no aceptaste la invitación a esta sede. Acéptala para poder operar el panel.',
+  },
+  suspended: {
+    title: 'Tu membresía está suspendida',
+    body: 'Un dueño de la sede debe reactivar tu membresía antes de que vuelvas a tener acceso.',
+  },
+  removed: {
+    title: 'Tu membresía fue retirada',
+    body: 'Ya no perteneces a esta sede. Pide una nueva invitación a un dueño si necesitas volver.',
+  },
+};
+
+const NO_MEMBERSHIP = {
+  title: 'No tienes membresía en esta sede',
+  body: 'Tu cuenta no está vinculada a este establecimiento. Pide una invitación a un dueño para operarlo.',
+};
+
+const SCOPE_LABELS: Record<PermissionScopeRequirement, string> = {
+  tenant: 'sede',
+  own: 'propio',
+  any: 'cualquiera',
+};
+
+export function AccessDeniedPage({
+  permission,
+  scope = 'tenant',
+  membershipStatus,
+}: {
+  permission: string;
+  scope?: PermissionScopeRequirement;
+  membershipStatus?: MembershipStatus | null;
+}) {
+  const membership =
+    membershipStatus === null
+      ? NO_MEMBERSHIP
+      : membershipStatus && membershipStatus !== 'active'
+        ? MEMBERSHIP_COPY[membershipStatus]
+        : null;
+
+  return (
+    <main className="app-main access-denied">
+      <section className="panel" aria-labelledby="denied-title">
+        <p className="eyebrow">Acceso denegado</p>
+        <h1 id="denied-title">
+          {membership
+            ? membership.title
+            : 'No tienes permiso para esta pantalla'}
+        </h1>
+
+        {membership ? (
+          <p>{membership.body}</p>
+        ) : (
+          <p>
+            Tu sesión está activa, pero no incluye la clave{' '}
+            <code>{permission}</code> con alcance <code>{SCOPE_LABELS[scope]}</code>{' '}
+            en este establecimiento. Si crees que es un error, pide a un dueño
+            que revise tu membresía.
+          </p>
+        )}
+
+        <p className="access-denied-hint">
+          La API también responderá 403: esta pantalla solo evita mostrarte
+          contenido que no puedes operar.
+        </p>
+
+        <div className="inline-actions">
+          <Link className="button button-primary button-compact" to="/">
+            Volver a mi cuenta
+          </Link>
+          <Link className="button button-ghost button-compact" to="/panel">
+            Ir al panel
+          </Link>
+        </div>
+      </section>
+    </main>
+  );
+}
