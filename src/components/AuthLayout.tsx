@@ -1,45 +1,32 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import hero from '../assets/hero.jpg';
 
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <div className="auth-shell">
-      <aside className="auth-brand">
-        <Link to="/login" className="wordmark" aria-label="Reservas, inicio">
-          reservas<span>.</span>
-        </Link>
-
-        <div className="brand-copy">
-          <p className="eyebrow">Canchas en Colombia</p>
-          <h1>Tu próxima cancha, sin llamadas.</h1>
-          <p className="brand-lede">
-            Disponibilidad real, precios claros y confirmación inmediata. Menos
-            fricción para jugar, más tiempo en la cancha.
-          </p>
-        </div>
-
-        <ul className="brand-points">
-          <li>
-            <span aria-hidden="true">✓</span> Una agenda para jugadores y sedes
-          </li>
-          <li>
-            <span aria-hidden="true">✓</span> Reserva y pago en menos de dos
-            minutos
-          </li>
-          <li>
-            <span aria-hidden="true">✓</span> Políticas y cancelaciones claras
-          </li>
-        </ul>
-
-        <p className="brand-note">Producto en construcción · Fase de validación</p>
-      </aside>
-
+      <img
+        className="auth-visual"
+        src={hero}
+        alt="Global Sport. Reserva, juega y disfruta tu deporte favorito."
+      />
+      <svg className="auth-swoosh" viewBox="0 0 640 280" aria-hidden="true">
+        <path
+          d="M660 250C430 250 300 120 40 70"
+          fill="none"
+          stroke="#082B55"
+          strokeWidth="46"
+          strokeLinecap="round"
+        />
+        <path
+          d="M660 198C450 214 330 90 20 28"
+          fill="none"
+          stroke="#B7F23A"
+          strokeWidth="36"
+          strokeLinecap="round"
+        />
+      </svg>
       <main className="auth-main">
         <div className="auth-card">{children}</div>
-        <p className="auth-legal">
-          Al crear una cuenta aceptas las políticas de tratamiento de datos.
-          Nunca compartimos tu contraseña.
-        </p>
       </main>
     </div>
   );

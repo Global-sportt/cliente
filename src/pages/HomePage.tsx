@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { API_BASE_URL, fetchMe } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
+import logo from '../assets/logo.png';
 
 function initials(name: string, email: string): string {
   const source = name.trim() || email;
@@ -72,8 +73,8 @@ export function HomePage() {
     <div className="app-shell">
       <header className="app-header">
         <div className="app-header-inner">
-          <Link to="/" className="wordmark wordmark-dark">
-            reservas<span>.</span>
+          <Link to="/" className="wordmark wordmark-dark" aria-label="Global Sport">
+            <img className="wordmark-logo" src={logo} alt="" />
           </Link>
           <div className="app-header-actions">
             <Link className="header-link" to="/panel">

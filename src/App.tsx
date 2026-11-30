@@ -1,15 +1,21 @@
 import { Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './auth/ProtectedRoute';
+import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { PanelPage } from './pages/PanelPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SpacesPage } from './pages/SpacesPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
+import { CalendarPage } from './pages/dashboard/CalendarPage';
+import { CourtsPage } from './pages/dashboard/CourtsPage';
+import { DashboardPage } from './pages/dashboard/DashboardPage';
+import { ReportsPage } from './pages/dashboard/ReportsPage';
+import { ReservationsPage } from './pages/dashboard/ReservationsPage';
+import { SettingsPage } from './pages/dashboard/SettingsPage';
 
 export default function App() {
   return (
@@ -23,11 +29,15 @@ export default function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route path="/" element={<HomePage />} />
-        <Route path="/panel" element={<PanelPage />} />
-        <Route
-          path="/panel/:establishmentId/espacios"
-          element={<SpacesPage />}
-        />
+        <Route element={<DashboardLayout />}>
+          <Route path="/panel" element={<DashboardPage />} />
+          <Route path="/panel/canchas" element={<CourtsPage />} />
+          <Route path="/panel/reservas" element={<ReservationsPage />} />
+          <Route path="/panel/calendario" element={<CalendarPage />} />
+          <Route path="/panel/reportes" element={<ReportsPage />} />
+          <Route path="/panel/configuracion" element={<SettingsPage />} />
+        </Route>
+        <Route path="/panel/:establishmentId/espacios" element={<SpacesPage />} />
       </Route>
 
       <Route path="*" element={<NotFoundPage />} />
