@@ -47,17 +47,16 @@ export function fetchEstablishmentBookings(
   establishmentId: string,
   query: BookingListQuery = {},
 ): Promise<Booking[]> {
-  const params = new URLSearchParams();
-  if (query.status) params.set('status', query.status);
-  if (query.spaceId) params.set('spaceId', query.spaceId);
-  if (query.playerId) params.set('playerId', query.playerId);
-  if (query.date) params.set('date', query.date);
-  const search = params.toString();
-
   return request<Booking[]>(
-    `/establishments/${encodeURIComponent(establishmentId)}/bookings${
-      search ? `?${search}` : ''
-    }`,
+    `/establishments/${encodeURIComponent(establishmentId)}/bookings`,
+    {
+      params: {
+        status: query.status,
+        spaceId: query.spaceId,
+        playerId: query.playerId,
+        date: query.date,
+      },
+    },
   );
 }
 
@@ -70,7 +69,7 @@ export function updateBookingStatus(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings/${encodeURIComponent(bookingId)}/status`,
     {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      data: { status },
     },
   );
 }

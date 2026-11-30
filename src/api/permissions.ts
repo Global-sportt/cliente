@@ -70,11 +70,10 @@ export const permissionsKeys = {
 export async function fetchPermissions(
   establishmentId?: string,
 ): Promise<PermissionsSnapshot> {
-  const query = establishmentId
-    ? `?${new URLSearchParams({ establishmentId }).toString()}`
-    : '';
   const snapshot = normalize(
-    await request<PermissionsSnapshot>(`/auth/me/permissions${query}`),
+    await request<PermissionsSnapshot>('/auth/me/permissions', {
+      params: establishmentId ? { establishmentId } : undefined,
+    }),
   );
 
   if (establishmentId && snapshot.establishmentId !== establishmentId) {

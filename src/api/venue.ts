@@ -153,15 +153,14 @@ export function fetchTenantBookings(
   establishmentId: string,
   query: ListBookingsQuery = {},
 ): Promise<Booking[]> {
-  const params = new URLSearchParams();
-  if (query.status) params.set('status', query.status);
-  if (query.spaceId) params.set('spaceId', query.spaceId);
-  if (query.playerId) params.set('playerId', query.playerId);
-  if (query.date) params.set('date', query.date);
-  const search = params.toString();
-  return request<Booking[]>(
-    `${tenantPath(establishmentId, '/bookings')}${search ? `?${search}` : ''}`,
-  );
+  return request<Booking[]>(tenantPath(establishmentId, '/bookings'), {
+    params: {
+      status: query.status,
+      spaceId: query.spaceId,
+      playerId: query.playerId,
+      date: query.date,
+    },
+  });
 }
 
 export function createTenantBooking(
@@ -171,14 +170,14 @@ export function createTenantBooking(
 ): Promise<Booking> {
   return request<Booking>(tenantPath(establishmentId, '/bookings'), {
     method: 'POST',
-    headers: { 'idempotency-key': idempotencyKey },
-    body: JSON.stringify({
+    headers: { 'Idempotency-Key': idempotencyKey },
+    data: {
       spaceId: input.spaceId,
       playerId: input.playerId,
       paymentMethod: input.paymentMethod,
       startsAt: input.startsAt,
       endsAt: input.endsAt,
-    }),
+    },
   });
 }
 
@@ -194,7 +193,7 @@ export function updateBookingStatus(
     ),
     {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      data: { status },
     },
   );
 }
@@ -203,19 +202,18 @@ export function fetchAgenda(
   establishmentId: string,
   date: string,
 ): Promise<Agenda> {
-  const params = new URLSearchParams({ date });
-  return request<Agenda>(
-    `${tenantPath(establishmentId, '/agenda')}?${params.toString()}`,
-  );
+  return request<Agenda>(tenantPath(establishmentId, '/agenda'), {
+    params: { date },
+  });
 }
 
 export function fetchCustomers(
   establishmentId: string,
   limit = 100,
 ): Promise<EstablishmentCustomer[]> {
-  const params = new URLSearchParams({ limit: String(limit) });
   return request<EstablishmentCustomer[]>(
-    `${tenantPath(establishmentId, '/customers')}?${params.toString()}`,
+    tenantPath(establishmentId, '/customers'),
+    { params: { limit } },
   );
 }
 
@@ -232,10 +230,9 @@ export function fetchDayCloses(
   from: string,
   to: string,
 ): Promise<DayClose[]> {
-  const params = new URLSearchParams({ from, to });
-  return request<DayClose[]>(
-    `${tenantPath(establishmentId, '/day-closes')}?${params.toString()}`,
-  );
+  return request<DayClose[]>(tenantPath(establishmentId, '/day-closes'), {
+    params: { from, to },
+  });
 }
 
 export function closeDay(
@@ -244,7 +241,7 @@ export function closeDay(
 ): Promise<DayClose> {
   return request<DayClose>(tenantPath(establishmentId, '/day-closes'), {
     method: 'POST',
-    body: JSON.stringify({ date }),
+    data: { date },
   });
 }
 
