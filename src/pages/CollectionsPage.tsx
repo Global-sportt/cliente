@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   bookingKeys,
   fetchEstablishmentBookings,
@@ -18,6 +18,7 @@ import {
   fetchEstablishment,
   fetchSpaces,
 } from '../api/establishments';
+import { useAccess } from '../auth/useAccess';
 import { Alert } from '../components/Alert';
 import { AppHeader } from '../components/AppHeader';
 import { FullPageLoader } from '../components/FullPageLoader';
@@ -153,6 +154,9 @@ function sumMinor(rows: Booking[]): bigint {
 
 export function CollectionsPage() {
   const { establishmentId = '' } = useParams();
+  const navigate = useNavigate();
+  const access = useAccess();
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
 
   const establishmentQuery = useQuery({
     queryKey: establishmentKeys.detail(establishmentId),
@@ -181,8 +185,8 @@ export function CollectionsPage() {
 
   const timeZone = establishmentQuery.data?.timezone ?? 'America/Bogota';
   const currency = establishmentQuery.data?.currency ?? 'COP';
-  const from = monthStartInTimeZone(timeZone);
-  const to = todayInTimeZone(timeZone);
+  const from = range?.from ?? monthStartInTimeZone(timeZone);
+  const to = range?.to ?? todayInTimeZone(timeZone);
 
   const spaceNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -209,7 +213,7 @@ export function CollectionsPage() {
         (a, b) =>
           new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime(),
       );
-  }, [bookingsQuery.data, from, to, timeZone]);
+  }, [bookingsQuery.data, from, to, range, timeZone]);
 
   const revenueRows = filtered.filter((booking) =>
     REVENUE_STATUSES.has(booking.status),
@@ -220,6 +224,10 @@ export function CollectionsPage() {
   const methodTotals = sumByMethod(filtered);
   const totalMinor = sumMinor(revenueRows);
   const cancelledMinor = sumMinor(cancelledRows);
+
+  const activeMemberships = access.memberships.filter(
+    (membership) => membership.status === 'active',
+  );
 
   if (
     establishmentQuery.isPending ||
@@ -285,6 +293,67 @@ export function CollectionsPage() {
           </div>
         </section>
 
+        <section className="panel report-filters" aria-labelledby="filters-title">
+          <div className="panel-heading">
+            <h2 id="filters-title">Filtros</h2>
+            {range && (
+              <button
+                className="button button-ghost button-compact"
+                type="button"
+                onClick={() => setRange(null)}
+              >
+                Mes actual
+              </button>
+            )}
+          </div>
+          <div className="filter-grid">
+            {activeMemberships.length > 1 && (
+              <label className="filter-field">
+                <span>Establecimiento</span>
+                <select
+                  value={establishmentId}
+                  onChange={(event) =>
+                    navigate(`/panel/${event.target.value}/recaudo`)
+                  }
+                >
+                  {activeMemberships.map((membership) => (
+                    <option key={membership.id} value={membership.id}>
+                      {membership.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="filter-field">
+              <span>Desde</span>
+              <input
+                type="date"
+                value={from}
+                max={to}
+                onChange={(event) =>
+                  setRange({ from: event.target.value, to })
+                }
+              />
+            </label>
+            <label className="filter-field">
+              <span>Hasta</span>
+              <input
+                type="date"
+                value={to}
+                min={from}
+                onChange={(event) =>
+                  setRange({ from, to: event.target.value })
+                }
+              />
+            </label>
+          </div>
+          {from > to && (
+            <p className="filter-warning">
+              La fecha inicial no puede ser posterior a la final.
+            </p>
+          )}
+        </section>
+
         <section className="report-summary" aria-label="Totales por tipo de pago">
           <article className="report-card report-card-total">
             <p className="eyebrow">Total recaudado</p>
@@ -324,13 +393,13 @@ export function CollectionsPage() {
 
         <section className="panel" aria-labelledby="bookings-title">
           <div className="panel-heading">
-            <h2 id="bookings-title">Reservas del mes</h2>
+            <h2 id="bookings-title">Reservas del periodo</h2>
             <span className="pill pill-muted">{filtered.length}</span>
           </div>
 
           {filtered.length === 0 ? (
             <div className="empty-state-inline">
-              <p>No hay reservas en el mes en curso.</p>
+              <p>No hay reservas en el rango seleccionado.</p>
               <Link
                 className="button button-ghost button-compact"
                 to={`/panel/${establishmentId}/espacios`}
