@@ -1,12 +1,19 @@
 import { useEffect } from 'react';
-import { formatMoney, type ReservationItem } from '../../dashboard/model';
+import type { BookingStatus } from '../../api/venue';
+import { NEXT_STATUSES, STATUS_LABEL, type BookingView } from '../../dashboard/bookingView';
 
 export function ReservationDetail({
   reservation,
   onClose,
+  onStatus,
+  statusPending = false,
+  statusError = null,
 }: {
-  reservation: ReservationItem | null;
+  reservation: BookingView | null;
   onClose: () => void;
+  onStatus?: (status: BookingStatus) => void;
+  statusPending?: boolean;
+  statusError?: string | null;
 }) {
   useEffect(() => {
     if (!reservation) return;
@@ -19,7 +26,11 @@ export function ReservationDetail({
 
   if (!reservation) return null;
 
-  const confirmed = reservation.status === 'confirmed';
+  const next = onStatus ? NEXT_STATUSES[reservation.status] : [];
+  const settled =
+    reservation.status === 'confirmed' ||
+    reservation.status === 'checked_in' ||
+    reservation.status === 'completed';
 
   return (
     <div className="dash-modal" role="presentation" onClick={onClose}>
@@ -44,15 +55,15 @@ export function ReservationDetail({
         <div className="dash-modal-body">
           <header>
             <div>
-              <p>Detalle de la reserva</p>
+              <p>Detalle de la reserva · {reservation.publicCode}</p>
               <h2 id="reservation-detail-title">{reservation.court}</h2>
             </div>
             <button type="button" aria-label="Cerrar" onClick={onClose}>
               ×
             </button>
           </header>
-          <span className={confirmed ? 'dash-pill dash-pill-ok' : 'dash-pill'}>
-            {confirmed ? 'Confirmada' : 'Pendiente'}
+          <span className={settled ? 'dash-pill dash-pill-ok' : 'dash-pill'}>
+            {reservation.statusLabel}
           </span>
           <dl>
             <div>
@@ -61,17 +72,34 @@ export function ReservationDetail({
             </div>
             <div>
               <dt>Precio</dt>
-              <dd>{formatMoney(reservation.priceMinor)}</dd>
+              <dd>{reservation.priceLabel}</dd>
             </div>
             <div>
               <dt>Quién reservó</dt>
               <dd>{reservation.client}</dd>
             </div>
-            <div>
-              <dt>Administrador a cargo</dt>
-              <dd>{reservation.administrator}</dd>
-            </div>
+            {reservation.administrator && (
+              <div>
+                <dt>Registrada por</dt>
+                <dd>{reservation.administrator}</dd>
+              </div>
+            )}
           </dl>
+          {next.length > 0 && (
+            <div className="dash-status-actions">
+              {next.map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  disabled={statusPending}
+                  onClick={() => onStatus?.(status)}
+                >
+                  {STATUS_LABEL[status]}
+                </button>
+              ))}
+            </div>
+          )}
+          {statusError && <p className="dash-form-error">{statusError}</p>}
         </div>
       </div>
     </div>

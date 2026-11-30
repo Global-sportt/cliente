@@ -154,3 +154,12 @@ export function accessErrorMessage(error: unknown): string | null {
   }
   return null;
 }
+
+export function apiMessage(error: unknown): string {
+  return (
+    accessErrorMessage(error) ??
+    (error instanceof ApiError
+      ? error.message
+      : 'No pudimos completar la solicitud.')
+  );
+}
