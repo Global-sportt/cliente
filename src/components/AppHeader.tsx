@@ -1,5 +1,6 @@
 import { Link, NavLink, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
+import logo from '../assets/logo.png';
 
 /**
  * Shared chrome for the venue operator pages. Authentication screens keep
@@ -13,8 +14,8 @@ export function AppHeader() {
   return (
     <header className="app-header">
       <div className="app-header-inner">
-        <Link to="/" className="wordmark wordmark-dark">
-          reservas<span>.</span>
+        <Link to="/" className="wordmark wordmark-dark" aria-label="Global Sport">
+          <img className="wordmark-logo" src={logo} alt="" />
         </Link>
         <nav className="app-nav" aria-label="Navegación del panel">
           <NavLink

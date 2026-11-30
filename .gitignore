@@ -1,5 +1,25 @@
+# Dependencias
 node_modules/
+
+# Compilación
 dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Secretos locales. El ejemplo sí se versiona.
 .env
-.env.local
-*.local
+.env.*
+!.env.example
+
+# Cachés y registros
+.vite/
+*.log
+npm-debug.log*
+
+# Sistema
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Cobertura
+coverage/
