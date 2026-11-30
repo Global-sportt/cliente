@@ -242,6 +242,15 @@ http.interceptors.response.use(
 
     if (
       response.status === 403 &&
+      problem.code === 'ACCOUNT_SUSPENDED'
+    ) {
+      // El access token puede seguir vivo, pero la cuenta ya no puede operar.
+      clearLocalSession();
+      throw new ApiError(response.status, problem);
+    }
+
+    if (
+      response.status === 403 &&
       problem.code === 'CSRF_TOKEN_INVALID' &&
       !config._csrfRetried &&
       !config.skipCsrfRetry &&

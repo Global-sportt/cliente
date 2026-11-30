@@ -18,7 +18,7 @@ import {
   fetchEstablishment,
   fetchSpaces,
 } from '../api/establishments';
-import { useAccess } from '../auth/useAccess';
+import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
 import { AppHeader } from '../components/AppHeader';
 import { FullPageLoader } from '../components/FullPageLoader';
@@ -155,7 +155,7 @@ function sumMinor(rows: Booking[]): bigint {
 export function CollectionsPage() {
   const { establishmentId = '' } = useParams();
   const navigate = useNavigate();
-  const access = useAccess();
+  const access = useMemberships();
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
 
   const establishmentQuery = useQuery({

@@ -30,30 +30,37 @@ export default function App() {
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
       <Route element={<ProtectedRoute />}>
-        <Route element={<PermissionRoute permission="booking:read" />}>
-          <Route path="/" element={<HomePage />} />
-        </Route>
+        {/* Solo sesión: la cuenta del jugador no exige una clave de sede. */}
+        <Route path="/" element={<HomePage />} />
 
         <Route
           path="/panel/:establishmentId"
-          element={<PermissionRoute permission="establishment:read" />}
+          element={
+            <PermissionRoute permission="establishment:read" scope="tenant" />
+          }
         >
-          <Route path="espacios" element={<SpacesPage />} />
-          <Route element={<PermissionRoute permission="report:read" />}>
+          <Route
+            element={<PermissionRoute permission="space:read" scope="tenant" />}
+          >
+            <Route path="espacios" element={<SpacesPage />} />
+          </Route>
+
+          <Route
+            element={<PermissionRoute permission="report:read" scope="tenant" />}
+          >
             <Route path="recaudo" element={<CollectionsPage />} />
           </Route>
         </Route>
 
-        <Route element={<PermissionRoute permission="report:read" />}>
-          <Route element={<OwnerRoute />}>
-            <Route element={<DashboardLayout />}>
-              <Route path="/panel" element={<DashboardPage />} />
-              <Route path="/panel/canchas" element={<CourtsPage />} />
-              <Route path="/panel/reservas" element={<ReservationsPage />} />
-              <Route path="/panel/calendario" element={<CalendarPage />} />
-              <Route path="/panel/reportes" element={<ReportsPage />} />
-              <Route path="/panel/configuracion" element={<SettingsPage />} />
-            </Route>
+        {/* Solo sesión: el panel de muestra decide aparte si hay una sede. */}
+        <Route element={<OwnerRoute />}>
+          <Route element={<DashboardLayout />}>
+            <Route path="/panel" element={<DashboardPage />} />
+            <Route path="/panel/canchas" element={<CourtsPage />} />
+            <Route path="/panel/reservas" element={<ReservationsPage />} />
+            <Route path="/panel/calendario" element={<CalendarPage />} />
+            <Route path="/panel/reportes" element={<ReportsPage />} />
+            <Route path="/panel/configuracion" element={<SettingsPage />} />
           </Route>
         </Route>
       </Route>

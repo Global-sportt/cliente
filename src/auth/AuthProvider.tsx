@@ -16,6 +16,7 @@ import {
   restoreSession,
   setSessionListener,
 } from '../api/client';
+import { clearPermissionsCache } from '../api/permissionsCache';
 import type { AuthSession, PublicUser } from '../api/types';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
@@ -38,6 +39,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const removeListener = setSessionListener((session) => {
+      if (!session) {
+        clearPermissionsCache();
+        queryClient.clear();
+      }
       setUser(session?.user ?? null);
       setStatus(session ? 'authenticated' : 'anonymous');
     });
@@ -58,10 +63,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const session = await apiLogin(email, password);
+    clearPermissionsCache();
+    queryClient.clear();
     setUser(session.user);
     setStatus('authenticated');
     return session;
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     try {
@@ -69,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setUser(null);
       setStatus('anonymous');
+      clearPermissionsCache();
       queryClient.clear();
     }
   }, [queryClient]);
@@ -79,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setUser(null);
       setStatus('anonymous');
+      clearPermissionsCache();
       queryClient.clear();
     }
   }, [queryClient]);
