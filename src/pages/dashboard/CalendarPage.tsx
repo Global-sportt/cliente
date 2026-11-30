@@ -1,3 +1,5 @@
+import { SampleBadge } from '../../components/dashboard/SampleBadge';
+
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const BUSY = new Set([7, 14, 21, 28, 29]);
 
@@ -13,8 +15,9 @@ export function CalendarPage() {
       <header className="dash-page-head">
         <div>
           <h2>Calendario</h2>
-          <p>Noviembre 2026. Los días con marca tienen reservas.</p>
+          <p>Noviembre 2026. Los días marcados no son reservas reales.</p>
         </div>
+        <SampleBadge />
       </header>
       <div className="dash-card dash-calendar">
         <div className="dash-calendar-head">

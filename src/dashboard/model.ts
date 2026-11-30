@@ -17,6 +17,10 @@ export interface ReservationItem {
   id: string;
   court: string;
   when: string;
+  schedule: string;
+  priceMinor: number;
+  client: string;
+  administrator: string;
   status: ReservationStatus;
   sport: SportKind;
 }
@@ -27,8 +31,8 @@ export interface ChartPoint {
 }
 
 /**
- * Reservas, ingresos y clientes todavía no tienen endpoint.
- * Estos valores dejan armada la pantalla del diseño hasta conectarlos.
+ * Reservas, ingresos, clientes, el gráfico y las notificaciones todavía no
+ * tienen endpoint. Se muestran solo con la marca "Datos de ejemplo".
  */
 export const previewStats = {
   reservations: 48,
@@ -36,18 +40,15 @@ export const previewStats = {
   clients: 1248,
 };
 
-export const previewCourts: CourtItem[] = [
-  { id: 'padel-1', name: 'Cancha de Pádel 1', status: 'active', image: courtPhoto },
-  { id: 'padel-2', name: 'Cancha de Pádel 2', status: 'active', image: courtPhoto },
-  { id: 'futbol-5', name: 'Cancha Fútbol 5', status: 'active', image: courtPhoto },
-  { id: 'tenis-1', name: 'Cancha de Tenis', status: 'inactive', image: courtPhoto },
-];
-
 export const previewReservations: ReservationItem[] = [
   {
     id: 'r1',
     court: 'Cancha de Pádel 1',
     when: 'Hoy, 4:00 PM – 5:00 PM',
+    schedule: 'Domingo 29 de noviembre, 4:00 PM – 5:00 PM',
+    priceMinor: 80_000_00,
+    client: 'Camila Restrepo',
+    administrator: 'Laura Gómez',
     status: 'confirmed',
     sport: 'padel',
   },
@@ -55,6 +56,10 @@ export const previewReservations: ReservationItem[] = [
     id: 'r2',
     court: 'Cancha Fútbol 5',
     when: 'Hoy, 5:00 PM – 6:00 PM',
+    schedule: 'Domingo 29 de noviembre, 5:00 PM – 6:00 PM',
+    priceMinor: 120_000_00,
+    client: 'Andrés Peña',
+    administrator: 'Laura Gómez',
     status: 'confirmed',
     sport: 'futbol',
   },
@@ -62,6 +67,10 @@ export const previewReservations: ReservationItem[] = [
     id: 'r3',
     court: 'Cancha de Tenis',
     when: 'Mañana, 8:00 AM – 9:00 AM',
+    schedule: 'Lunes 30 de noviembre, 8:00 AM – 9:00 AM',
+    priceMinor: 60_000_00,
+    client: 'Mariana Ortiz',
+    administrator: 'Carlos Díaz',
     status: 'pending',
     sport: 'tenis',
   },
@@ -69,6 +78,10 @@ export const previewReservations: ReservationItem[] = [
     id: 'r4',
     court: 'Cancha de Pádel 2',
     when: 'Mañana, 10:00 AM – 11:00 AM',
+    schedule: 'Lunes 30 de noviembre, 10:00 AM – 11:00 AM',
+    priceMinor: 80_000_00,
+    client: 'Juan Pablo Herrera',
+    administrator: 'Carlos Díaz',
     status: 'confirmed',
     sport: 'padel',
   },

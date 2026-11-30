@@ -3,7 +3,7 @@ import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
 
 export function SettingsPage() {
   const { user } = useAuth();
-  const { venue, owner } = useOwnerCourts();
+  const { venue, owner, staff } = useOwnerCourts();
   const name = user?.displayName?.trim() || 'Propietario';
 
   return (
@@ -25,7 +25,7 @@ export function SettingsPage() {
         </label>
         <label>
           Rol
-          <input value={owner ? 'Propietario' : 'Equipo'} readOnly />
+          <input value={owner ? 'Propietario' : staff ? 'Staff' : 'Sin sede'} readOnly />
         </label>
         <label>
           Sede

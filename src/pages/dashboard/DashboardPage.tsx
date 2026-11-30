@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ReservationChart } from '../../components/dashboard/ReservationChart';
+import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
+import { SampleBadge } from '../../components/dashboard/SampleBadge';
 import {
   formatCount,
   formatMoney,
@@ -13,9 +15,9 @@ import {
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
 
 export function DashboardPage() {
-  const { courts, courtCount } = useOwnerCourts();
-  const [courtId, setCourtId] = useState(courts[0]?.id ?? '');
-  const [slot, setSlot] = useState('');
+  const { courts, courtCount, courtsStatus } = useOwnerCourts();
+  const [selected, setSelected] = useState<ReservationItem | null>(null);
+  const courtValue = courtsStatus === 'ready' ? formatCount(courtCount) : courtsStatus === 'error' ? '—' : '…';
 
   return (
     <div className="dash-home">
@@ -23,7 +25,7 @@ export function DashboardPage() {
         <Stat
           to="/panel/canchas"
           icon="courts"
-          value={formatCount(courtCount)}
+          value={courtValue}
           label="Canchas registradas"
         />
         <Stat
@@ -31,51 +33,34 @@ export function DashboardPage() {
           icon="calendar"
           value={formatCount(previewStats.reservations)}
           label="Reservas este mes"
+          sample
         />
         <Stat
           to="/panel/reportes"
           icon="wallet"
           value={formatMoney(previewStats.incomeMinor)}
           label="Ingresos este mes"
+          sample
         />
         <Stat
           to="/panel/reportes"
           icon="people"
           value={formatCount(previewStats.clients)}
           label="Clientes activos"
+          sample
         />
       </section>
 
       <div className="dash-split">
         <ReservationChart />
-        <section className="dash-card dash-create" aria-labelledby="create-title">
+        <Link className="dash-card dash-create dash-create-link" to="/panel/reservas">
           <div className="dash-create-art" aria-hidden="true" />
           <h2 id="create-title">Crear Reserva</h2>
-          <p>Selecciona una cancha y un horario para realizar una reserva.</p>
-          <label>
-            <CourtGlyph />
-            <select value={courtId} onChange={(event) => setCourtId(event.target.value)}>
-              <option value="">Selecciona una cancha</option>
-              {courts.map((court) => (
-                <option key={court.id} value={court.id}>
-                  {court.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <ClockGlyph />
-            <select value={slot} onChange={(event) => setSlot(event.target.value)}>
-              <option value="">Selecciona fecha y horario</option>
-              <option value="hoy-16">Hoy, 4:00 PM – 5:00 PM</option>
-              <option value="hoy-17">Hoy, 5:00 PM – 6:00 PM</option>
-              <option value="manana-8">Mañana, 8:00 AM – 9:00 AM</option>
-            </select>
-          </label>
-          <Link className="dash-lime" to="/panel/reservas">
-            <CalendarPlus /> Crear Reserva
-          </Link>
-        </section>
+          <p>Elige la cancha y los horarios desde Reservas.</p>
+          <span className="dash-lime">
+            <CalendarPlus /> Ir a reservas
+          </span>
+        </Link>
       </div>
 
       <div className="dash-split dash-split-bottom">
@@ -87,24 +72,30 @@ export function DashboardPage() {
             <Link to="/panel/canchas">Ver todas</Link>
           </div>
           <div className="dash-courts">
-            {courts.slice(0, 4).map((court) => (
-              <CourtCard key={court.id} court={court} />
-            ))}
+            <CourtCards courts={courts} status={courtsStatus} />
           </div>
         </section>
 
         <section className="dash-card" aria-labelledby="latest-title">
           <div className="dash-card-head">
             <h2 id="latest-title">Últimas Reservas</h2>
-            <Link to="/panel/reservas">Ver todas</Link>
+            <span className="dash-card-tools">
+              <SampleBadge />
+              <Link to="/panel/reservas">Ver todas</Link>
+            </span>
           </div>
           <ul className="dash-bookings">
             {previewReservations.map((reservation) => (
-              <BookingRow key={reservation.id} reservation={reservation} />
+              <BookingRow
+                key={reservation.id}
+                reservation={reservation}
+                onOpen={() => setSelected(reservation)}
+              />
             ))}
           </ul>
         </section>
       </div>
+      <ReservationDetail reservation={selected} onClose={() => setSelected(null)} />
     </div>
   );
 }
@@ -114,11 +105,13 @@ function Stat({
   icon,
   value,
   label,
+  sample = false,
 }: {
   to: string;
   icon: 'courts' | 'calendar' | 'wallet' | 'people';
   value: string;
   label: string;
+  sample?: boolean;
 }) {
   return (
     <Link className="dash-stat" to={to}>
@@ -129,12 +122,26 @@ function Stat({
         {icon === 'people' && <PeopleGlyph />}
       </span>
       <span>
+        {sample && <SampleBadge />}
         <strong>{value}</strong>
         <small>{label}</small>
       </span>
       <Chevron />
     </Link>
   );
+}
+
+function CourtCards({
+  courts,
+  status,
+}: {
+  courts: CourtItem[];
+  status: 'loading' | 'error' | 'ready';
+}) {
+  if (status === 'loading') return <p className="dash-empty">Cargando canchas…</p>;
+  if (status === 'error') return <p className="dash-empty">No pudimos cargar las canchas.</p>;
+  if (courts.length === 0) return <p className="dash-empty">Todavía no tienes canchas registradas.</p>;
+  return courts.slice(0, 4).map((court) => <CourtCard key={court.id} court={court} />);
 }
 
 function CourtCard({ court }: { court: CourtItem }) {
@@ -157,17 +164,25 @@ function CourtCard({ court }: { court: CourtItem }) {
   );
 }
 
-function BookingRow({ reservation }: { reservation: ReservationItem }) {
+function BookingRow({
+  reservation,
+  onOpen,
+}: {
+  reservation: ReservationItem;
+  onOpen: () => void;
+}) {
   return (
     <li>
-      <SportMark sport={reservation.sport} />
-      <span>
-        <strong>{reservation.court}</strong>
-        <small>{reservation.when}</small>
-      </span>
-      <em className={reservation.status === 'confirmed' ? 'is-ok' : 'is-pending'}>
-        {reservation.status === 'confirmed' ? 'Confirmada' : 'Pendiente'}
-      </em>
+      <button type="button" className="dash-booking" onClick={onOpen}>
+        <SportMark sport={reservation.sport} />
+        <span>
+          <strong>{reservation.court}</strong>
+          <small>{reservation.when}</small>
+        </span>
+        <em className={reservation.status === 'confirmed' ? 'is-ok' : 'is-pending'}>
+          {reservation.status === 'confirmed' ? 'Confirmada' : 'Pendiente'}
+        </em>
+      </button>
     </li>
   );
 }
@@ -198,15 +213,6 @@ function CalendarPlus() {
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
       <rect x="3.5" y="5" width="17" height="15" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
       <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17M12 13v5M9.5 15.5h5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function ClockGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M12 8v5l3 2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }

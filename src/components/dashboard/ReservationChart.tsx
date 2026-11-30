@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { chartSeries, type ChartPoint, type ChartRange } from '../../dashboard/model';
+import { SampleBadge } from './SampleBadge';
 
 const RANGES: { id: ChartRange; label: string }[] = [
   { id: '7', label: '7 días' },
@@ -18,6 +19,7 @@ export function ReservationChart() {
       <div className="dash-card-head">
         <h2 id="chart-title">
           <ChartGlyph /> Resumen de Reservas
+          <SampleBadge />
         </h2>
         <div className="dash-ranges" role="tablist" aria-label="Periodo">
           {RANGES.map((item) => (
