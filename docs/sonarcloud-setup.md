@@ -55,3 +55,10 @@ GitHub **no** muestra un porcentaje de cobertura propio (no hay reporte tipo Cod
 - Si el job **SonarCloud / SonarCloud** falla o se omitió, el check de la app puede reflejar un análisis **sin** LCOV (o automático antiguo) → también 0 %.
 
 Confirma en SonarCloud → el análisis del commit del PR → pestaña **Coverage** (debe haber % global > 0 tras `test:coverage`). El gate mide solo **código nuevo** respecto a `develop`.
+
+### Sigue en 0 % tras el workflow verde
+
+1. **Project Information → Last analysis method** debe ser **CI**, no *Analyzed by SonarQube Cloud*. Si el automático sigue ON, el check de GitHub puede mostrar 0 % sin LCOV.
+2. En el log del job, el step *Comprobar informe LCOV* debe listar `LCOV files with coverage data: N` con N > 0.
+3. La cobertura **no** aparece en el diff de GitHub; solo en [sonarcloud.io](https://sonarcloud.io) (proyecto → Measures → Coverage) y en el resumen del check.
+4. *Coverage on New Code ≥ 80 %* puede seguir en rojo aunque el **global** ya sea > 0: falta cubrir líneas nuevas del PR (más tests en `src/api/client.ts`, etc.).

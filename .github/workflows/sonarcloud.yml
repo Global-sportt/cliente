@@ -35,25 +35,32 @@ jobs:
         with:
           node-version: 22
 
-      - name: Instalar dependencias (lock efímero + npm ci)
-        run: |
-          npm install --package-lock-only --no-audit --no-fund --ignore-scripts
-          npm ci --no-audit --no-fund --ignore-scripts
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Pruebas unitarias y cobertura (lcov)
-        run: npm run test:coverage
+        run: npm run coverage:sonar
 
       - name: Comprobar informe LCOV para Sonar
         run: |
           set -euo pipefail
           test -s coverage/lcov.info
-          grep -c '^SF:' coverage/lcov.info | awk '{ if ($1 < 1) exit 1 }'
+          count="$(grep -c '^SF:src/' coverage/lcov.info || true)"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::lcov has no SF:src/ paths (Sonar will report 0% coverage)"
+            head -20 coverage/lcov.info
+            exit 1
+          fi
+          echo "LCOV files with coverage data: $count"
 
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@59db25f34e16620e48ab4bb9e4a5dce155cb5432
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: >-
+            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
