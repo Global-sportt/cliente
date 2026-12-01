@@ -1,0 +1,70 @@
+# SonarQube Cloud — SONAR_TOKEN + SONAR_ENABLED=true en el repo.
+# En SonarCloud: Automatic Analysis OFF (solo CI). Guía: docs/sonarcloud-setup.md
+
+name: SonarCloud
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: sonarcloud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.repository == 'Global-sportt/cliente' && vars.SONAR_ENABLED == 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Pruebas unitarias y cobertura (lcov)
+        run: npm run coverage:sonar
+
+      - name: Comprobar informe LCOV para Sonar
+        run: |
+          set -euo pipefail
+          test -s coverage/lcov.info
+          count="$(grep -c '^SF:src/' coverage/lcov.info || true)"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::lcov has no SF:src/ paths (Sonar will report 0% coverage)"
+            head -20 coverage/lcov.info
+            exit 1
+          fi
+          echo "LCOV files with coverage data: $count"
+          echo "Sample paths:"
+          grep -m3 '^SF:' coverage/lcov.info || true
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@59db25f34e16620e48ab4bb9e4a5dce155cb5432
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: >-
+            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300

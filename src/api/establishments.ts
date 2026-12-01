@@ -108,7 +108,7 @@ export function createSpace(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces`,
     {
       method: 'POST',
-      body: JSON.stringify(input),
+      data: input,
     },
   );
 }
@@ -122,7 +122,7 @@ export function updateSpace(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}`,
     {
       method: 'PATCH',
-      body: JSON.stringify(input),
+      data: input,
     },
   );
 }
@@ -132,9 +132,9 @@ export function fetchSpaceAvailability(
   spaceId: string,
   date: string,
 ): Promise<SpaceAvailability> {
-  const query = new URLSearchParams({ date });
   return request<SpaceAvailability>(
-    `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/availability?${query.toString()}`,
+    `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/availability`,
+    { params: { date } },
   );
 }
 

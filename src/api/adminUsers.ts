@@ -9,8 +9,11 @@ export function setUserPassword(
   userId: string,
   password: string,
 ): Promise<MessageResult> {
-  return request<MessageResult>(`/admin/users/${userId}/password`, {
-    method: 'POST',
-    body: JSON.stringify({ password }),
-  });
+  return request<MessageResult>(
+    `/admin/users/${encodeURIComponent(userId)}/password`,
+    {
+      method: 'POST',
+      data: { password },
+    },
+  );
 }
