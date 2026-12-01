@@ -38,7 +38,7 @@ vi.mock('axios', () => {
         ...raw,
         method: (raw.method ?? 'get').toLowerCase(),
         url: raw.url ?? '',
-        headers: raw.headers?.set ? raw.headers : makeHeaders(),
+        headers: raw.headers ?? makeHeaders(),
       };
       for (const handler of requestHandlers) {
         config = await handler(config);
