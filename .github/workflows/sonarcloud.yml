@@ -55,6 +55,8 @@ jobs:
             exit 1
           fi
           echo "LCOV files with coverage data: $count"
+          echo "Sample paths:"
+          grep -m3 '^SF:' coverage/lcov.info || true
 
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@59db25f34e16620e48ab4bb9e4a5dce155cb5432
@@ -64,3 +66,5 @@ jobs:
         with:
           args: >-
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300

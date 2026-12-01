@@ -1,6 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { request } = vi.hoisted(() => ({
+  request: vi.fn(),
+}));
+
+vi.mock('./client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./client')>();
+  return { ...actual, request };
+});
+
 import { ApiError } from './client';
-import { accessErrorMessage, apiMessage } from './establishments';
+import {
+  accessErrorMessage,
+  apiMessage,
+  createSpace,
+  fetchMyEstablishments,
+  fetchSpaceAvailability,
+} from './establishments';
 
 describe('accessErrorMessage', () => {
   it('mapea 401 y 403 de tenant', () => {
@@ -30,6 +46,36 @@ describe('accessErrorMessage', () => {
   it('devuelve null para otros errores', () => {
     expect(accessErrorMessage(new Error('x'))).toBeNull();
     expect(accessErrorMessage(new ApiError(500, { status: 500, code: 'X', message: 'm' }))).toBeNull();
+  });
+});
+
+describe('establishments API client', () => {
+  beforeEach(() => {
+    request.mockReset();
+  });
+
+  it('consume el cliente Axios con params y data', async () => {
+    request.mockResolvedValueOnce([]).mockResolvedValueOnce({ id: 'sp' });
+    await fetchMyEstablishments();
+    expect(request).toHaveBeenCalledWith('/me/establishments');
+
+    await fetchSpaceAvailability('e1', 's1', '2026-02-01');
+    expect(request).toHaveBeenCalledWith(
+      '/establishments/e1/spaces/s1/availability',
+      { params: { date: '2026-02-01' } },
+    );
+
+    await createSpace('e1', {
+      name: 'Cancha',
+      sport: 'futbol',
+      slotMinutes: 60,
+      bufferMinutes: 0,
+      status: 'active',
+    });
+    expect(request).toHaveBeenCalledWith(
+      '/establishments/e1/spaces',
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 });
 
