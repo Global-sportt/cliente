@@ -14,8 +14,11 @@ import {
   accessErrorMessage,
   apiMessage,
   createSpace,
+  fetchEstablishment,
   fetchMyEstablishments,
   fetchSpaceAvailability,
+  fetchSpaces,
+  updateSpace,
 } from './establishments';
 
 describe('accessErrorMessage', () => {
@@ -55,9 +58,15 @@ describe('establishments API client', () => {
   });
 
   it('consume el cliente Axios con params y data', async () => {
-    request.mockResolvedValueOnce([]).mockResolvedValueOnce({ id: 'sp' });
+    request.mockResolvedValue({});
     await fetchMyEstablishments();
     expect(request).toHaveBeenCalledWith('/me/establishments');
+
+    await fetchEstablishment('e1');
+    expect(request).toHaveBeenCalledWith('/establishments/e1');
+
+    await fetchSpaces('e1');
+    expect(request).toHaveBeenCalledWith('/establishments/e1/spaces');
 
     await fetchSpaceAvailability('e1', 's1', '2026-02-01');
     expect(request).toHaveBeenCalledWith(
@@ -75,6 +84,12 @@ describe('establishments API client', () => {
     expect(request).toHaveBeenCalledWith(
       '/establishments/e1/spaces',
       expect.objectContaining({ method: 'POST' }),
+    );
+
+    await updateSpace('e1', 's1', { name: 'Nueva' });
+    expect(request).toHaveBeenCalledWith(
+      '/establishments/e1/spaces/s1',
+      expect.objectContaining({ method: 'PATCH', data: { name: 'Nueva' } }),
     );
   });
 });

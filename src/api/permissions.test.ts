@@ -31,4 +31,27 @@ describe('fetchPermissions', () => {
       params: { establishmentId: 'e1' },
     });
   });
+
+  it('sin sede omite params y rechaza sede distinta', async () => {
+    request.mockResolvedValueOnce({
+      version: 'v1',
+      establishmentId: null,
+      membershipStatus: 'active',
+      permissions: { 'venue:read': 'own' },
+    });
+    await fetchPermissions();
+    expect(request).toHaveBeenLastCalledWith('/auth/me/permissions', {
+      params: undefined,
+    });
+
+    request.mockResolvedValueOnce({
+      version: 'v1',
+      establishmentId: 'other',
+      membershipStatus: 'active',
+      permissions: {},
+    });
+    await expect(fetchPermissions('e1')).rejects.toMatchObject({
+      code: 'PERMISSIONS_VENUE_MISMATCH',
+    });
+  });
 });
