@@ -46,3 +46,12 @@ Con CI activo y automático apagado, el análisis fiable es el del **workflow** 
 - Sonar: `sonar.javascript.lcov.reportPaths=./coverage/lcov.info` en `sonar-project.properties`.
 
 Sonar **no** ejecuta los tests; solo importa el LCOV generado en el job. El quality gate *Coverage on New Code* solo cubre líneas de `src/` presentes en ese informe (añade `*.test.ts` junto al código que muevas).
+
+## Cobertura en GitHub vs SonarCloud
+
+GitHub **no** muestra un porcentaje de cobertura propio (no hay reporte tipo Codecov en el diff). Lo que ves en el PR es el check **SonarCloud Code Analysis**, que resume el **quality gate** del último análisis enlazado al commit.
+
+- **0 % Coverage on New Code** con el workflow verde suele significar: el LCOV llegó, pero las **líneas nuevas del PR** (p. ej. `client.ts`, módulos Axios) **no están ejecutadas** en Vitest.
+- Si el job **SonarCloud / SonarCloud** falla o se omitió, el check de la app puede reflejar un análisis **sin** LCOV (o automático antiguo) → también 0 %.
+
+Confirma en SonarCloud → el análisis del commit del PR → pestaña **Coverage** (debe haber % global > 0 tras `test:coverage`). El gate mide solo **código nuevo** respecto a `develop`.
