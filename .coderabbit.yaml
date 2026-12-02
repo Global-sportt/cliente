@@ -1,0 +1,154 @@
+# CodeRabbit — Global-sportt/cliente
+# Fuente de verdad versionada. Referencia: https://docs.coderabbit.ai/reference/configuration
+# Schema validado: https://coderabbit.ai/integrations/schema.v2.json
+#
+# Contexto: portal React + Vite + TS. Los PRs se integran en `develop` (main es
+# solo releases). La revisión es advisory y la aprobación es humana: CodeRabbit
+# no aprueba ni bloquea el merge.
+language: es
+tone_instructions: >-
+  Responde en español neutro. Señala riesgo, archivo y corrección; no repitas lo
+  que ya cubren TypeScript, Vitest o Sonar. Prioriza sesión/CSRF, autorización,
+  fugas de datos y estados de UI incorrectos. No apruebes PRs.
+
+reviews:
+  # `chill`: equilibrio entre señal y ruido. El repo ya tiene typecheck, Vitest
+  # con cobertura y Sonar; `assertive` duplicaría avisos de estilo.
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  sequence_diagrams: true
+  estimate_code_review_effort: true
+  related_issues: true
+  related_prs: true
+  suggested_labels: true
+  auto_apply_labels: false
+  enable_prompt_for_ai_agents: true
+
+  # Repo público: detecta PRs basura de terceros sin evaluar los del equipo.
+  slop_detection:
+    enabled: true
+    include_all_authors: false
+
+  # Advisory: la aprobación es humana e independiente (no hay auto-approve).
+  auto_approvals:
+    enabled: false
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+    # CRÍTICO: la rama por defecto es `main`, pero los PRs van a `develop`.
+    base_branches:
+      - develop
+      - main
+
+  # Artefactos generados: no aportan señal de review.
+  path_filters:
+    - "!dist/**"
+    - "!coverage/**"
+    - "!node_modules/**"
+    - "!package-lock.json"
+    - "!**/*.js.map"
+
+  path_instructions:
+    - path: "src/api/**"
+      instructions: >-
+        Cliente HTTP único (ADR-0001): todo pasa por `src/api/client.ts` y la
+        instancia Axios `http`; no introduzcas `fetch`, `JSON.stringify` ni otra
+        instancia. Revisa que el access token siga en memoria (nunca
+        localStorage/sessionStorage), que login/refresh/CSRF no envíen un token
+        viejo, que las mutaciones lleven `X-CSRF-Token` desde la cookie
+        `reservas_csrf` y que 401, CSRF inválido, error de API y red/timeout se
+        normalicen a `ApiError`/`ProblemDetails` sin mostrar cuerpos crudos. Un
+        refresh sin promesa única, un reintento duplicado o un token logueado es
+        bloqueante.
+    - path: "src/auth/**"
+      instructions: >-
+        Sesión y autorización del portal: `ProtectedRoute`/`PermissionRoute`
+        exigen sesión y permiso con alcance de establecimiento; no confíes en
+        roles, slugs ni ids del cliente. Revisa que al cerrar sesión o recibir
+        401/403 se limpien usuario, permisos y caché de React Query, que no haya
+        bucles de redirección y que `VITE_AUTHZ_GUARD` no se use para saltarse la
+        comprobación en producción. La API sigue siendo la autoridad: el guard no
+        sustituye un 403.
+    - path: "src/pages/dashboard/**"
+      instructions: >-
+        React Query en pantallas del panel: usa las factorías de claves
+        (`venueKeys`, `establishmentKeys`) en vez de arrays sueltos; toda
+        mutación debe invalidar las queries afectadas (reservas, agenda,
+        disponibilidad, clientes) y no dejar datos obsoletos. Revisa estados de
+        carga/error, doble envío, `enabled` en queries dependientes y que montos
+        se formateen desde la unidad mínima (`formatMinor`) y las fechas en la
+        zona del establecimiento. Un update optimista sin rollback o una
+        invalidación ausente es un hallazgo.
+    - path: "src/components/**"
+      instructions: >-
+        Componentes de formulario y UI: React Hook Form + esquemas Zod de
+        `src/lib/schemas.ts`; valida en el borde y muestra el error junto al
+        campo. Revisa accesibilidad (label asociado, `aria-*`, foco, teclado),
+        botones deshabilitados durante el envío y que no se use
+        `dangerouslySetInnerHTML` con datos de la API. Un formulario que envía
+        datos sin validar o pierde foco/errores es un hallazgo.
+    - path: "src/dashboard/**"
+      instructions: >-
+        Modelo y hooks de datos del panel: respeta la zona horaria y la unidad
+        mínima monetaria; no mezcles fechas locales con ISO. Revisa que los hooks
+        no disparen queries sin establecimiento, que las dependencias de
+        `useEffect`/`useMemo` sean correctas y que los cálculos de agenda y
+        disponibilidad cubran bordes (cruces, slots contiguos, cambio de día).
+    - path: "src/**/*.test.*"
+      instructions: >-
+        Vitest: prueba comportamiento, no implementación. Señala aserciones
+        débiles (`toBeTruthy`, snapshots sin intención), mocks que esconden el
+        cliente HTTP real y casos ausentes de error (401/403/red/timeout),
+        refresh de sesión y limpieza de caché. Una prueba que no falla sin el
+        cambio no cubre nada.
+    - path: "docs/adr/**"
+      instructions: >-
+        Coherencia del ADR con el código del PR: decisión, alternativas y
+        consecuencias. Señala contradicciones entre el ADR-0001 (Axios único) y
+        lo implementado, y decisiones nuevas sin ADR.
+
+  tools:
+    # Stack real: sin ESLint, Prisma ni Markdown. El resto de herramientas se
+    # autodetecta por tipo de archivo.
+    eslint:
+      enabled: false
+    prismaLint:
+      enabled: false
+    markdownlint:
+      enabled: false
+    gitleaks:
+      enabled: true
+    osvScanner:
+      enabled: true
+    actionlint:
+      enabled: true
+
+  # Advisory: deja la decisión en el revisor humano y no bloquea el merge.
+  pre_merge_checks:
+    title:
+      mode: warning
+    description:
+      mode: warning
+    docstrings:
+      mode: off
+
+chat:
+  auto_reply: true
+  art: false
+  # Repo público: solo miembros de la organización pueden interactuar.
+  allow_non_org_members: false
+
+knowledge_base:
+  # Aprendizajes por repo (no globales): el repo es público y sus reglas son suyas.
+  learnings:
+    scope: local
+  web_search:
+    enabled: true
