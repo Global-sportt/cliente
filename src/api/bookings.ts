@@ -26,6 +26,7 @@ export interface Booking {
   totalMinor: string;
   currency: string;
   expiresAt: string | null;
+  lastPaymentReminderAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -41,7 +42,20 @@ export interface BookingListQuery {
 export const bookingKeys = {
   list: (establishmentId: string, query: BookingListQuery = {}) =>
     ['bookings', establishmentId, query] as const,
+  detail: (bookingId: string, establishmentId?: string | null) =>
+    ['booking', bookingId, establishmentId ?? null] as const,
 };
+
+export const fetchEstablishmentBooking = (
+  establishmentId: string,
+  bookingId: string,
+): Promise<Booking> =>
+  request<Booking>(
+    `/establishments/${encodeURIComponent(establishmentId)}/bookings/${encodeURIComponent(bookingId)}`,
+  );
+
+export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
+  request<Booking>(`/me/bookings/${encodeURIComponent(bookingId)}`);
 
 export function fetchEstablishmentBookings(
   establishmentId: string,

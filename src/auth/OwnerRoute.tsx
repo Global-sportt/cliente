@@ -1,11 +1,16 @@
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useOwnerCourts } from '../dashboard/useOwnerCourts';
 import { useMasterAccess } from '../dashboard/useMasterAccess';
+import { routesPreviewOpen } from './routePreview';
 
 export function OwnerRoute() {
   const location = useLocation();
   const { pendingEstablishments, establishmentsError, establishmentsStatus, canManage } = useOwnerCourts();
   const master = useMasterAccess();
+
+  if (routesPreviewOpen()) {
+    return <Outlet />;
+  }
 
   if (pendingEstablishments || (!canManage && master.checking)) {
     return (

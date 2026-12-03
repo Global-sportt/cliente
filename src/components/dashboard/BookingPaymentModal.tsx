@@ -1,64 +1,250 @@
 import { useEffect, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { apiMessage } from '../../api/establishments';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { updateBookingStatus } from '../../api/bookings';
 import {
+  startMyCardPayment,
   startTenantCardPayment,
   type CardOrigin,
   type CardPaymentStartResponse,
 } from '../../api/cardPayments';
+import { apiMessage } from '../../api/establishments';
+import {
+  resolveBookingForPayment,
+  resolveEstablishmentBooking,
+} from '../../api/resolveBooking';
 import type { Booking } from '../../api/venue';
+import { venueKeys } from '../../api/venue';
+import { upsertBookings } from '../../dashboard/bookingList';
 import { formatMinor } from '../../dashboard/model';
-import { DAVIPAY_METHOD_OPTIONS } from '../../lib/davipayMethods';
+import { formatSchedule } from '../../dashboard/venueTime';
+import { isBookingPaid, waitForBookingConfirmation } from '../../lib/bookingPaymentPoll';
 import { openDavipayCheckout } from '../../lib/davipayCheckout';
+import {
+  getMockPayOutcome,
+  mockCardPaymentStart,
+  mockSetBookingStatus,
+  mockSimulateCheckout,
+  paymentFlowMockEnabled,
+  setMockPayOutcome,
+  type MockPayOutcome,
+} from '../../mocks/paymentFlowMock';
+import {
+  DavipayCheckoutFields,
+  validateMockCheckout,
+  type DavipayCheckoutDraft,
+} from './DavipayCheckoutFields';
+import { useToast } from '../ToastProvider';
+import { DavipayChannelsList } from './DavipayChannelsList';
+
+const PAYMENT_FAILED_MESSAGE =
+  'El pago falló o fue rechazado por la pasarela. La reserva sigue en pendiente de pago: revisa los datos, elige otro medio o cancela si ya no deseas la reserva.';
+
+type CheckoutResult =
+  | { kind: 'failed' }
+  | { kind: 'paid'; booking: Booking }
+  | { kind: 'verify' };
 
 export function BookingPaymentModal({
   establishmentId,
   booking,
+  timeZone,
   queueLabel,
   onClose,
   onContinue,
+  onPaid,
+  variant = 'modal',
+  audience = 'staff',
 }: {
   establishmentId: string;
   booking: Booking;
+  timeZone: string;
   /** Ej. "1 de 3" cuando hay varias reservas con tarjeta. */
   queueLabel?: string;
   onClose: () => void;
   onContinue?: () => void;
+  /** La reserva dejó `pending_payment` (p. ej. confirmada). */
+  onPaid?: (booking: Booking) => void;
+  variant?: 'modal' | 'embedded';
+  audience?: 'staff' | 'player';
 }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
   const [cardOrigin, setCardOrigin] = useState<CardOrigin>('national');
   const [breakdown, setBreakdown] = useState<CardPaymentStartResponse | null>(null);
-
+  const [syncing, setSyncing] = useState(false);
+  const flowMock = paymentFlowMockEnabled();
+  const [mockOutcome, setMockOutcome] = useState<MockPayOutcome>(getMockPayOutcome());
+  const [checkoutMethod, setCheckoutMethod] = useState('tdc');
+  const [checkoutDraft, setCheckoutDraft] = useState<DavipayCheckoutDraft>({});
   useEffect(() => {
+    if (variant !== 'modal') return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, variant]);
+
+  const reloadBooking = () =>
+    audience === 'player'
+      ? resolveBookingForPayment(booking.id, establishmentId)
+      : resolveEstablishmentBooking(establishmentId, booking.id);
+
+  const startCardPayment = (cardOrigin: CardOrigin) =>
+    audience === 'player'
+      ? startMyCardPayment(booking.id, { cardOrigin })
+      : startTenantCardPayment(establishmentId, booking.id, { cardOrigin });
+
+  const notifyPaymentFailed = () => {
+    toast.error({
+      title: 'Pago fallido',
+      message:
+        audience === 'player'
+          ? `${PAYMENT_FAILED_MESSAGE} Puedes corregir los datos y pulsar de nuevo «Pagar ahora».`
+          : PAYMENT_FAILED_MESSAGE,
+    });
+  };
+
+  const notifyPaymentSuccess = (updated: Booking) => {
+    if (audience === 'player') return;
+    toast.success({
+      title: 'Pago exitoso',
+      message: `La reserva ${updated.publicCode} quedó confirmada.`,
+    });
+  };
+
+  const syncAfterCheckout = async () => {
+    setSyncing(true);
+    try {
+      const updated = await waitForBookingConfirmation(reloadBooking, {
+        timeoutMs: flowMock ? 1_500 : 18_000,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: venueKeys.bookings(establishmentId),
+      });
+      if (isBookingPaid(updated)) {
+        setBreakdown(null);
+        queryClient.setQueryData<Booking[]>(venueKeys.bookings(establishmentId), (current) =>
+          upsertBookings(current ?? [], [updated]),
+        );
+        notifyPaymentSuccess(updated);
+        onPaid?.(updated);
+        return;
+      }
+      notifyPaymentFailed();
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const start = useMutation({
     mutationFn: () =>
-      startTenantCardPayment(establishmentId, booking.id, { cardOrigin }),
-    onSuccess: (session) => setBreakdown(session),
-  });
-
-  const checkout = useMutation({
-    mutationFn: async (session: CardPaymentStartResponse) => {
-      await openDavipayCheckout(session, 'onpage');
+      flowMock ? Promise.resolve(mockCardPaymentStart()) : startCardPayment(cardOrigin),
+    onSuccess: (session) => {
+      setBreakdown(session);
+    },
+    onError: (error) => {
+      toast.error({
+        title: 'Error',
+        message: error instanceof Error ? error.message : apiMessage(error),
+      });
     },
   });
 
-  const error = start.error ?? checkout.error;
+  const checkout = useMutation({
+    mutationFn: async (session: CardPaymentStartResponse): Promise<CheckoutResult> => {
+      if (flowMock) {
+        const validation = validateMockCheckout(checkoutMethod, checkoutDraft);
+        if (validation) {
+          throw new Error(validation);
+        }
+        setMockPayOutcome(mockOutcome);
+        setSyncing(true);
+        try {
+          await mockSimulateCheckout(booking.id);
+          if (mockOutcome === 'pending') {
+            return { kind: 'failed' };
+          }
+          const updated = await reloadBooking();
+          return isBookingPaid(updated)
+            ? { kind: 'paid', booking: updated }
+            : { kind: 'failed' };
+        } finally {
+          setSyncing(false);
+        }
+      }
+      setSyncing(true);
+      try {
+        await openDavipayCheckout(session, 'onpage');
+        return { kind: 'verify' };
+      } finally {
+        setSyncing(false);
+      }
+    },
+    onSuccess: async (result) => {
+      if (result.kind === 'failed') {
+        notifyPaymentFailed();
+        await queryClient.invalidateQueries({
+          queryKey: venueKeys.bookings(establishmentId),
+        });
+        return;
+      }
+      if (result.kind === 'paid') {
+        setBreakdown(null);
+        queryClient.setQueryData<Booking[]>(venueKeys.bookings(establishmentId), (current) =>
+          upsertBookings(current ?? [], [result.booking]),
+        );
+        await queryClient.invalidateQueries({
+          queryKey: venueKeys.bookings(establishmentId),
+        });
+        notifyPaymentSuccess(result.booking);
+        onPaid?.(result.booking);
+        return;
+      }
+      await syncAfterCheckout();
+    },
+    onError: (error) => {
+      toast.error({
+        title: 'Error',
+        message: error instanceof Error ? error.message : apiMessage(error),
+      });
+    },
+  });
 
-  return (
-    <div className="dash-modal" role="presentation" onClick={onClose}>
-      <div
-        className="dash-modal-card dash-payment-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="payment-title"
-        onClick={(event) => event.stopPropagation()}
-      >
+  const cancelBooking = useMutation({
+    mutationFn: () =>
+      flowMock
+        ? Promise.resolve(mockSetBookingStatus(booking.id, 'cancelled'))
+        : updateBookingStatus(establishmentId, booking.id, 'cancelled'),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: venueKeys.bookings(establishmentId),
+      });
+      toast.success({
+        title: 'Reserva cancelada',
+        message: `Se canceló la reserva ${booking.publicCode}.`,
+      });
+      onClose();
+    },
+    onError: (error) => {
+      toast.error({
+        title: 'Error',
+        message: error instanceof Error ? error.message : apiMessage(error),
+      });
+    },
+  });
+
+  const slot = formatSchedule(booking.startsAt, booking.endsAt, timeZone);
+  const isPlayer = audience === 'player';
+
+  const card = (
+    <div
+      className="dash-modal-card dash-payment-card"
+      role={variant === 'modal' ? 'dialog' : 'region'}
+      aria-modal={variant === 'modal' ? true : undefined}
+      aria-labelledby="payment-title"
+      onClick={variant === 'modal' ? (event) => event.stopPropagation() : undefined}
+    >
         <div className="dash-modal-stage dash-payment-stage" aria-hidden="true">
           <span className="dash-ball-shadow" />
           <span className="dash-ball">
@@ -79,30 +265,74 @@ export function BookingPaymentModal({
                 {queueLabel ? ` · ${queueLabel}` : ''}
               </p>
               <h2 id="payment-title">Reserva {booking.publicCode}</h2>
+              <p className="dash-payment-slot">{slot.schedule}</p>
             </div>
-            <button type="button" aria-label="Cerrar" onClick={onClose}>
-              ×
-            </button>
+            {variant === 'modal' && (
+              <button type="button" aria-label="Cerrar" onClick={onClose}>
+                ×
+              </button>
+            )}
           </header>
 
           <p className="dash-payment-lede">
-            Elige el medio dentro del checkout seguro de DaviPay. La API ya creó tu reserva en{' '}
-            <strong>pendiente de pago</strong>; al aprobarse el cobro pasa a confirmada.
+            {isPlayer
+              ? 'Completa el pago con DaviPay para confirmar tu reserva. Si el cobro falla, puedes reintentar; la reserva sigue en pendiente de pago.'
+              : flowMock
+                ? 'Paso 1: calcula el total. Paso 2: elige medio (tarjeta, PSE, etc.) y completa los datos de prueba.'
+                : 'Elige el medio dentro del checkout seguro de DaviPay. La API ya creó tu reserva en '}
+            {!isPlayer && !flowMock && (
+              <>
+                <strong>pendiente de pago</strong>; al aprobarse el cobro pasa a confirmada.
+              </>
+            )}
+            {!isPlayer && flowMock && (
+              <>
+                {' '}
+                La reserva queda en <strong>pendiente de pago</strong> hasta confirmar el cobro.
+              </>
+            )}
           </p>
 
-          <ul className="dash-payment-methods" aria-label="Medios de pago disponibles en DaviPay">
-            {DAVIPAY_METHOD_OPTIONS.map((method) => (
-              <li key={method.id}>
-                <span className="dash-payment-method">
-                  <strong>{method.label}</strong>
-                  <small>{method.detail}</small>
-                  <em>{method.category}</em>
-                </span>
-              </li>
-            ))}
-          </ul>
+          {!breakdown ? (
+            <DavipayChannelsList />
+          ) : flowMock ? (
+            <>
+              <DavipayChannelsList selectedId={checkoutMethod} onSelect={setCheckoutMethod} />
+              <DavipayCheckoutFields
+                methodId={checkoutMethod}
+                draft={checkoutDraft}
+                onChange={(patch) => setCheckoutDraft((current) => ({ ...current, ...patch }))}
+              />
+            </>
+          ) : (
+            <DavipayChannelsList />
+          )}
 
-          {(!breakdown || !breakdown.internationalCardsAllowed) && (
+          {flowMock && breakdown && (
+            <fieldset className="dash-payment-mock-outcome">
+              <legend>Simulación (prueba)</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="mock-outcome"
+                  checked={mockOutcome === 'success'}
+                  onChange={() => setMockOutcome('success')}
+                />
+                Pago aprobado
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="mock-outcome"
+                  checked={mockOutcome === 'pending'}
+                  onChange={() => setMockOutcome('pending')}
+                />
+                Pago fallido / pendiente
+              </label>
+            </fieldset>
+          )}
+
+          {(!breakdown || (!breakdown.internationalCardsAllowed && checkoutMethod === 'tdc')) && (
             <fieldset className="dash-payment-origin">
               <legend>Origen de la tarjeta</legend>
               <label>
@@ -147,14 +377,12 @@ export function BookingPaymentModal({
             </dl>
           )}
 
-          {error && <p className="dash-form-error">{apiMessage(error)}</p>}
-
           <div className="dash-payment-actions">
             {!breakdown ? (
               <button
                 type="button"
                 className="dash-lime"
-                disabled={start.isPending}
+                disabled={start.isPending || syncing}
                 onClick={() => start.mutate()}
               >
                 {start.isPending ? 'Preparando…' : 'Continuar al pago'}
@@ -163,15 +391,38 @@ export function BookingPaymentModal({
               <button
                 type="button"
                 className="dash-lime"
-                disabled={checkout.isPending}
-                onClick={() => checkout.mutate(breakdown)}
+                disabled={checkout.isPending || syncing}
+                onClick={() => {
+                  if (flowMock) {
+                    const validation = validateMockCheckout(checkoutMethod, checkoutDraft);
+                    if (validation) {
+                      toast.error({ title: 'Revisa los datos', message: validation });
+                      return;
+                    }
+                  }
+                  checkout.mutate(breakdown);
+                }}
               >
-                {checkout.isPending ? 'Abriendo checkout…' : 'Abrir checkout DaviPay'}
+                {checkout.isPending || syncing
+                  ? 'Procesando pago…'
+                  : flowMock
+                    ? 'Pagar ahora'
+                    : 'Abrir checkout DaviPay'}
               </button>
             )}
-            {onContinue && (
+            {onContinue && audience === 'staff' && (
               <button type="button" className="dash-payment-secondary" onClick={onContinue}>
                 Pagar después
+              </button>
+            )}
+            {audience === 'staff' && (
+              <button
+                type="button"
+                className="dash-payment-secondary"
+                disabled={cancelBooking.isPending || syncing}
+                onClick={() => cancelBooking.mutate()}
+              >
+                {cancelBooking.isPending ? 'Cancelando…' : 'Cancelar reserva'}
               </button>
             )}
           </div>
@@ -180,7 +431,16 @@ export function BookingPaymentModal({
             <p className="dash-payment-hint">Modo de pruebas activo: usa los medios de prueba de DaviPay.</p>
           )}
         </div>
-      </div>
+    </div>
+  );
+
+  if (variant === 'embedded') {
+    return <div className="public-payment-checkout">{card}</div>;
+  }
+
+  return (
+    <div className="dash-modal" role="presentation" onClick={onClose}>
+      {card}
     </div>
   );
 }

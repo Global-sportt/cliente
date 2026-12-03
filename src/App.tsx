@@ -17,9 +17,11 @@ import { CourtsPage } from './pages/dashboard/CourtsPage';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
+import { CreditsPage } from './pages/dashboard/CreditsPage';
 import { ReservationsPage } from './pages/dashboard/ReservationsPage';
 import { SettingsPage } from './pages/dashboard/SettingsPage';
 import { BookingPaymentReturnPage } from './pages/BookingPaymentReturnPage';
+import { PublicBookingPaymentPage } from './pages/PublicBookingPaymentPage';
 
 export default function App() {
   return (
@@ -30,11 +32,12 @@ export default function App() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
+      <Route path="/pagar/reserva/:bookingId" element={<PublicBookingPaymentPage />} />
+      <Route path="/reservas/:bookingId" element={<BookingPaymentReturnPage />} />
 
       <Route element={<ProtectedRoute />}>
         {/* Solo sesión: la cuenta del jugador no exige una clave de sede. */}
         <Route path="/" element={<HomePage />} />
-        <Route path="/reservas/:bookingId" element={<BookingPaymentReturnPage />} />
 
         <Route
           path="/panel/:establishmentId"
@@ -61,6 +64,7 @@ export default function App() {
             <Route path="/panel" element={<DashboardPage />} />
             <Route path="/panel/canchas" element={<CourtsPage />} />
             <Route path="/panel/reservas" element={<ReservationsPage />} />
+            <Route path="/panel/creditos" element={<CreditsPage />} />
             <Route path="/panel/calendario" element={<CalendarPage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />
             <Route path="/panel/configuracion" element={<SettingsPage />} />

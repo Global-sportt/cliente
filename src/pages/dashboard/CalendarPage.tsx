@@ -10,6 +10,7 @@ import {
   type BookingStatus,
 } from '../../api/venue';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
+import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { personName, STATUS_LABEL, type BookingView } from '../../dashboard/bookingView';
 import { formatMinor } from '../../dashboard/model';
@@ -19,6 +20,7 @@ import { formatMonthTitle, formatSchedule, monthStart, shiftDate } from '../../d
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
 export function CalendarPage() {
+  const toast = useToast();
   const data = useVenueData();
   const queryClient = useQueryClient();
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -48,6 +50,9 @@ export function CalendarPage() {
           ? { ...current, status: booking.status, statusLabel: STATUS_LABEL[booking.status] }
           : current,
       );
+    },
+    onError: (error) => {
+      toast.error({ title: 'Error', message: apiMessage(error) });
     },
   });
 
@@ -153,7 +158,6 @@ export function CalendarPage() {
             : undefined
         }
         statusPending={statusChange.isPending}
-        statusError={statusChange.isError ? apiMessage(statusChange.error) : null}
       />
     </section>
   );

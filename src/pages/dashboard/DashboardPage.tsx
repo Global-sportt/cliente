@@ -6,6 +6,7 @@ import { updateBookingStatus, venueKeys } from '../../api/venue';
 import { apiMessage } from '../../api/establishments';
 import { ReservationChart } from '../../components/dashboard/ReservationChart';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
+import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import {
   chartFromBookings,
@@ -26,6 +27,7 @@ import { useVenueData } from '../../dashboard/useVenueData';
 const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
 
 export function DashboardPage() {
+  const toast = useToast();
   const data = useVenueData();
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<BookingView | null>(null);
@@ -85,6 +87,9 @@ export function DashboardPage() {
           formatMinor(booking.totalMinor),
         ),
       );
+    },
+    onError: (error) => {
+      toast.error({ title: 'Error', message: apiMessage(error) });
     },
   });
 
@@ -176,7 +181,6 @@ export function DashboardPage() {
             : undefined
         }
         statusPending={statusChange.isPending}
-        statusError={statusChange.isError ? apiMessage(statusChange.error) : null}
       />
     </div>
   );

@@ -1,3 +1,5 @@
+import { upsertBookings } from '../dashboard/bookingList';
+import { mockTenantBookings, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
 import { request } from './client';
 
 /**
@@ -31,6 +33,7 @@ export interface Booking {
   totalMinor: string;
   currency: string;
   expiresAt: string | null;
+  lastPaymentReminderAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -93,6 +96,8 @@ export interface EstablishmentCustomer {
   id: string;
   displayName: string | null;
   email: string;
+  /** Cuando la API lo exponga; usado para ubicar reservas pendientes. */
+  nationalId?: string | null;
   bookingsCount: number;
   lastBookingAt: string;
 }
@@ -153,14 +158,26 @@ export function fetchTenantBookings(
   establishmentId: string,
   query: ListBookingsQuery = {},
 ): Promise<Booking[]> {
-  return request<Booking[]>(tenantPath(establishmentId, '/bookings'), {
-    params: {
-      status: query.status,
-      spaceId: query.spaceId,
-      playerId: query.playerId,
-      date: query.date,
-    },
-  });
+  const fetchRemote = () =>
+    request<Booking[]>(tenantPath(establishmentId, '/bookings'), {
+      params: {
+        status: query.status,
+        spaceId: query.spaceId,
+        playerId: query.playerId,
+        date: query.date,
+      },
+    });
+
+  if (!paymentFlowMockEnabled()) {
+    return fetchRemote();
+  }
+
+  const mergeMock = (rows: Booking[]) =>
+    upsertBookings(rows, mockTenantBookings(establishmentId));
+
+  return fetchRemote()
+    .then((rows) => (rows.length > 0 ? mergeMock(rows) : mockTenantBookings(establishmentId)))
+    .catch(() => mockTenantBookings(establishmentId));
 }
 
 export function createTenantBooking(

@@ -7,6 +7,9 @@ interface ImportMetaEnv {
    * fixture local. `strict`: el guard aplica `GET /auth/me/permissions`.
    */
   readonly VITE_AUTHZ_GUARD?: 'off' | 'strict';
+  /** `0` desactiva la vista previa sin guards en desarrollo. */
+  readonly VITE_ROUTES_UNPROTECTED?: string;
+  readonly VITE_PAYMENT_FLOW_MOCK?: string;
 }
 
 interface ImportMeta {

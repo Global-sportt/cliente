@@ -7,11 +7,16 @@ import { useAuth } from './AuthProvider';
 import { authzGuardEnabled } from './guardMode';
 import type { PermissionScopeRequirement } from './permissionScope';
 import { usePermissions } from './usePermissions';
+import { routesPreviewOpen } from './routePreview';
 
 /** Sesión obligatoria. Las rutas públicas viven fuera de este layout. */
 export function ProtectedRoute() {
   const { status } = useAuth();
   const location = useLocation();
+
+  if (routesPreviewOpen()) {
+    return <Outlet />;
+  }
 
   if (status === 'loading') {
     return <FullPageLoader label="Cargando tu sesión…" />;
@@ -50,6 +55,10 @@ export function PermissionRoute({
   const { establishmentId } = useParams();
   const permissions = usePermissions(establishmentId);
   const location = useLocation();
+
+  if (routesPreviewOpen()) {
+    return <Outlet />;
+  }
 
   if (status === 'loading') {
     return <FullPageLoader label="Cargando tu sesión…" />;

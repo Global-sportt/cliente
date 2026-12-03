@@ -5,11 +5,13 @@ import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { SampleBadge } from './SampleBadge';
 import { previewNotifications } from '../../dashboard/model';
+import { routesPreviewOpen } from '../../auth/routePreview';
 
 const NAV = [
   { to: '/panel', label: 'Dashboard', end: true, icon: 'home' },
   { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
   { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
+  { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
   { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
   { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
   { to: '/panel/configuracion', label: 'Configuración', icon: 'settings' },
@@ -56,6 +58,8 @@ export function DashboardLayout() {
     }
   };
 
+  const previewRoutes = routesPreviewOpen();
+
   return (
     <div className={`dash${navOpen ? ' dash-nav-open' : ''}`}>
       <aside className="dash-side">
@@ -93,6 +97,12 @@ export function DashboardLayout() {
       </aside>
 
       <div className="dash-body">
+        {previewRoutes && (
+          <div className="dash-route-preview-banner" role="status">
+            Vista previa temporal: sin login ni comprobación de sede. Desactivar con{' '}
+            <code>VITE_ROUTES_UNPROTECTED=0</code> en <code>.env.local</code>.
+          </div>
+        )}
         <header className="dash-top" ref={topRef}>
           <button
             className="dash-menu-button"
@@ -203,6 +213,15 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <rect x="3.5" y="5" width="17" height="15" rx="2" />
         <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17" />
+      </svg>
+    );
+  }
+  if (name === 'credits') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="6" width="18" height="14" rx="2" />
+        <path d="M3 10h18" />
+        <path d="M7 15h4" />
       </svg>
     );
   }

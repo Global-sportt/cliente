@@ -31,8 +31,7 @@ export function startTenantCardPayment(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings/${encodeURIComponent(bookingId)}/card-payment`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(options.cardOrigin ? { cardOrigin: options.cardOrigin } : {}),
+      data: options.cardOrigin ? { cardOrigin: options.cardOrigin } : {},
     },
   );
 }
@@ -45,8 +44,7 @@ export function startMyCardPayment(
     `/me/bookings/${encodeURIComponent(bookingId)}/card-payment`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(options.cardOrigin ? { cardOrigin: options.cardOrigin } : {}),
+      data: options.cardOrigin ? { cardOrigin: options.cardOrigin } : {},
     },
   );
 }

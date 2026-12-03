@@ -18,6 +18,7 @@ import {
 } from '../api/client';
 import { clearPermissionsCache } from '../api/permissionsCache';
 import type { AuthSession, PublicUser } from '../api/types';
+import { PREVIEW_USER, routesPreviewOpen } from './routePreview';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
 
@@ -51,6 +52,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void (async () => {
       const session = await restoreSession();
       if (cancelled) return;
+      if (!session && routesPreviewOpen()) {
+        setUser(PREVIEW_USER);
+        setStatus('authenticated');
+        return;
+      }
       setUser(session?.user ?? null);
       setStatus(session ? 'authenticated' : 'anonymous');
     })();

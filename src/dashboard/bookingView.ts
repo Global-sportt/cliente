@@ -8,8 +8,27 @@ export const STATUS_LABEL: Record<BookingStatus, string> = {
   checked_in: 'En cancha',
   completed: 'Completada',
   cancelled: 'Cancelada',
-  expired: 'Vencida',
+  expired: 'Pendiente',
   no_show: 'No asistió',
+};
+
+/** Texto corto en botones de cambio de estado (puede diferir de la etiqueta de listado). */
+export const STATUS_ACTION_LABEL: Partial<Record<BookingStatus, string>> = {
+  confirmed: 'Confirmada',
+  cancelled: 'Cancelada',
+  expired: 'Pendiente',
+  checked_in: 'En cancha',
+  completed: 'Completada',
+  no_show: 'No asistió',
+};
+
+export const STATUS_ACTION_CLASS: Partial<Record<BookingStatus, string>> = {
+  confirmed: 'dash-status-btn--confirm',
+  cancelled: 'dash-status-btn--cancel',
+  expired: 'dash-status-btn--pending',
+  checked_in: 'dash-status-btn--checkin',
+  completed: 'dash-status-btn--complete',
+  no_show: 'dash-status-btn--noshow',
 };
 
 /** Statuses the API counts as venue revenue. */

@@ -1,21 +1,29 @@
 import { useEffect } from 'react';
 import type { BookingStatus } from '../../api/venue';
-import { NEXT_STATUSES, STATUS_LABEL, type BookingView } from '../../dashboard/bookingView';
+import {
+  NEXT_STATUSES,
+  STATUS_ACTION_CLASS,
+  STATUS_ACTION_LABEL,
+  type BookingView,
+} from '../../dashboard/bookingView';
 
 export function ReservationDetail({
   reservation,
   onClose,
   onStatus,
-  onPay,
+  paymentReminder,
   statusPending = false,
-  statusError = null,
 }: {
   reservation: BookingView | null;
   onClose: () => void;
   onStatus?: (status: BookingStatus) => void;
-  onPay?: () => void;
+  paymentReminder?: {
+    onSend: () => void;
+    pending?: boolean;
+    disabled?: boolean;
+    disabledHint?: string;
+  };
   statusPending?: boolean;
-  statusError?: string | null;
 }) {
   useEffect(() => {
     if (!reservation) return;
@@ -59,6 +67,7 @@ export function ReservationDetail({
             <div>
               <p>Detalle de la reserva · {reservation.publicCode}</p>
               <h2 id="reservation-detail-title">{reservation.court}</h2>
+              <p className="dash-reservation-when">{reservation.schedule}</p>
             </div>
             <button type="button" aria-label="Cerrar" onClick={onClose}>
               ×
@@ -87,10 +96,20 @@ export function ReservationDetail({
               </div>
             )}
           </dl>
-          {reservation.status === 'pending_payment' && onPay && (
-            <button type="button" className="dash-lime dash-lime-compact" onClick={onPay}>
-              Pagar con DaviPay
-            </button>
+          {reservation.status === 'pending_payment' && paymentReminder && (
+            <div className="dash-payment-reminder-action">
+              <button
+                type="button"
+                className="dash-lime dash-lime-compact"
+                disabled={paymentReminder.pending || paymentReminder.disabled}
+                onClick={paymentReminder.onSend}
+              >
+                {paymentReminder.pending ? 'Enviando recordatorio…' : 'Recordatorio push de cobro'}
+              </button>
+              {paymentReminder.disabledHint && (
+                <p className="dash-payment-reminder-hint">{paymentReminder.disabledHint}</p>
+              )}
+            </div>
           )}
           {next.length > 0 && (
             <div className="dash-status-actions">
@@ -98,15 +117,20 @@ export function ReservationDetail({
                 <button
                   key={status}
                   type="button"
+                  className={[
+                    'dash-status-btn',
+                    STATUS_ACTION_CLASS[status] ?? '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                   disabled={statusPending}
                   onClick={() => onStatus?.(status)}
                 >
-                  {STATUS_LABEL[status]}
+                  {STATUS_ACTION_LABEL[status] ?? status}
                 </button>
               ))}
             </div>
           )}
-          {statusError && <p className="dash-form-error">{statusError}</p>}
         </div>
       </div>
     </div>
