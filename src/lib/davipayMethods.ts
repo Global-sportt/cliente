@@ -6,53 +6,23 @@ export interface DavipayMethodOption {
   category: string;
 }
 
-export const DAVIPAY_METHOD_OPTIONS: readonly DavipayMethodOption[] = [
-  {
-    id: 'tdc',
-    category: 'Tarjetas',
-    label: 'Tarjeta crédito o débito',
-    detail: 'Visa, Mastercard, Amex, Diners, Codensa y más',
-  },
-  {
-    id: 'pse',
-    category: 'Banca',
-    label: 'PSE',
-    detail: 'Cuentas de ahorro o corriente',
-  },
-  {
-    id: 'bbc',
-    category: 'Banca',
-    label: 'Botón Bancolombia',
-    detail: 'Cuentas de ahorro Davivienda',
-  },
-  {
-    id: 'dp',
-    category: 'Billeteras',
-    label: 'Daviplata',
-    detail: 'Pago desde la app Daviplata',
-  },
-  {
-    id: 'cash',
-    category: 'Efectivo',
-    label: 'Efectivo',
-    detail: 'Efecty, Gana, Punto Red, Red Servi, SuRed',
-  },
-  {
-    id: 'pbr',
-    category: 'Puntos',
-    label: 'Puntos y bonos',
-    detail: 'Davipuntos, Puntos Colombia',
-  },
-  {
-    id: 'mi',
-    category: 'Internacional',
-    label: 'PayPal y SafetyPay',
-    detail: 'Medios internacionales',
-  },
-  {
-    id: 'breb',
-    category: 'QR',
-    label: 'QR Bre-B',
-    detail: 'Transferencia instantánea',
-  },
-] as const;
+/** [id, categoría, etiqueta, detalle] — catálogo estático sin bloques repetidos para CPD. */
+const DAVIPAY_METHOD_ROWS: ReadonlyArray<readonly [string, string, string, string]> = [
+  ['tdc', 'Tarjetas', 'Tarjeta crédito o débito', 'Visa, Mastercard, Amex, Diners, Codensa y más'],
+  ['pse', 'Banca', 'PSE', 'Cuentas de ahorro o corriente'],
+  ['bbc', 'Banca', 'Botón Bancolombia', 'Cuentas de ahorro Davivienda'],
+  ['dp', 'Billeteras', 'Daviplata', 'Pago desde la app Daviplata'],
+  ['cash', 'Efectivo', 'Efectivo', 'Efecty, Gana, Punto Red, Red Servi, SuRed'],
+  ['pbr', 'Puntos', 'Puntos y bonos', 'Davipuntos, Puntos Colombia'],
+  ['mi', 'Internacional', 'PayPal y SafetyPay', 'Medios internacionales'],
+  ['breb', 'QR', 'QR Bre-B', 'Transferencia instantánea'],
+];
+
+export const DAVIPAY_METHOD_OPTIONS: readonly DavipayMethodOption[] = DAVIPAY_METHOD_ROWS.map(
+  ([id, category, label, detail]) => ({
+    id,
+    category,
+    label,
+    detail,
+  }),
+);

@@ -1,5 +1,6 @@
 import { upsertBookings } from '../dashboard/bookingList';
 import { mockTenantBookings, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
+import { fetchEstablishmentBookings } from './bookings';
 import { request } from './client';
 
 /**
@@ -160,15 +161,7 @@ export function fetchTenantBookings(
   establishmentId: string,
   query: ListBookingsQuery = {},
 ): Promise<Booking[]> {
-  const fetchRemote = () =>
-    request<Booking[]>(tenantPath(establishmentId, '/bookings'), {
-      params: {
-        status: query.status,
-        spaceId: query.spaceId,
-        playerId: query.playerId,
-        date: query.date,
-      },
-    });
+  const fetchRemote = () => fetchEstablishmentBookings(establishmentId, query);
 
   if (!paymentFlowMockEnabled()) {
     return fetchRemote();
