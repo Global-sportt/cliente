@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { updateBookingStatus } from '../../api/bookings';
+import { bookingKeys, updateBookingStatus } from '../../api/bookings';
 import {
   startMyCardPayment,
   startTenantCardPayment,
@@ -9,15 +9,15 @@ import {
 } from '../../api/cardPayments';
 import { apiMessage } from '../../api/establishments';
 import {
-  resolveBookingForPayment,
   resolveEstablishmentBooking,
+  resolvePublicBookingForPayment,
 } from '../../api/resolveBooking';
 import type { Booking } from '../../api/venue';
 import { venueKeys } from '../../api/venue';
 import { upsertBookings } from '../../dashboard/bookingList';
 import { formatMinor } from '../../dashboard/model';
 import { formatSchedule } from '../../dashboard/venueTime';
-import { isBookingPaid, waitForBookingConfirmation } from '../../lib/bookingPaymentPoll';
+import { isCardPaymentSettled, waitForBookingConfirmation } from '../../lib/bookingPaymentPoll';
 import { openDavipayCheckout } from '../../lib/davipayCheckout';
 import {
   getMockPayOutcome,
@@ -87,8 +87,20 @@ export function BookingPaymentModal({
 
   const reloadBooking = () =>
     audience === 'player'
-      ? resolveBookingForPayment(booking.id, establishmentId)
+      ? resolvePublicBookingForPayment(booking.id)
       : resolveEstablishmentBooking(establishmentId, booking.id);
+
+  const refreshBookingQueries = async () => {
+    if (audience === 'player') {
+      await queryClient.invalidateQueries({
+        queryKey: bookingKeys.detail(booking.id, 'public'),
+      });
+      return;
+    }
+    await queryClient.invalidateQueries({
+      queryKey: venueKeys.bookings(establishmentId),
+    });
+  };
 
   const startCardPayment = (cardOrigin: CardOrigin) =>
     audience === 'player'
@@ -119,16 +131,26 @@ export function BookingPaymentModal({
       const updated = await waitForBookingConfirmation(reloadBooking, {
         timeoutMs: flowMock ? 1_500 : 18_000,
       });
-      await queryClient.invalidateQueries({
-        queryKey: venueKeys.bookings(establishmentId),
-      });
-      if (isBookingPaid(updated)) {
+      await refreshBookingQueries();
+      if (isCardPaymentSettled(updated)) {
         setBreakdown(null);
-        queryClient.setQueryData<Booking[]>(venueKeys.bookings(establishmentId), (current) =>
-          upsertBookings(current ?? [], [updated]),
-        );
+        if (audience === 'staff') {
+          queryClient.setQueryData<Booking[]>(venueKeys.bookings(establishmentId), (current) =>
+            upsertBookings(current ?? [], [updated]),
+          );
+        }
         notifyPaymentSuccess(updated);
         onPaid?.(updated);
+        return;
+      }
+      if (updated.status === 'pending_payment') {
+        toast.info({
+          title: 'Pago en proceso',
+          message:
+            audience === 'player'
+              ? 'Aún no vemos la confirmación del cobro. Espera un momento y, si sigue pendiente, pulsa «Pagar ahora» de nuevo.'
+              : 'El cobro puede tardar unos segundos. Revisa el estado antes de dar por fallido el pago.',
+        });
         return;
       }
       notifyPaymentFailed();
@@ -163,12 +185,14 @@ export function BookingPaymentModal({
         try {
           await mockSimulateCheckout(booking.id);
           if (mockOutcome === 'pending') {
-            return { kind: 'failed' };
+            return { kind: 'verify' };
           }
           const updated = await reloadBooking();
-          return isBookingPaid(updated)
+          return isCardPaymentSettled(updated)
             ? { kind: 'paid', booking: updated }
-            : { kind: 'failed' };
+            : updated.status === 'pending_payment'
+              ? { kind: 'verify' }
+              : { kind: 'failed' };
         } finally {
           setSyncing(false);
         }
@@ -184,19 +208,17 @@ export function BookingPaymentModal({
     onSuccess: async (result) => {
       if (result.kind === 'failed') {
         notifyPaymentFailed();
-        await queryClient.invalidateQueries({
-          queryKey: venueKeys.bookings(establishmentId),
-        });
+        await refreshBookingQueries();
         return;
       }
       if (result.kind === 'paid') {
         setBreakdown(null);
-        queryClient.setQueryData<Booking[]>(venueKeys.bookings(establishmentId), (current) =>
-          upsertBookings(current ?? [], [result.booking]),
-        );
-        await queryClient.invalidateQueries({
-          queryKey: venueKeys.bookings(establishmentId),
-        });
+        if (audience === 'staff') {
+          queryClient.setQueryData<Booking[]>(venueKeys.bookings(establishmentId), (current) =>
+            upsertBookings(current ?? [], [result.booking]),
+          );
+        }
+        await refreshBookingQueries();
         notifyPaymentSuccess(result.booking);
         onPaid?.(result.booking);
         return;

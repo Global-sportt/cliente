@@ -63,6 +63,14 @@ describe('resolveBooking', () => {
     expect(seedDemoBookingForPublicPay).toHaveBeenCalled();
   });
 
+  it('resolveBookingForPayment sin sede usa solo /me', async () => {
+    request.mockResolvedValueOnce(booking);
+    const row = await resolveBookingForPayment('b1', null);
+    expect(row).toEqual(booking);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('/me/bookings/b1');
+  });
+
   it('resolveBookingForPayment cae en /me tras 404 de sede', async () => {
     request
       .mockRejectedValueOnce(

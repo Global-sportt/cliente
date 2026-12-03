@@ -5,7 +5,7 @@ import { shouldRetry } from '../api/client';
 import { apiMessage } from '../api/establishments';
 import { resolveBookingForPayment } from '../api/resolveBooking';
 import { STATUS_LABEL } from '../dashboard/bookingView';
-import { isBookingPaid } from '../lib/bookingPaymentPoll';
+import { isCardPaymentSettled } from '../lib/bookingPaymentPoll';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -24,7 +24,7 @@ export function BookingPaymentReturnPage() {
   });
 
   const booking = bookingQuery.data;
-  const paid = booking ? isBookingPaid(booking) : false;
+  const cardSettled = booking ? isCardPaymentSettled(booking) : false;
   const pendingCard =
     booking?.status === 'pending_payment' && booking.paymentMethod === 'card';
 
@@ -32,7 +32,9 @@ export function BookingPaymentReturnPage() {
     <div className="app-shell">
       <main className="app-main">
         <section className="panel dash-payment-return">
-          <h1>{paid ? 'Pago confirmado' : 'Estado de tu pago'}</h1>
+          <h1>
+            {cardSettled ? 'Pago confirmado' : pendingCard ? 'Estado de tu pago' : 'Estado de tu reserva'}
+          </h1>
 
           {!validId && (
             <p className="dash-form-error">Falta un id de reserva válido en la URL.</p>
@@ -51,7 +53,7 @@ export function BookingPaymentReturnPage() {
 
           {booking && (
             <>
-              {paid ? (
+              {cardSettled ? (
                 <p>
                   La reserva <strong>{booking.publicCode}</strong> está{' '}
                   <strong>{STATUS_LABEL[booking.status]}</strong>.
@@ -78,7 +80,7 @@ export function BookingPaymentReturnPage() {
               Reintentar pago
             </Link>
           )}
-          {booking && (
+          {booking && (pendingCard || cardSettled) && (
             <Link className="header-link" to={`/pagar/reserva/${booking.id}`}>
               Gestionar pago
             </Link>

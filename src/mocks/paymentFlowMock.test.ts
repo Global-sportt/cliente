@@ -3,12 +3,19 @@ import type { Booking } from '../api/venue';
 import {
   MOCK_DEMO_BOOKING_ID,
   MOCK_PLAYER_EMAIL,
+  MOCK_PLAYER_ID,
   MOCK_PLAYER_PHONE,
   ensureDemoPendingBooking,
   mockGetBookingWithPlayerContact,
   mockRemoveBooking,
+  mockCardPaymentStart,
+  mockCreateBooking,
   mockSendPaymentLinkEmail,
+  mockSendPaymentReminder,
+  mockSetBookingStatus,
+  mockSimulateCheckout,
   mockTenantBookings,
+  setMockPayOutcome,
 } from './paymentFlowMock';
 
 describe('paymentFlowMock', () => {
@@ -31,6 +38,38 @@ describe('paymentFlowMock', () => {
     expect(sent.sentToEmail).toBe('jugador@mock.local');
     const after = mockGetBookingWithPlayerContact(MOCK_DEMO_BOOKING_ID);
     expect(after.lastPaymentLinkEmailAt).not.toBeNull();
+  });
+
+  it('mockSendPaymentReminder y mockSetBookingStatus actualizan el store', () => {
+    const created = mockCreateBooking({
+      establishmentId: 'est-x',
+      spaceId: 's1',
+      playerId: MOCK_PLAYER_ID,
+      paymentMethod: 'card',
+      startsAt: new Date().toISOString(),
+      endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const reminder = mockSendPaymentReminder(created.id, 'Paga {{codigo}}');
+    expect(reminder.bookingId).toBe(created.id);
+    const confirmed = mockSetBookingStatus(created.id, 'confirmed');
+    expect(confirmed.status).toBe('confirmed');
+  });
+
+  it('mockCardPaymentStart y mockSimulateCheckout confirman según outcome', async () => {
+    const created = mockCreateBooking({
+      establishmentId: 'est-y',
+      spaceId: 's1',
+      playerId: MOCK_PLAYER_ID,
+      paymentMethod: 'card',
+      startsAt: new Date().toISOString(),
+      endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const start = mockCardPaymentStart();
+    expect(start.checkout.sessionId).toBe('mock_session');
+
+    setMockPayOutcome('success');
+    await mockSimulateCheckout(created.id);
+    expect(mockGetBookingWithPlayerContact(created.id).status).toBe('confirmed');
   });
 
   it('mockRemoveBooking elimina la reserva del store', () => {

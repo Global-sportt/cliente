@@ -4,6 +4,10 @@ const PAID_STATUSES = new Set<Booking['status']>(['confirmed', 'checked_in', 'co
 
 export const isBookingPaid = (booking: Booking): boolean => PAID_STATUSES.has(booking.status);
 
+/** Cobro con tarjeta confirmado (no confundir con reserva en efectivo ya confirmada). */
+export const isCardPaymentSettled = (booking: Booking): boolean =>
+  booking.paymentMethod === 'card' && isBookingPaid(booking);
+
 export const waitForBookingConfirmation = async (
   load: () => Promise<Booking>,
   options?: { timeoutMs?: number },

@@ -13,7 +13,7 @@ import { FullPageLoader } from '../components/FullPageLoader';
 import { useToast } from '../components/ToastProvider';
 import { STATUS_LABEL } from '../dashboard/bookingView';
 import { formatMinor } from '../dashboard/model';
-import { isBookingPaid } from '../lib/bookingPaymentPoll';
+import { isCardPaymentSettled } from '../lib/bookingPaymentPoll';
 import { formatSchedule } from '../dashboard/venueTime';
 import { MOCK_DEMO_BOOKING_ID, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
 
@@ -45,9 +45,9 @@ export function PublicBookingPaymentPage() {
   });
 
   const timeZone = venueQuery.data?.timezone ?? 'America/Bogota';
-  const paid = booking ? isBookingPaid(booking) : false;
+  const cardSettled = booking ? isCardPaymentSettled(booking) : false;
   const payable =
-    booking?.status === 'pending_payment' && booking.paymentMethod === 'card' && !paid;
+    booking?.status === 'pending_payment' && booking.paymentMethod === 'card' && !cardSettled;
 
   const handlePaid = (updated: Booking) => {
     setConfirmed(updated);
@@ -97,7 +97,7 @@ export function PublicBookingPaymentPage() {
 
   const schedule = formatSchedule(booking.startsAt, booking.endsAt, timeZone);
 
-  if (paid) {
+  if (cardSettled) {
     return (
       <AuthLayout>
         <section className="public-payment-success" aria-labelledby="pay-ok-title">

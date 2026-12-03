@@ -3,12 +3,24 @@ import type { CardPaymentStartResponse } from '../api/cardPayments';
 const loadScript = (url: string): Promise<void> => {
   const existing = document.querySelector<HTMLScriptElement>(`script[data-davipay-src="${url}"]`);
   if (existing) {
-    return existing.dataset.loaded === 'true'
-      ? Promise.resolve()
-      : new Promise((resolve, reject) => {
-          existing.addEventListener('load', () => resolve(), { once: true });
-          existing.addEventListener('error', () => reject(new Error('script_error')), { once: true });
-        });
+    if (existing.dataset.loaded === 'true') {
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const onLoad = () => {
+        existing.removeEventListener('load', onLoad);
+        existing.removeEventListener('error', onError);
+        resolve();
+      };
+      const onError = () => {
+        existing.removeEventListener('load', onLoad);
+        existing.removeEventListener('error', onError);
+        existing.remove();
+        reject(new Error('No se pudo cargar el checkout de DaviPay.'));
+      };
+      existing.addEventListener('load', onLoad, { once: true });
+      existing.addEventListener('error', onError, { once: true });
+    });
   }
 
   return new Promise((resolve, reject) => {
@@ -26,7 +38,10 @@ const loadScript = (url: string): Promise<void> => {
     );
     script.addEventListener(
       'error',
-      () => reject(new Error('No se pudo cargar el checkout de DaviPay.')),
+      () => {
+        script.remove();
+        reject(new Error('No se pudo cargar el checkout de DaviPay.'));
+      },
       { once: true },
     );
     document.body.appendChild(script);

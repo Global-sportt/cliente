@@ -1,11 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { request } = vi.hoisted(() => ({
+const { request, paymentFlowMockEnabled, mockTenantBookings } = vi.hoisted(() => ({
   request: vi.fn(),
+  paymentFlowMockEnabled: vi.fn(() => false),
+  mockTenantBookings: vi.fn(() => [] as import('./venue').Booking[]),
 }));
 
 vi.mock('./client', () => ({
   request,
+}));
+
+vi.mock('../mocks/paymentFlowMock', () => ({
+  paymentFlowMockEnabled,
+  mockTenantBookings,
 }));
 
 import {
@@ -20,10 +27,30 @@ import {
   updateBookingStatus,
 } from './venue';
 
+const sampleBooking = (): import('./venue').Booking => ({
+  id: 'bk-remote',
+  publicCode: 'GS-R',
+  establishmentId: 'est-1',
+  spaceId: 's1',
+  playerId: 'p1',
+  createdByUserId: 'p1',
+  startsAt: '2026-01-01T10:00:00.000Z',
+  endsAt: '2026-01-01T11:00:00.000Z',
+  status: 'pending_payment',
+  paymentMethod: 'card',
+  totalMinor: '1',
+  currency: 'COP',
+  expiresAt: null,
+  createdAt: '',
+  updatedAt: '',
+});
+
 describe('venue API', () => {
   beforeEach(() => {
     request.mockReset();
     request.mockResolvedValue({});
+    paymentFlowMockEnabled.mockReturnValue(false);
+    mockTenantBookings.mockReset();
   });
 
   it('GET bookings con query en params', async () => {
@@ -32,6 +59,26 @@ describe('venue API', () => {
       '/establishments/est-1/bookings',
       expect.objectContaining({ params: expect.objectContaining({ playerId: 'p1' }) }),
     );
+  });
+
+  it('fetchTenantBookings mezcla reservas mock en desarrollo', async () => {
+    paymentFlowMockEnabled.mockReturnValue(true);
+    const remote = [sampleBooking()];
+    const mockOnly = [{ ...sampleBooking(), id: 'bk-mock' }];
+    request.mockResolvedValue(remote);
+    mockTenantBookings.mockReturnValue(mockOnly);
+    const rows = await fetchTenantBookings('est-1');
+    expect(mockTenantBookings).toHaveBeenCalledWith('est-1');
+    expect(rows.some((row) => row.id === 'bk-mock')).toBe(true);
+  });
+
+  it('fetchTenantBookings cae al mock si la API falla', async () => {
+    paymentFlowMockEnabled.mockReturnValue(true);
+    const mockOnly = [sampleBooking()];
+    request.mockRejectedValue(new Error('offline'));
+    mockTenantBookings.mockReturnValue(mockOnly);
+    const rows = await fetchTenantBookings('est-1');
+    expect(rows).toEqual(mockOnly);
   });
 
   it('POST booking con body en data', async () => {

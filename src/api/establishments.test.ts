@@ -18,6 +18,7 @@ import {
   fetchMyEstablishments,
   fetchSpaceAvailability,
   fetchSpaces,
+  updateEstablishment,
   updateSpace,
 } from './establishments';
 
@@ -90,6 +91,15 @@ describe('establishments API client', () => {
     expect(request).toHaveBeenCalledWith(
       '/establishments/e1/spaces/s1',
       expect.objectContaining({ method: 'PATCH', data: { name: 'Nueva' } }),
+    );
+
+    await updateEstablishment('e1', { paymentReminderMessageTemplate: 'Hola {{codigo}}' });
+    expect(request).toHaveBeenCalledWith(
+      '/establishments/e1',
+      expect.objectContaining({
+        method: 'PATCH',
+        data: { paymentReminderMessageTemplate: 'Hola {{codigo}}' },
+      }),
     );
   });
 });
