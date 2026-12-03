@@ -1,8 +1,15 @@
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
+import { digitsOnly } from './digits';
 
-export const digitsOnly = (raw: string, maxLen?: number): string => {
-  const value = raw.replace(/\D/g, '');
-  return maxLen ? value.slice(0, maxLen) : value;
+export { digitsOnly };
+
+const hasValidEmailShape = (email: string): boolean => {
+  if (!email || email.includes(' ')) return false;
+  const at = email.indexOf('@');
+  if (at < 1) return false;
+  const domain = email.slice(at + 1);
+  const dot = domain.indexOf('.');
+  if (dot < 1 || dot === domain.length - 1) return false;
+  return domain.slice(dot + 1).length >= 2;
 };
 
 export const formatCardExpiry = (raw: string): string => {
@@ -18,7 +25,7 @@ export const formatPhoneDisplay = (raw: string): string => {
   return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
 };
 
-export const isValidEmail = (email: string): boolean => EMAIL_PATTERN.test(email.trim());
+export const isValidEmail = (email: string): boolean => hasValidEmailShape(email.trim());
 
 export const validateNationalDocument = (
   docType: string,

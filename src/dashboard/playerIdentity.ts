@@ -1,11 +1,12 @@
 import type { EstablishmentCustomer } from '../api/venue';
+import { digitsOnly, formatThousandsDotSeparated } from '../lib/digits';
 
 const documentByPlayer = new Map<string, string>();
 const playerByDocument = new Map<string, string>();
 
 /** Solo dígitos (cédula u otro documento nacional). */
 export function normalizeNationalId(raw: string): string {
-  return raw.replace(/\D/g, '');
+  return digitsOnly(raw);
 }
 
 export function registerPlayerNationalId(playerId: string, document: string): void {
@@ -37,5 +38,5 @@ export function resolvePlayerIdByNationalId(
 export function formatNationalIdDisplay(playerId: string): string | null {
   const value = getPlayerNationalId(playerId);
   if (!value) return null;
-  return value.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return formatThousandsDotSeparated(value);
 }
