@@ -155,14 +155,6 @@ function isRefreshable(path: string): boolean {
   return !NON_REFRESHABLE_PATHS.some((prefix) => path.startsWith(prefix));
 }
 
-function toHeaderRecord(headers: HeadersInit | undefined): Record<string, string> {
-  const record: Record<string, string> = {};
-  new Headers(headers).forEach((value, key) => {
-    record[key] = value;
-  });
-  return record;
-}
-
 /**
  * Instancia única del front. Todas las pantallas pasan por aquí: la sesión y
  * el CSRF viven en los interceptores, no en cada llamada.
@@ -280,21 +272,18 @@ export async function ensureCsrf(force = false): Promise<string | undefined> {
   }
 }
 
+/**
+ * Petición del portal. El cuerpo va en `data` (Axios lo serializa) y la query
+ * en `params`. No se usa `fetch` ni `JSON.stringify`.
+ */
 export async function request<T>(
   path: string,
-  init: RequestInit = {},
-  retry = true,
+  config: AxiosRequestConfig = {},
 ): Promise<T> {
-  const config: AxiosRequestConfig = {
+  const response = await http.request<T>({
+    ...config,
     url: path,
-    method: (init.method ?? 'GET').toUpperCase(),
-    headers: toHeaderRecord(init.headers),
-    data: init.body,
-    skipAuthRefresh: !retry,
-    signal: init.signal ?? undefined,
-  };
-
-  const response = await http.request<T>(config);
+  });
 
   if (response.status === 204) return undefined as T;
   return response.data;
@@ -368,7 +357,7 @@ export async function login(
 ): Promise<AuthSession> {
   const session = await request<AuthSession>('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    data: { email, password },
   });
   applySession(session);
   return session;
@@ -381,21 +370,21 @@ export function register(input: {
 }): Promise<RegisterResult> {
   return request<RegisterResult>('/auth/register', {
     method: 'POST',
-    body: JSON.stringify(input),
+    data: input,
   });
 }
 
 export function verifyEmail(token: string): Promise<MessageResult> {
   return request<MessageResult>('/auth/verify-email', {
     method: 'POST',
-    body: JSON.stringify({ token }),
+    data: { token },
   });
 }
 
 export function forgotPassword(email: string): Promise<ForgotPasswordResult> {
   return request<ForgotPasswordResult>('/auth/password/forgot', {
     method: 'POST',
-    body: JSON.stringify({ email }),
+    data: { email },
   });
 }
 
@@ -405,7 +394,7 @@ export function resetPassword(
 ): Promise<MessageResult> {
   return request<MessageResult>('/auth/password/reset', {
     method: 'POST',
-    body: JSON.stringify({ token, password }),
+    data: { token, password },
   });
 }
 
@@ -419,24 +408,21 @@ export function changePassword(input: {
 }): Promise<MessageResult> {
   return request<MessageResult>('/auth/password/change', {
     method: 'POST',
-    body: JSON.stringify(input),
+    data: input,
   });
 }
 
 export function getAuthProviders(): Promise<AuthProviders> {
-  return request<AuthProviders>('/auth/providers', {}, false);
+  return request<AuthProviders>('/auth/providers', { skipAuthRefresh: true });
 }
 
 export async function logout(): Promise<void> {
   try {
-    await request<void>(
-      '/auth/logout',
-      {
-        method: 'POST',
-        body: '{}',
-      },
-      false,
-    );
+    await request<void>('/auth/logout', {
+      method: 'POST',
+      data: {},
+      skipAuthRefresh: true,
+    });
   } finally {
     clearLocalSession();
   }
@@ -446,7 +432,7 @@ export async function logoutAll(): Promise<MessageResult> {
   try {
     return await request<MessageResult>('/auth/logout-all', {
       method: 'POST',
-      body: '{}',
+      data: {},
     });
   } finally {
     clearLocalSession();

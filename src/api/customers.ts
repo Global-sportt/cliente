@@ -17,8 +17,8 @@ export function fetchEstablishmentCustomers(
   establishmentId: string,
   limit = 100,
 ): Promise<EstablishmentCustomer[]> {
-  const params = new URLSearchParams({ limit: String(limit) });
   return request<EstablishmentCustomer[]>(
-    `/establishments/${encodeURIComponent(establishmentId)}/customers?${params.toString()}`,
+    `/establishments/${encodeURIComponent(establishmentId)}/customers`,
+    { params: { limit } },
   );
 }

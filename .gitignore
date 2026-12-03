@@ -15,6 +15,12 @@ dist-ssr/
 .vite/
 *.log
 npm-debug.log*
+.eslintcache
+
+# IDEs (config local del editor)
+.idea/
+*.swp
+*~
 
 # Sistema
 .DS_Store
