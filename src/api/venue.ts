@@ -171,7 +171,10 @@ export function createTenantBooking(
 ): Promise<Booking> {
   return request<Booking>(tenantPath(establishmentId, '/bookings'), {
     method: 'POST',
-    headers: { 'idempotency-key': idempotencyKey },
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
     body: JSON.stringify({
       spaceId: input.spaceId,
       playerId: input.playerId,

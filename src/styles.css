@@ -3322,6 +3322,171 @@ h3 {
   white-space: nowrap;
 }
 
+/* ---------- DaviPay / reservas ---------- */
+
+.dash-payment-pick {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.dash-payment-pick button {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1.5px solid #d5e2ef;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.dash-payment-pick button strong {
+  font-size: 14px;
+  color: var(--blue);
+}
+
+.dash-payment-pick button small {
+  font-size: 12px;
+  color: #5f738c;
+}
+
+.dash-payment-pick button.is-on {
+  border-color: var(--blue);
+  background: #f2f9fd;
+}
+
+.dash-payment-card {
+  width: min(100%, 520px);
+  max-height: min(92dvh, 720px);
+}
+
+.dash-payment-body {
+  max-height: calc(92dvh - 92px);
+  overflow: auto;
+}
+
+.dash-payment-lede {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #4a607c;
+}
+
+.dash-payment-methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-payment-method {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f9fbfd;
+}
+
+.dash-payment-method strong {
+  font-size: 13px;
+  color: var(--blue);
+}
+
+.dash-payment-method small {
+  font-size: 11px;
+  color: #5f738c;
+  line-height: 1.35;
+}
+
+.dash-payment-method em {
+  font-size: 10px;
+  font-style: normal;
+  color: #7c90a8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dash-payment-origin {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px dashed #c5d6e8;
+  border-radius: 10px;
+}
+
+.dash-payment-origin legend {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--blue);
+}
+
+.dash-payment-origin label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 14px;
+  font-size: 13px;
+}
+
+.dash-payment-breakdown {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.dash-payment-breakdown div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dash-payment-breakdown .is-total {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-weight: 700;
+  color: var(--blue);
+}
+
+.dash-payment-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dash-payment-secondary {
+  border: 0;
+  background: transparent;
+  color: #4a607c;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dash-payment-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #6b7f98;
+}
+
+.dash-payment-return {
+  max-width: 520px;
+  margin: 40px auto;
+}
+
+@media (max-width: 640px) {
+  .dash-payment-methods {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1020px) {
   .report-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));

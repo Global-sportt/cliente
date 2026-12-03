@@ -7,9 +7,11 @@ import {
   createTenantBooking,
   updateBookingStatus,
   venueKeys,
+  type Booking,
   type BookingStatus,
   type PaymentMethod,
 } from '../../api/venue';
+import { BookingPaymentModal } from '../../components/dashboard/BookingPaymentModal';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { toBookingView, type BookingView } from '../../dashboard/bookingView';
@@ -17,10 +19,14 @@ import { formatMinor, type SportKind } from '../../dashboard/model';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { formatClock } from '../../dashboard/venueTime';
 
-const PAYMENTS: { id: PaymentMethod; label: string }[] = [
-  { id: 'cash', label: 'Efectivo' },
-  { id: 'transfer', label: 'Transferencia' },
-  { id: 'card', label: 'Tarjeta' },
+const RESERVATION_PAYMENTS: { id: PaymentMethod; label: string; hint: string }[] = [
+  { id: 'cash', label: 'Efectivo', hint: 'Cobro presencial en la sede' },
+  { id: 'transfer', label: 'Transferencia', hint: 'Registro manual del comprobante' },
+  {
+    id: 'card',
+    label: 'Tarjeta / DaviPay',
+    hint: 'PSE, Daviplata, efectivo, QR Bre-B y tarjetas',
+  },
 ];
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,6 +43,9 @@ export function ReservationsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [created, setCreated] = useState(0);
   const [selected, setSelected] = useState<BookingView | null>(null);
+  const [checkoutQueue, setCheckoutQueue] = useState<Booking[]>([]);
+  const [checkoutIndex, setCheckoutIndex] = useState(0);
+  const activeCheckout = checkoutQueue[checkoutIndex] ?? null;
 
   useEffect(() => {
     if (!date && data.today) setDate(data.today);
@@ -74,9 +83,9 @@ export function ReservationsPage() {
       if (!data.establishmentId || !playerId) {
         throw new Error('Elige un jugador activo.');
       }
-      let count = 0;
+      const bookings: Booking[] = [];
       for (const slot of slots) {
-        await createTenantBooking(
+        const booking = await createTenantBooking(
           data.establishmentId,
           {
             spaceId: courtId,
@@ -87,12 +96,20 @@ export function ReservationsPage() {
           },
           crypto.randomUUID(),
         );
-        count += 1;
+        bookings.push(booking);
       }
-      return count;
+      return { count: bookings.length, bookings, paymentMethod };
     },
-    onSuccess: (count) => {
-      setCreated(count);
+    onSuccess: (result) => {
+      if (result.paymentMethod === 'card') {
+        const pending = result.bookings.filter((item) => item.status === 'pending_payment');
+        setCheckoutQueue(pending);
+        setCheckoutIndex(0);
+        setCreated(0);
+      } else {
+        setCheckoutQueue([]);
+        setCreated(result.count);
+      }
       setChosen([]);
       setFormError(null);
     },
@@ -106,6 +123,26 @@ export function ReservationsPage() {
     },
     onError: (error) => setFormError(apiMessage(error)),
   });
+
+  function closeCheckout() {
+    setCheckoutQueue([]);
+    setCheckoutIndex(0);
+  }
+
+  function advanceCheckout() {
+    if (checkoutIndex + 1 < checkoutQueue.length) {
+      setCheckoutIndex((index) => index + 1);
+      return;
+    }
+    const paidCount = checkoutQueue.length;
+    closeCheckout();
+    setCreated(paidCount);
+  }
+
+  function openCheckoutFor(booking: Booking) {
+    setCheckoutQueue([booking]);
+    setCheckoutIndex(0);
+  }
 
   const statusChange = useMutation({
     mutationFn: (input: { id: string; status: BookingStatus }) =>
@@ -254,19 +291,21 @@ export function ReservationsPage() {
               autoComplete="off"
             />
           </label>
-          <label>
-            <CourtGlyph />
-            <select
-              value={paymentMethod}
-              onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}
-            >
-              {PAYMENTS.map((method) => (
-                <option key={method.id} value={method.id}>
-                  {method.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="dash-payment-pick" role="radiogroup" aria-label="Método de pago">
+            {RESERVATION_PAYMENTS.map((method) => (
+              <button
+                key={method.id}
+                type="button"
+                role="radio"
+                aria-checked={paymentMethod === method.id}
+                className={paymentMethod === method.id ? 'is-on' : undefined}
+                onClick={() => setPaymentMethod(method.id)}
+              >
+                <strong>{method.label}</strong>
+                <small>{method.hint}</small>
+              </button>
+            ))}
+          </div>
           <div className="dash-slots">
             {!courtId || !date ? <p className="dash-empty">Selecciona cancha y fecha para ver franjas.</p> : null}
             {availability.isPending && courtId && date && <p className="dash-empty">Cargando disponibilidad…</p>}
@@ -312,6 +351,16 @@ export function ReservationsPage() {
       <ReservationDetail
         reservation={selected}
         onClose={() => setSelected(null)}
+        onPay={
+          selected?.status === 'pending_payment' && data.establishmentId
+            ? () => {
+                const raw = data.bookings.data?.find((item) => item.id === selected.id);
+                if (!raw) return;
+                setSelected(null);
+                openCheckoutFor(raw);
+              }
+            : undefined
+        }
         onStatus={
           data.establishmentId && selected
             ? (status) => statusChange.mutate({ id: selected.id, status })
@@ -320,6 +369,19 @@ export function ReservationsPage() {
         statusPending={statusChange.isPending}
         statusError={statusChange.isError ? apiMessage(statusChange.error) : null}
       />
+      {activeCheckout && data.establishmentId && (
+        <BookingPaymentModal
+          establishmentId={data.establishmentId}
+          booking={activeCheckout}
+          queueLabel={
+            checkoutQueue.length > 1
+              ? `${checkoutIndex + 1} de ${checkoutQueue.length}`
+              : undefined
+          }
+          onClose={closeCheckout}
+          onContinue={advanceCheckout}
+        />
+      )}
     </section>
   );
 }

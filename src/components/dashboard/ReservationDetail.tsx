@@ -6,12 +6,14 @@ export function ReservationDetail({
   reservation,
   onClose,
   onStatus,
+  onPay,
   statusPending = false,
   statusError = null,
 }: {
   reservation: BookingView | null;
   onClose: () => void;
   onStatus?: (status: BookingStatus) => void;
+  onPay?: () => void;
   statusPending?: boolean;
   statusError?: string | null;
 }) {
@@ -85,6 +87,11 @@ export function ReservationDetail({
               </div>
             )}
           </dl>
+          {reservation.status === 'pending_payment' && onPay && (
+            <button type="button" className="dash-lime dash-lime-compact" onClick={onPay}>
+              Pagar con DaviPay
+            </button>
+          )}
           {next.length > 0 && (
             <div className="dash-status-actions">
               {next.map((status) => (

@@ -19,6 +19,7 @@ import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
 import { ReservationsPage } from './pages/dashboard/ReservationsPage';
 import { SettingsPage } from './pages/dashboard/SettingsPage';
+import { BookingPaymentReturnPage } from './pages/BookingPaymentReturnPage';
 
 export default function App() {
   return (
@@ -33,6 +34,7 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         {/* Solo sesión: la cuenta del jugador no exige una clave de sede. */}
         <Route path="/" element={<HomePage />} />
+        <Route path="/reservas/:bookingId" element={<BookingPaymentReturnPage />} />
 
         <Route
           path="/panel/:establishmentId"
