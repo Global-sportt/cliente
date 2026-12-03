@@ -1,4 +1,6 @@
+import type { PaymentLinkEmailResponse } from '../api/bookingPaymentLinkEmail';
 import type { PaymentReminderResponse } from '../api/bookingPaymentReminder';
+import { PAYMENT_LINK_EMAIL_COOLDOWN_MS } from '../lib/paymentLinkEmailCooldown';
 import type { CardPaymentStartResponse } from '../api/cardPayments';
 import type { Booking, BookingStatus, PaymentMethod } from '../api/venue';
 import { PREVIEW_ESTABLISHMENT_ID } from '../auth/routePreview';
@@ -20,6 +22,8 @@ export const paymentFlowMockEnabled = (): boolean => {
 
 export const MOCK_PLAYER_ID = '00000000-0000-4000-8000-000000000020';
 export const MOCK_PLAYER_DOCUMENT = '1000123456';
+export const MOCK_PLAYER_PHONE = '+57 300 123 4567';
+export const MOCK_PLAYER_EMAIL = 'jugador.demo@example.test';
 export const MOCK_COURT_ID = '00000000-0000-4000-8000-000000000010';
 /** Reserva demo fija para `/pagar/reserva/:id` en desarrollo (sin sesión). */
 export const MOCK_DEMO_BOOKING_ID = '00000000-0000-4000-8000-000000000088';
@@ -63,6 +67,7 @@ export const mockCreateBooking = (input: {
     currency: 'COP',
     expiresAt: iso(2),
     lastPaymentReminderAt: null,
+    lastPaymentLinkEmailAt: null,
     createdAt: iso(-0.1),
     updatedAt: iso(-0.1),
   };
@@ -71,6 +76,46 @@ export const mockCreateBooking = (input: {
 };
 
 export const mockGetBooking = (bookingId: string): Booking | undefined => store.get(bookingId);
+
+export const mockGetBookingWithPlayerContact = (bookingId: string) => {
+  const booking = store.get(bookingId);
+  if (!booking) throw new Error('Reserva mock no encontrada.');
+  return {
+    ...booking,
+    playerEmail: MOCK_PLAYER_EMAIL,
+    playerPhone: MOCK_PLAYER_PHONE,
+  };
+};
+
+export const mockSendPaymentLinkEmail = (bookingId: string): PaymentLinkEmailResponse => {
+  const booking = store.get(bookingId);
+  if (!booking) throw new Error('Reserva mock no encontrada.');
+  const now = Date.now();
+  if (booking.lastPaymentLinkEmailAt) {
+    const next =
+      new Date(booking.lastPaymentLinkEmailAt).getTime() + PAYMENT_LINK_EMAIL_COOLDOWN_MS;
+    if (next > now) {
+      throw new Error('Ya enviaste el enlace por correo hace poco. Espera antes de reenviar.');
+    }
+  }
+  const sentAt = new Date(now).toISOString();
+  if (import.meta.env.DEV) {
+    console.info('[mock] payment link email to player');
+  }
+  const updated: Booking = {
+    ...booking,
+    lastPaymentLinkEmailAt: sentAt,
+    updatedAt: sentAt,
+  };
+  store.set(bookingId, updated);
+  return {
+    bookingId,
+    publicCode: booking.publicCode,
+    sentAt,
+    nextAllowedAt: new Date(now + PAYMENT_LINK_EMAIL_COOLDOWN_MS).toISOString(),
+    sentToEmail: 'jugador@mock.local',
+  };
+};
 
 export const mockSendPaymentReminder = (
   bookingId: string,
@@ -119,9 +164,22 @@ export const mockSetBookingStatus = (bookingId: string, status: BookingStatus): 
   if (!current) {
     throw new Error('Reserva mock no encontrada.');
   }
+  if (status === 'cancelled') {
+    return mockRemoveBooking(bookingId);
+  }
   const updated = { ...current, status, updatedAt: new Date().toISOString() };
   store.set(bookingId, updated);
   return updated;
+};
+
+/** Cancelar en demo = quitar del store (libera el slot en UI). */
+export const mockRemoveBooking = (bookingId: string): Booking => {
+  const current = store.get(bookingId);
+  if (!current) {
+    throw new Error('Reserva mock no encontrada.');
+  }
+  store.delete(bookingId);
+  return { ...current, status: 'cancelled', updatedAt: new Date().toISOString() };
 };
 
 export const mockCardPaymentStart = (): CardPaymentStartResponse => ({
@@ -191,6 +249,7 @@ export const ensureDemoPendingBooking = (establishmentId: string): Booking => {
     currency: 'COP',
     expiresAt: iso(2),
     lastPaymentReminderAt: null,
+    lastPaymentLinkEmailAt: null,
     createdAt: iso(-0.1),
     updatedAt: iso(-0.1),
   };

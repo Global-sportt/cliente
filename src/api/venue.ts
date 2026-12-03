@@ -34,6 +34,7 @@ export interface Booking {
   currency: string;
   expiresAt: string | null;
   lastPaymentReminderAt?: string | null;
+  lastPaymentLinkEmailAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -96,6 +97,7 @@ export interface EstablishmentCustomer {
   id: string;
   displayName: string | null;
   email: string;
+  phone?: string | null;
   /** Cuando la API lo exponga; usado para ubicar reservas pendientes. */
   nationalId?: string | null;
   bookingsCount: number;

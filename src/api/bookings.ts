@@ -27,6 +27,7 @@ export interface Booking {
   currency: string;
   expiresAt: string | null;
   lastPaymentReminderAt?: string | null;
+  lastPaymentLinkEmailAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

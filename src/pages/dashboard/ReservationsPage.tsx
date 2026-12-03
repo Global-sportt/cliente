@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { shouldRetry } from '../../api/client';
+import { sendBookingPaymentLinkEmail } from '../../api/bookingPaymentLinkEmail';
+import { ApiError, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import { establishmentKeys, fetchSpaceAvailability, type AvailabilitySlot } from '../../api/establishments';
 import {
@@ -16,18 +17,23 @@ import { ReservationPaymentMethods } from '../../components/dashboard/Reservatio
 import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
 import {
   mockCreateBooking,
+  mockSendPaymentLinkEmail,
+  mockSetBookingStatus,
   mockTenantBookings,
   mockSlot,
   MOCK_PLAYER_DOCUMENT,
   MOCK_PLAYER_ID,
   paymentFlowMockEnabled,
 } from '../../mocks/paymentFlowMock';
+import { CreatedBookingPaymentLinksDialog } from '../../components/dashboard/CreatedBookingPaymentLinksDialog';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import {
+  bookingsForOperationsPanel,
   dedupeBookingsById,
   findPlayerPendingBooking,
+  removeBookingById,
   upsertBookings,
 } from '../../dashboard/bookingList';
 import { toBookingView, type BookingView } from '../../dashboard/bookingView';
@@ -38,6 +44,11 @@ import {
   resolvePlayerIdByNationalId,
 } from '../../dashboard/playerIdentity';
 import { formatClock } from '../../dashboard/venueTime';
+import {
+  canSendPaymentLinkEmail,
+  paymentLinkEmailNextAllowedAt,
+} from '../../lib/paymentLinkEmailCooldown';
+import { formatReminderCooldownLabel } from '../../lib/paymentReminderCooldown';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -50,11 +61,10 @@ export function ReservationsPage() {
   const [playerDraft, setPlayerDraft] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
-
-  useEffect(() => {
-    if (paymentMethod === 'card') setPaymentMethod('cash');
-  }, [paymentMethod]);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [createdCardBookings, setCreatedCardBookings] = useState<Booking[]>([]);
+  const [createdCardPlayerEmail, setCreatedCardPlayerEmail] = useState<string | null>(null);
+  const [createdCardServerEmail, setCreatedCardServerEmail] = useState(true);
   const [selected, setSelected] = useState<BookingView | null>(null);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
   const flowMock = paymentFlowMockEnabled();
@@ -102,8 +112,13 @@ export function ReservationsPage() {
     [data.bookings.data, flowMock, tenantId],
   );
 
+  const bookingsForList = useMemo(
+    () => bookingsForOperationsPanel(bookingsSnapshot),
+    [bookingsSnapshot],
+  );
+
   const views = useMemo(() => {
-    const rows = bookingsSnapshot;
+    const rows = bookingsForList;
     if (!rows.length) return [];
     return [...rows]
       .sort((left, right) => left.startsAt.localeCompare(right.startsAt))
@@ -118,7 +133,7 @@ export function ReservationsPage() {
         ),
       );
   }, [
-    bookingsSnapshot,
+    bookingsForList,
     data.courts,
     data.customers.data,
     data.memberships.data,
@@ -188,12 +203,42 @@ export function ReservationsPage() {
       if (bookedPlayer && playerDraft.trim() && !UUID_PATTERN.test(playerDraft.trim())) {
         registerPlayerNationalId(bookedPlayer, playerDraft.trim());
       }
+      const cardPending =
+        result.paymentMethod === 'card'
+          ? result.bookings.filter((b) => b.status === 'pending_payment')
+          : [];
+      const emailForPlayer =
+        cardPending[0]?.playerId != null
+          ? customers.find((c) => c.id === cardPending[0]!.playerId)?.email ?? null
+          : null;
+      if (cardPending.length > 0) {
+        setCreatedCardBookings(cardPending);
+        setCreatedCardServerEmail(!result.useMock);
+        setCreatedCardPlayerEmail(emailForPlayer);
+        const first = cardPending[0];
+        setSelected(
+          toBookingView(
+            first,
+            timeZone,
+            data.courts,
+            data.customers.data ?? [],
+            data.memberships.data ?? [],
+            formatMinor(first.totalMinor),
+          ),
+        );
+      }
       toast.success({
         title: 'Reserva creada',
         message:
-          result.count === 1
-            ? 'La reserva fue agendada correctamente.'
-            : `${result.count} reservas agendadas correctamente.`,
+          result.paymentMethod === 'card'
+            ? !result.useMock && emailForPlayer
+              ? `Pendiente de pago. Enviamos el enlace a ${emailForPlayer} (WhatsApp próximamente).`
+              : cardPending.length === 1
+                ? 'Pendiente de pago. Copia el enlace si el jugador no tiene correo en la sede.'
+                : `${cardPending.length} reservas creadas. Revisa los enlaces y el correo del jugador.`
+            : result.count === 1
+              ? 'La reserva fue agendada correctamente.'
+              : `${result.count} reservas agendadas correctamente.`,
       });
       setChosen([]);
     },
@@ -210,11 +255,79 @@ export function ReservationsPage() {
     },
   });
 
+  const paymentLinkEmail = useMutation({
+    mutationFn: async (bookingId: string) => {
+      if (paymentFlowMockEnabled()) return mockSendPaymentLinkEmail(bookingId);
+      if (!data.establishmentId) throw new Error('No hay una sede activa.');
+      return sendBookingPaymentLinkEmail(data.establishmentId, bookingId);
+    },
+    onSuccess: async (result) => {
+      if (data.establishmentId) {
+        queryClient.setQueryData<Booking[]>(
+          venueKeys.bookings(data.establishmentId),
+          (current) =>
+            (current ?? []).map((item) =>
+              item.id === result.bookingId
+                ? { ...item, lastPaymentLinkEmailAt: result.sentAt }
+                : item,
+            ),
+        );
+        await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+      }
+      toast.success({
+        title: 'Correo enviado',
+        message: `Enlace de pago enviado a ${result.sentToEmail}. Podrás reenviar en 4 horas.`,
+      });
+    },
+    onError: (error) => {
+      const details =
+        error instanceof ApiError &&
+        error.problem.details &&
+        typeof error.problem.details === 'object'
+          ? (error.problem.details as { nextAllowedAt?: string })
+          : undefined;
+      if (
+        error instanceof ApiError &&
+        error.code === 'PAYMENT_LINK_EMAIL_COOLDOWN' &&
+        details?.nextAllowedAt
+      ) {
+        const at = new Date(details.nextAllowedAt);
+        toast.error({
+          title: 'Espera un poco',
+          message: `Ya enviaste el correo. Podrás reenviar a las ${formatReminderCooldownLabel(at, timeZone)}.`,
+        });
+        return;
+      }
+      toast.error({ title: 'No se pudo enviar', message: apiMessage(error) });
+    },
+  });
+
   const statusChange = useMutation({
-    mutationFn: (input: { id: string; status: BookingStatus }) =>
-      updateBookingStatus(data.establishmentId!, input.id, input.status),
+    mutationFn: (input: { id: string; status: BookingStatus }) => {
+      if (paymentFlowMockEnabled()) {
+        return Promise.resolve(mockSetBookingStatus(input.id, input.status));
+      }
+      return updateBookingStatus(data.establishmentId!, input.id, input.status);
+    },
     onSuccess: async (booking) => {
       if (!data.establishmentId || !data.timeZone) return;
+      if (booking.status === 'cancelled') {
+        queryClient.setQueryData<Booking[]>(venueKeys.bookings(data.establishmentId), (current) =>
+          removeBookingById(current ?? [], booking.id),
+        );
+        setSelected(null);
+        if (!flowMock) {
+          await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+        }
+        await queryClient.invalidateQueries({
+          queryKey: establishmentKeys.availability(data.establishmentId, courtId, date),
+        });
+        toast.success({
+          title: 'Reserva cancelada',
+          message: `${booking.publicCode} se eliminó del listado.`,
+        });
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
       setSelected(
         toBookingView(
@@ -419,14 +532,59 @@ export function ReservationsPage() {
           </button>
         </section>
       </div>
+      {createdCardBookings.length > 0 ? (
+        <CreatedBookingPaymentLinksDialog
+          bookings={createdCardBookings}
+          playerEmail={createdCardPlayerEmail}
+          serverSendsEmail={createdCardServerEmail}
+          onClose={() => {
+            setCreatedCardBookings([]);
+            setCreatedCardPlayerEmail(null);
+            setCreatedCardServerEmail(true);
+          }}
+        />
+      ) : null}
       <ReservationDetail
         reservation={selected}
         onClose={() => setSelected(null)}
+        paymentLinkEmail={
+          selected &&
+          data.establishmentId &&
+          bookingsSnapshot.find((b) => b.id === selected.id)?.paymentMethod === 'card' &&
+          selected.status === 'pending_payment'
+            ? (() => {
+                const raw = bookingsSnapshot.find((b) => b.id === selected.id);
+                const canSend = canSendPaymentLinkEmail(raw?.lastPaymentLinkEmailAt);
+                const nextAt = paymentLinkEmailNextAllowedAt(raw?.lastPaymentLinkEmailAt ?? null);
+                return {
+                  onSend: () => paymentLinkEmail.mutate(selected.id),
+                  pending: paymentLinkEmail.isPending,
+                  disabled: !canSend,
+                  disabledHint:
+                    !canSend && nextAt
+                      ? `Podrás reenviar el correo a las ${formatReminderCooldownLabel(nextAt, timeZone)}`
+                      : undefined,
+                };
+              })()
+            : undefined
+        }
         onStatus={
           data.establishmentId && selected
             ? (status) => statusChange.mutate({ id: selected.id, status })
             : undefined
         }
+        paymentMethod={
+          selected
+            ? bookingsSnapshot.find((booking) => booking.id === selected.id)?.paymentMethod
+            : undefined
+        }
+        booking={
+          selected
+            ? bookingsSnapshot.find((booking) => booking.id === selected.id)
+            : undefined
+        }
+        customers={customers}
+        establishmentId={data.establishmentId}
         statusPending={statusChange.isPending}
       />
     </section>

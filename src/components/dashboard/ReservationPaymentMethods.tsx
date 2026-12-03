@@ -1,14 +1,21 @@
 import type { PaymentMethod } from '../../api/venue';
 
-/** En el portal del administrador solo se elige cobro en sede al crear; el pago con tarjeta lo completa el jugador. */
 const METHODS: {
   id: PaymentMethod;
   label: string;
   hint: string;
-  icon: 'cash' | 'transfer';
+  icon: 'cash' | 'transfer' | 'card';
+  digital?: boolean;
 }[] = [
   { id: 'cash', label: 'Efectivo', hint: 'Cobro en sede', icon: 'cash' },
   { id: 'transfer', label: 'Transferencia', hint: 'Comprobante manual', icon: 'transfer' },
+  {
+    id: 'card',
+    label: 'Tarjeta',
+    hint: 'Genera enlace de pago para el cliente',
+    icon: 'card',
+    digital: true,
+  },
 ];
 
 export function ReservationPaymentMethods({
@@ -24,13 +31,20 @@ export function ReservationPaymentMethods({
       <div className="dash-payment-pick" role="radiogroup" aria-label="Método de pago">
         {METHODS.map((method) => {
           const on = value === method.id;
+          const digital = Boolean(method.digital);
           return (
             <button
               key={method.id}
               type="button"
               role="radio"
               aria-checked={on}
-              className={['dash-payment-pick-classic', on ? 'is-on' : ''].filter(Boolean).join(' ')}
+              className={[
+                'dash-payment-pick-classic',
+                digital ? 'dash-payment-pick-digital' : '',
+                on ? 'is-on' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
               onClick={() => onChange(method.id)}
             >
               <span className="dash-payment-pick-icon" aria-hidden="true">
@@ -39,7 +53,13 @@ export function ReservationPaymentMethods({
               <span className="dash-payment-pick-copy">
                 <strong>{method.label}</strong>
                 <small>{method.hint}</small>
+                {digital ? <span className="dash-payment-pick-badge">Enlace cliente</span> : null}
               </span>
+              {digital ? (
+                <span className="dash-payment-pick-secure" aria-hidden="true">
+                  Pasarela externa
+                </span>
+              ) : null}
             </button>
           );
         })}
@@ -48,7 +68,16 @@ export function ReservationPaymentMethods({
   );
 }
 
-function PaymentGlyph({ kind }: { kind: 'cash' | 'transfer' }) {
+function PaymentGlyph({ kind }: { kind: 'cash' | 'transfer' | 'card' }) {
+  if (kind === 'card') {
+    return (
+      <svg viewBox="0 0 24 24" width="22" height="22">
+        <rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M3 10h18" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M7 15h4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
   if (kind === 'transfer') {
     return (
       <svg viewBox="0 0 24 24" width="22" height="22">

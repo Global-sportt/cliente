@@ -27,3 +27,12 @@ export function findPlayerPendingBooking(
     (booking) => booking.playerId === playerId && booking.status === 'pending_payment',
   );
 }
+
+/** El panel de operación no lista reservas canceladas. */
+export function bookingsForOperationsPanel(bookings: Booking[]): Booking[] {
+  return bookings.filter((booking) => booking.status !== 'cancelled');
+}
+
+export function removeBookingById(bookings: Booking[], bookingId: string): Booking[] {
+  return bookings.filter((booking) => booking.id !== bookingId);
+}

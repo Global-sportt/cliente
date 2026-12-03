@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
+import { sendBookingPaymentLinkEmail } from '../../api/bookingPaymentLinkEmail';
 import { sendBookingPaymentReminder } from '../../api/bookingPaymentReminder';
 import {
   apiMessage,
@@ -16,6 +17,7 @@ import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
 import {
   MOCK_PLAYER_DOCUMENT,
   MOCK_PLAYER_ID,
+  mockSendPaymentLinkEmail,
   mockSendPaymentReminder,
   mockTenantBookings,
   paymentFlowMockEnabled,
@@ -38,6 +40,7 @@ export function CreditsPage() {
   const toast = useToast();
   const [cedula, setCedula] = useState('');
   const [reminderBookingId, setReminderBookingId] = useState<string | null>(null);
+  const [paymentLinkEmailBookingId, setPaymentLinkEmailBookingId] = useState<string | null>(null);
   const [modalTemplate, setModalTemplate] = useState('');
   const [confirmTarget, setConfirmTarget] = useState<{
     booking: Booking;
@@ -143,6 +146,55 @@ export function CreditsPage() {
     },
   });
 
+  const paymentLinkEmail = useMutation({
+    mutationFn: async (booking: Booking) => {
+      setPaymentLinkEmailBookingId(booking.id);
+      if (flowMock) return mockSendPaymentLinkEmail(booking.id);
+      if (!data.establishmentId) throw new Error('No hay una sede activa.');
+      return sendBookingPaymentLinkEmail(data.establishmentId, booking.id);
+    },
+    onSuccess: async (result) => {
+      if (data.establishmentId) {
+        queryClient.setQueryData<Booking[]>(
+          venueKeys.bookings(data.establishmentId),
+          (current) =>
+            (current ?? []).map((item) =>
+              item.id === result.bookingId
+                ? { ...item, lastPaymentLinkEmailAt: result.sentAt }
+                : item,
+            ),
+        );
+        await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+      }
+      toast.success({
+        title: 'Correo enviado',
+        message: `Enlace enviado a ${result.sentToEmail}. Podrás reenviar en 4 horas.`,
+      });
+    },
+    onError: (error) => {
+      const details =
+        error instanceof ApiError &&
+        error.problem.details &&
+        typeof error.problem.details === 'object'
+          ? (error.problem.details as { nextAllowedAt?: string })
+          : undefined;
+      if (
+        error instanceof ApiError &&
+        error.code === 'PAYMENT_LINK_EMAIL_COOLDOWN' &&
+        details?.nextAllowedAt
+      ) {
+        const at = new Date(details.nextAllowedAt);
+        toast.error({
+          title: 'Espera un poco',
+          message: `Ya enviaste el correo. Podrás reenviar a las ${formatReminderCooldownLabel(at, timeZone)}.`,
+        });
+        return;
+      }
+      toast.error({ title: 'No se pudo enviar', message: apiMessage(error) });
+    },
+    onSettled: () => setPaymentLinkEmailBookingId(null),
+  });
+
   const paymentReminder = useMutation({
     mutationFn: async (input: { booking: Booking; message: string }) => {
       setReminderBookingId(input.booking.id);
@@ -209,8 +261,8 @@ export function CreditsPage() {
         <div>
           <h2>Créditos</h2>
           <p>
-            Reservas pendientes de pago con tarjeta. Envía recordatorios push al cliente; el cobro lo
-            completa el jugador.
+            Reservas pendientes de pago con tarjeta. Reenvía el enlace por correo o recordatorio push;
+            el cobro lo completa el jugador.
           </p>
         </div>
         <VenueSwitch />
@@ -240,7 +292,9 @@ export function CreditsPage() {
                 setModalTemplate(loadReminderTemplate());
                 setConfirmTarget({ booking, view });
               }}
+              onRequestSendPaymentLinkEmail={(booking) => paymentLinkEmail.mutate(booking)}
               sendingBookingId={reminderBookingId}
+              sendingEmailBookingId={paymentLinkEmailBookingId}
               timeZone={timeZone}
             />
           )}

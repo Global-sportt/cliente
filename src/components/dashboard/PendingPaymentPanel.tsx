@@ -3,6 +3,10 @@ import { formatNationalIdDisplay } from '../../dashboard/playerIdentity';
 import type { BookingView } from '../../dashboard/bookingView';
 import { digitsOnly } from '../../lib/checkoutFieldValidation';
 import {
+  canSendPaymentLinkEmail,
+  paymentLinkEmailNextAllowedAt,
+} from '../../lib/paymentLinkEmailCooldown';
+import {
   canSendPaymentReminder,
   formatReminderCooldownLabel,
   paymentReminderNextAllowedAt,
@@ -13,16 +17,20 @@ export function PendingPaymentPanel({
   onCedulaChange,
   results,
   onRequestSendReminder,
+  onRequestSendPaymentLinkEmail,
   rawById,
   sendingBookingId,
+  sendingEmailBookingId,
   timeZone,
 }: {
   cedula: string;
   onCedulaChange: (value: string) => void;
   results: BookingView[];
   onRequestSendReminder: (booking: Booking, view: BookingView) => void;
+  onRequestSendPaymentLinkEmail?: (booking: Booking, view: BookingView) => void;
   rawById: Map<string, Booking>;
   sendingBookingId?: string | null;
+  sendingEmailBookingId?: string | null;
   timeZone: string;
 }) {
   return (
@@ -65,6 +73,11 @@ export function PendingPaymentPanel({
           const cooldownLabel =
             !canSend && nextAt ? formatReminderCooldownLabel(nextAt, timeZone) : null;
           const sending = Boolean(raw && sendingBookingId === raw.id);
+          const canEmail = canSendPaymentLinkEmail(raw?.lastPaymentLinkEmailAt);
+          const emailNextAt = paymentLinkEmailNextAllowedAt(raw?.lastPaymentLinkEmailAt ?? null);
+          const emailCooldownLabel =
+            !canEmail && emailNextAt ? formatReminderCooldownLabel(emailNextAt, timeZone) : null;
+          const sendingEmail = Boolean(raw && sendingEmailBookingId === raw.id);
 
           return (
             <li key={reservation.id}>
@@ -80,18 +93,35 @@ export function PendingPaymentPanel({
                   <span className="dash-pending-pay-client">{reservation.client}</span>
                   {cooldownLabel && (
                     <small className="dash-pending-pay-cooldown">
-                      Podrás reenviar a las {cooldownLabel}
+                      Podrás reenviar push a las {cooldownLabel}
+                    </small>
+                  )}
+                  {emailCooldownLabel && (
+                    <small className="dash-pending-pay-cooldown">
+                      Podrás reenviar correo a las {emailCooldownLabel}
                     </small>
                   )}
                 </div>
-                <button
-                  type="button"
-                  className="dash-lime dash-lime-compact"
-                  disabled={!raw || !canSend || sending}
-                  onClick={() => raw && onRequestSendReminder(raw, reservation)}
-                >
-                  {sending ? 'Enviando…' : 'Recordatorio push'}
-                </button>
+                <div className="dash-pending-pay-actions">
+                  {onRequestSendPaymentLinkEmail ? (
+                    <button
+                      type="button"
+                      className="dash-ghost-btn"
+                      disabled={!raw || !canEmail || sendingEmail}
+                      onClick={() => raw && onRequestSendPaymentLinkEmail(raw, reservation)}
+                    >
+                      {sendingEmail ? 'Enviando…' : 'Enlace por correo'}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="dash-lime dash-lime-compact"
+                    disabled={!raw || !canSend || sending}
+                    onClick={() => raw && onRequestSendReminder(raw, reservation)}
+                  >
+                    {sending ? 'Enviando…' : 'Recordatorio push'}
+                  </button>
+                </div>
               </div>
             </li>
           );
