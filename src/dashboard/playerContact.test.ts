@@ -4,7 +4,7 @@ import { resolvePlayerPhone } from './playerContact';
 describe('resolvePlayerPhone', () => {
   it('resuelve el teléfono del cliente por playerId', () => {
     const phone = resolvePlayerPhone(
-      { id: 'b1', playerId: 'user-a' },
+      { playerId: 'user-a' },
       [
         {
           id: 'user-a',
@@ -22,14 +22,14 @@ describe('resolvePlayerPhone', () => {
   it('devuelve null sin reserva o sin coincidencia en clientes', () => {
     expect(resolvePlayerPhone(undefined, [])).toBeNull();
     expect(
-      resolvePlayerPhone({ id: 'b1', playerId: 'user-x' }, []),
+      resolvePlayerPhone({ playerId: 'user-x' }, []),
     ).toBeNull();
   });
 
   it('ignora teléfonos en blanco', () => {
     expect(
       resolvePlayerPhone(
-        { id: 'b1', playerId: 'user-a' },
+        { playerId: 'user-a' },
         [
           {
             id: 'user-a',
