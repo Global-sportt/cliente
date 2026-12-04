@@ -36,13 +36,15 @@ export type DavipayCheckoutDraft = {
   walletPhone?: string;
 };
 
+export type DavipayFieldErrors = Partial<Record<keyof DavipayCheckoutDraft, string>>;
+
 export function DavipayCheckoutFields({
   methodId,
   draft,
   onChange,
   formId,
   onSubmit,
-  error,
+  errors = {},
 }: {
   methodId: string;
   draft: DavipayCheckoutDraft;
@@ -50,18 +52,13 @@ export function DavipayCheckoutFields({
   /** Id para que el botón «Pagar ahora» fuera del form active el mismo submit. */
   formId?: string;
   onSubmit?: () => void;
-  /** Error de validación mostrado junto a los campos. */
-  error?: string | null;
+  /** Errores asociados a cada campo. */
+  errors?: DavipayFieldErrors;
 }) {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSubmit?.();
   };
-  const errorNode = error ? (
-    <p className="field-error" role="alert">
-      {error}
-    </p>
-  ) : null;
 
   if (methodId === 'tdc') {
     const displayNumber = formatCardNumber(draft.cardNumber ?? '');
@@ -91,7 +88,6 @@ export function DavipayCheckoutFields({
         </div>
 
         <p className="dash-payment-checkout-fields-title">Datos de la tarjeta</p>
-        {errorNode}
         <p className="dash-payment-checkout-fields-note">
           Simulación local: en producción estos campos los captura el checkout seguro de DaviPay.
         </p>
@@ -104,7 +100,14 @@ export function DavipayCheckoutFields({
               onChange={(event) => onChange({ cardHolder: event.target.value })}
               placeholder="Como aparece en la tarjeta"
               autoComplete="cc-name"
+              aria-invalid={Boolean(errors.cardHolder)}
+              aria-describedby={errors.cardHolder ? 'checkout-cardHolder-error' : undefined}
             />
+            {errors.cardHolder ? (
+              <small id="checkout-cardHolder-error" className="field-error">
+                {errors.cardHolder}
+              </small>
+            ) : null}
           </label>
           <label className="dash-payment-input">
             <span>Número de tarjeta</span>
@@ -116,7 +119,14 @@ export function DavipayCheckoutFields({
               inputMode="numeric"
               maxLength={23}
               autoComplete="cc-number"
+              aria-invalid={Boolean(errors.cardNumber)}
+              aria-describedby={errors.cardNumber ? 'checkout-cardNumber-error' : undefined}
             />
+            {errors.cardNumber ? (
+              <small id="checkout-cardNumber-error" className="field-error">
+                {errors.cardNumber}
+              </small>
+            ) : null}
           </label>
           <div className="dash-payment-checkout-row">
             <label className="dash-payment-input">
@@ -128,7 +138,14 @@ export function DavipayCheckoutFields({
                 inputMode="numeric"
                 maxLength={5}
                 autoComplete="cc-exp"
+                aria-invalid={Boolean(errors.cardExpiry)}
+                aria-describedby={errors.cardExpiry ? 'checkout-cardExpiry-error' : undefined}
               />
+              {errors.cardExpiry ? (
+                <small id="checkout-cardExpiry-error" className="field-error">
+                  {errors.cardExpiry}
+                </small>
+              ) : null}
             </label>
             <label className="dash-payment-input">
               <span>CVC</span>
@@ -140,7 +157,14 @@ export function DavipayCheckoutFields({
                 inputMode="numeric"
                 maxLength={4}
                 autoComplete="cc-csc"
+                aria-invalid={Boolean(errors.cardCvv)}
+                aria-describedby={errors.cardCvv ? 'checkout-cardCvv-error' : undefined}
               />
+              {errors.cardCvv ? (
+                <small id="checkout-cardCvv-error" className="field-error">
+                  {errors.cardCvv}
+                </small>
+              ) : null}
             </label>
           </div>
         </div>
@@ -158,7 +182,6 @@ export function DavipayCheckoutFields({
         aria-label="Datos PSE"
       >
         <p className="dash-payment-checkout-fields-title">Pago PSE</p>
-        {errorNode}
         <p className="dash-payment-checkout-fields-note">
           Elige banco y datos del titular. En producción redirige al portal de tu entidad.
         </p>
@@ -168,6 +191,8 @@ export function DavipayCheckoutFields({
           <select
             value={draft.pseBank ?? ''}
             onChange={(event) => onChange({ pseBank: event.target.value })}
+            aria-invalid={Boolean(errors.pseBank)}
+            aria-describedby={errors.pseBank ? 'checkout-pseBank-error' : undefined}
           >
             <option value="">Selecciona un banco</option>
             {PSE_BANKS.map((bank) => (
@@ -176,6 +201,11 @@ export function DavipayCheckoutFields({
               </option>
             ))}
           </select>
+          {errors.pseBank ? (
+            <small id="checkout-pseBank-error" className="field-error">
+              {errors.pseBank}
+            </small>
+          ) : null}
         </label>
         <label className="dash-payment-input">
           <span>Tipo de documento</span>
@@ -197,7 +227,14 @@ export function DavipayCheckoutFields({
             pattern="[0-9]*"
             placeholder="Solo números"
             autoComplete="off"
+            aria-invalid={Boolean(errors.pseDocNumber)}
+            aria-describedby={errors.pseDocNumber ? 'checkout-pseDocNumber-error' : undefined}
           />
+          {errors.pseDocNumber ? (
+            <small id="checkout-pseDocNumber-error" className="field-error">
+              {errors.pseDocNumber}
+            </small>
+          ) : null}
         </label>
         <label className="dash-payment-input">
           <span>Correo electrónico</span>
@@ -209,7 +246,14 @@ export function DavipayCheckoutFields({
             inputMode="email"
             autoComplete="email"
             spellCheck={false}
+            aria-invalid={Boolean(errors.pseEmail)}
+            aria-describedby={errors.pseEmail ? 'checkout-pseEmail-error' : undefined}
           />
+          {errors.pseEmail ? (
+            <small id="checkout-pseEmail-error" className="field-error">
+              {errors.pseEmail}
+            </small>
+          ) : null}
         </label>
         </div>
       </form>
@@ -228,7 +272,6 @@ export function DavipayCheckoutFields({
         <p className="dash-payment-checkout-fields-title">
           {methodId === 'dp' ? 'Daviplata' : 'Botón Bancolombia'}
         </p>
-        {errorNode}
         <p className="dash-payment-checkout-fields-note">
           Simulación: en producción confirmarías en la app o en la ventana del banco.
         </p>
@@ -240,7 +283,14 @@ export function DavipayCheckoutFields({
             placeholder="300 123 4567"
             inputMode="tel"
             autoComplete="tel"
+            aria-invalid={Boolean(errors.walletPhone)}
+            aria-describedby={errors.walletPhone ? 'checkout-walletPhone-error' : undefined}
           />
+          {errors.walletPhone ? (
+            <small id="checkout-walletPhone-error" className="field-error">
+              {errors.walletPhone}
+            </small>
+          ) : null}
         </label>
       </form>
     );
@@ -257,29 +307,45 @@ export function DavipayCheckoutFields({
   );
 }
 
-export function validateMockCheckout(methodId: string, draft: DavipayCheckoutDraft): string | null {
+export function validateMockCheckoutFields(
+  methodId: string,
+  draft: DavipayCheckoutDraft,
+): DavipayFieldErrors {
+  const errors: DavipayFieldErrors = {};
   if (methodId === 'tdc') {
-    if (!draft.cardHolder?.trim()) return 'Ingresa el nombre del titular de la tarjeta.';
-    if ((draft.cardNumber?.length ?? 0) < 13) return 'Ingresa un número de tarjeta válido.';
+    if (!draft.cardHolder?.trim()) {
+      errors.cardHolder = 'Ingresa el nombre del titular de la tarjeta.';
+    }
+    if ((draft.cardNumber?.length ?? 0) < 13) {
+      errors.cardNumber = 'Ingresa un número de tarjeta válido.';
+    }
     const expiryError = validateCardExpiry(draft.cardExpiry ?? '');
-    if (expiryError) return expiryError;
-    if ((draft.cardCvv?.length ?? 0) < 3) return 'Ingresa el CVC.';
-    return null;
+    if (expiryError) errors.cardExpiry = expiryError;
+    if ((draft.cardCvv?.length ?? 0) < 3) {
+      errors.cardCvv = 'Ingresa el CVC.';
+    }
+    return errors;
   }
   if (methodId === 'pse') {
-    if (!draft.pseBank) return 'Selecciona un banco para PSE.';
+    if (!draft.pseBank) errors.pseBank = 'Selecciona un banco para PSE.';
     const docError = validateNationalDocument(draft.pseDocType ?? 'CC', draft.pseDocNumber ?? '');
-    if (docError) return docError;
-    if (!draft.pseEmail?.trim() || !isValidEmail(draft.pseEmail)) {
-      return 'Ingresa un correo electrónico válido (ej. nombre@correo.com).';
+    if (docError) errors.pseDocNumber = docError;
+    if (!draft.pseEmail?.trim()) {
+      errors.pseEmail = 'Ingresa el correo electrónico.';
+    } else if (!isValidEmail(draft.pseEmail)) {
+      errors.pseEmail = 'Ingresa un correo electrónico válido (ej. nombre@correo.com).';
     }
-    return null;
+    return errors;
   }
   if (methodId === 'dp' || methodId === 'bbc') {
     if (digitsOnly(draft.walletPhone ?? '').length !== 10) {
-      return 'Ingresa un celular colombiano de 10 dígitos.';
+      errors.walletPhone = 'Ingresa un celular colombiano de 10 dígitos.';
     }
-    return null;
+    return errors;
   }
-  return null;
+  return errors;
+}
+
+export function validateMockCheckout(methodId: string, draft: DavipayCheckoutDraft): string | null {
+  return Object.values(validateMockCheckoutFields(methodId, draft))[0] ?? null;
 }

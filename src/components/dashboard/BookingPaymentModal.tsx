@@ -31,7 +31,9 @@ import {
 import {
   DavipayCheckoutFields,
   validateMockCheckout,
+  validateMockCheckoutFields,
   type DavipayCheckoutDraft,
+  type DavipayFieldErrors,
 } from './DavipayCheckoutFields';
 import { useToast } from '../ToastProvider';
 import { DavipayChannelsList } from './DavipayChannelsList';
@@ -76,7 +78,7 @@ export function BookingPaymentModal({
   const [mockOutcome, setMockOutcome] = useState<MockPayOutcome>(getMockPayOutcome());
   const [checkoutMethod, setCheckoutMethod] = useState('tdc');
   const [checkoutDraft, setCheckoutDraft] = useState<DavipayCheckoutDraft>({});
-  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<DavipayFieldErrors>({});
   const checkoutFormId = 'davipay-checkout-form';
   const checkoutHasForm = ['tdc', 'pse', 'dp', 'bbc'].includes(checkoutMethod);
   useEffect(() => {
@@ -248,13 +250,13 @@ export function BookingPaymentModal({
 
   const runCheckout = () => {
     if (flowMock) {
-      const validation = validateMockCheckout(checkoutMethod, checkoutDraft);
-      if (validation) {
-        setCheckoutError(validation);
+      const errors = validateMockCheckoutFields(checkoutMethod, checkoutDraft);
+      if (Object.keys(errors).length > 0) {
+        setCheckoutError(errors);
         return;
       }
     }
-    setCheckoutError(null);
+    setCheckoutError({});
     if (breakdown) checkout.mutate(breakdown);
   };
 
@@ -349,12 +351,12 @@ export function BookingPaymentModal({
                 methodId={checkoutMethod}
                 draft={checkoutDraft}
                 onChange={(patch) => {
-                  setCheckoutError(null);
+                  setCheckoutError({});
                   setCheckoutDraft((current) => ({ ...current, ...patch }));
                 }}
                 formId={checkoutFormId}
                 onSubmit={runCheckout}
-                error={checkoutError}
+                errors={checkoutError}
               />
             </>
           ) : (
