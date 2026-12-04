@@ -1,0 +1,214 @@
+name: Deploy dev
+
+# Despliega la SPA en la instancia de desarrollo cada push a develop.
+#
+# - El build corre en el runner (typecheck + vite); si falla, no se toca el
+#   servidor.
+# - El `dist` se copia y se intercambia de forma atomica; el `dist` anterior
+#   queda como `web.dist.prev` para revertir.
+# - La instancia se apaga sola por inactividad, asi que el primer paso la
+#   despierta y espera al SSH.
+# - Los nombres reales (host, ruta, URL) viven en secrets: el repo es publico.
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Desplegar portal en dev
+    if: github.repository == 'Global-sportt/cliente' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck y build
+        run: npm run build
+
+      - name: Neutralizar la marca en el HTML
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          ruta = Path("dist/index.html")
+          html = ruta.read_text()
+          html = re.sub(r"<title>.*?</title>", "<title>Panel</title>", html, flags=re.S)
+          html = re.sub(
+              r'(<meta\s+name="description"\s+content=")[^"]*(")',
+              r"\1Acceso restringido\2",
+              html,
+              flags=re.S,
+          )
+          sha = os.environ["DEPLOY_SHA"]
+          html = html.replace(
+              "<head>",
+              f'<head><meta name="deploy-sha" content="{sha}">',
+              1,
+          )
+          ruta.write_text(html)
+          assert "<title>Panel</title>" in html, "no se pudo neutralizar el titulo"
+          assert f'content="{sha}"' in html, "no se pudo marcar la version desplegada"
+          PY
+
+      - name: Preparar SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/deploy"
+          chmod 600 "$HOME/.ssh/deploy"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Despertar la instancia
+        env:
+          WAKE_URL: ${{ secrets.DEPLOY_WAKE_URL }}
+        run: |
+          set -euo pipefail
+          curl -fsS -m 30 "$WAKE_URL" || true
+          for intento in $(seq 1 36); do
+            if ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes -o ConnectTimeout=5 \
+              "$DEPLOY_USER@$DEPLOY_HOST" true 2>/dev/null; then
+              echo "SSH disponible"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::La instancia no respondio por SSH en 3 minutos"
+          exit 1
+
+      - name: Empaquetar el dist
+        run: |
+          set -euo pipefail
+          tar -czf /tmp/web.tar.gz dist
+
+      - name: Copiar el paquete
+        run: |
+          set -euo pipefail
+          scp -i "$HOME/.ssh/deploy" -o BatchMode=yes /tmp/web.tar.gz \
+            "$DEPLOY_USER@$DEPLOY_HOST:/tmp/web-$GITHUB_SHA.tar.gz"
+
+      - name: Publicar y reiniciar
+        id: deploy
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'REMOTE'
+          set -euo pipefail
+          destino="$1"
+          sha="$2"
+          run_id="$3"
+          cd "$destino"
+          test -f docker-compose.yml
+
+          # Si una ejecucion anterior murio entre los dos mv, el unico arbol
+          # bueno esta en web.dist.prev: se restaura antes de continuar.
+          if [ ! -d web/dist ] && [ -f web.dist.prev/index.html ]; then
+            mv web.dist.prev web/dist
+          fi
+
+          # El marcador es por ejecucion: solo revierte quien movio la
+          # version activa a web.dist.prev, nunca una ejecucion que fallo
+          # antes de tocar el sitio.
+          marker=".deploy-rollback-$run_id"
+          rm -f .deploy-rollback-*
+
+          rm -rf web.dist.new
+          mkdir web.dist.new
+          tar -xzf "/tmp/web-$sha.tar.gz" -C web.dist.new
+          rm -f "/tmp/web-$sha.tar.gz"
+          test -f web.dist.new/dist/index.html
+
+          rm -rf web.dist.prev
+          mv web/dist web.dist.prev
+          printf '%s\n' "$sha" > "$marker"
+          mv web.dist.new/dist web/dist
+          rmdir web.dist.new
+
+          docker compose build site
+          docker compose up -d site
+          REMOTE
+
+      - name: Comprobar el portal
+        id: health
+        env:
+          SITE_URL: ${{ secrets.DEPLOY_SITE_URL }}
+        run: |
+          set -euo pipefail
+          for intento in $(seq 1 20); do
+            if curl -fsS -m 10 "$SITE_URL" | grep -q "content=\"$GITHUB_SHA\""; then
+              echo "Portal sirviendo la version $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::El portal no respondio con la version $GITHUB_SHA despues del despliegue"
+          exit 1
+
+      - name: Revertir si fallo el despliegue
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure')
+        env:
+          SITE_URL: ${{ secrets.DEPLOY_SITE_URL }}
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_RUN_ID" <<'REMOTE'
+          set -euo pipefail
+          destino="$1"
+          run_id="$2"
+          cd "$destino"
+
+          marker=".deploy-rollback-$run_id"
+          if [ ! -f "$marker" ]; then
+            echo "Esta ejecucion no reemplazo la version activa; no hay nada que revertir."
+            exit 0
+          fi
+          if [ ! -f web.dist.prev/index.html ]; then
+            echo "::error::Falta web.dist.prev; no se toca la version activa."
+            exit 1
+          fi
+
+          rm -rf web/dist web.dist.new
+          mv web.dist.prev web/dist
+          rm -f "$marker"
+          docker compose up -d --build --force-recreate site
+          REMOTE
+
+          for intento in $(seq 1 20); do
+            if curl -fsS -m 10 "$SITE_URL" | grep -q 'id="root"'; then
+              echo "Portal restaurado"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::La reversion no dejo el portal sirviendo"
+          exit 1
