@@ -45,9 +45,11 @@ export function useVenueData() {
     retry: shouldRetry,
   });
 
+  const timeZone = detail.data?.timezone;
+
   const bookings = useQuery({
     queryKey: venueKeys.bookings(establishmentId ?? 'none'),
-    queryFn: () => fetchTenantBookings(establishmentId!),
+    queryFn: () => fetchTenantBookings(establishmentId!, {}, timeZone ?? undefined),
     enabled: Boolean(establishmentId),
     retry: shouldRetry,
   });
@@ -66,7 +68,6 @@ export function useVenueData() {
     retry: shouldRetry,
   });
 
-  const timeZone = detail.data?.timezone;
   const today = timeZone ? dateInTimeZone(timeZone) : null;
   const from = today ? monthStart(today) : null;
 

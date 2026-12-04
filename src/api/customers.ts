@@ -4,6 +4,7 @@ export interface EstablishmentCustomer {
   id: string;
   displayName: string | null;
   email: string;
+  phone?: string | null;
   bookingsCount: number;
   lastBookingAt: string;
 }

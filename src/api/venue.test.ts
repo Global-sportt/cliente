@@ -1,11 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { request } = vi.hoisted(() => ({
+const { request, paymentFlowMockEnabled, mockTenantBookings } = vi.hoisted(() => ({
   request: vi.fn(),
+  paymentFlowMockEnabled: vi.fn(() => false),
+  mockTenantBookings: vi.fn(() => [] as import('./venue').Booking[]),
 }));
 
 vi.mock('./client', () => ({
   request,
+}));
+
+vi.mock('../mocks/paymentFlowMock', () => ({
+  paymentFlowMockEnabled,
+  mockTenantBookings,
 }));
 
 import {
@@ -20,10 +27,30 @@ import {
   updateBookingStatus,
 } from './venue';
 
+const sampleBooking = (): import('./venue').Booking => ({
+  id: 'bk-remote',
+  publicCode: 'GS-R',
+  establishmentId: 'est-1',
+  spaceId: 's1',
+  playerId: 'p1',
+  createdByUserId: 'p1',
+  startsAt: '2026-01-01T10:00:00.000Z',
+  endsAt: '2026-01-01T11:00:00.000Z',
+  status: 'pending_payment',
+  paymentMethod: 'card',
+  totalMinor: '1',
+  currency: 'COP',
+  expiresAt: null,
+  createdAt: '',
+  updatedAt: '',
+});
+
 describe('venue API', () => {
   beforeEach(() => {
     request.mockReset();
     request.mockResolvedValue({});
+    paymentFlowMockEnabled.mockReturnValue(false);
+    mockTenantBookings.mockReset();
   });
 
   it('GET bookings con query en params', async () => {
@@ -32,6 +59,67 @@ describe('venue API', () => {
       '/establishments/est-1/bookings',
       expect.objectContaining({ params: expect.objectContaining({ playerId: 'p1' }) }),
     );
+  });
+
+  it('fetchTenantBookings mezcla reservas mock en desarrollo', async () => {
+    paymentFlowMockEnabled.mockReturnValue(true);
+    const remote = [sampleBooking()];
+    const mockOnly = [{ ...sampleBooking(), id: 'bk-mock' }];
+    request.mockResolvedValue(remote);
+    mockTenantBookings.mockReturnValue(mockOnly);
+    const rows = await fetchTenantBookings('est-1');
+    expect(mockTenantBookings).toHaveBeenCalledWith('est-1');
+    expect(rows.map((row) => row.id).sort()).toEqual(['bk-mock', 'bk-remote']);
+  });
+
+  it('fetchTenantBookings filtra también las filas mock', async () => {
+    paymentFlowMockEnabled.mockReturnValue(true);
+    request.mockResolvedValue([]);
+    mockTenantBookings.mockReturnValue([
+      {
+        ...sampleBooking(),
+        id: 'pending',
+        status: 'pending_payment',
+        startsAt: '2026-03-01T15:00:00.000Z',
+        endsAt: '2026-03-01T16:00:00.000Z',
+      },
+      {
+        ...sampleBooking(),
+        id: 'confirmed',
+        status: 'confirmed',
+        startsAt: '2026-03-01T16:00:00.000Z',
+        endsAt: '2026-03-01T17:00:00.000Z',
+      },
+      {
+        ...sampleBooking(),
+        id: 'bogota-feb',
+        status: 'confirmed',
+        startsAt: '2026-03-01T02:00:00.000Z',
+        endsAt: '2026-03-01T03:00:00.000Z',
+      },
+    ]);
+
+    const confirmed = await fetchTenantBookings('est-1', { status: 'confirmed' });
+    expect(confirmed.map((row) => row.id).sort()).toEqual(['bogota-feb', 'confirmed']);
+
+    const march = await fetchTenantBookings(
+      'est-1',
+      { date: '2026-03-01' },
+      'America/Bogota',
+    );
+    expect(march.map((row) => row.id)).toEqual(['pending', 'confirmed']);
+
+    const all = await fetchTenantBookings('est-1');
+    expect(all).toHaveLength(3);
+  });
+
+  it('fetchTenantBookings cae al mock si la API falla', async () => {
+    paymentFlowMockEnabled.mockReturnValue(true);
+    const mockOnly = [sampleBooking()];
+    request.mockRejectedValue(new Error('offline'));
+    mockTenantBookings.mockReturnValue(mockOnly);
+    const rows = await fetchTenantBookings('est-1');
+    expect(rows).toEqual(mockOnly);
   });
 
   it('POST booking con body en data', async () => {

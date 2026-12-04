@@ -1,3 +1,7 @@
+import { upsertBookings } from '../dashboard/bookingList';
+import { dateInTimeZone } from '../dashboard/venueTime';
+import { mockTenantBookings, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
+import { fetchEstablishmentBookings } from './bookings';
 import { request } from './client';
 
 /**
@@ -31,6 +35,8 @@ export interface Booking {
   totalMinor: string;
   currency: string;
   expiresAt: string | null;
+  lastPaymentReminderAt?: string | null;
+  lastPaymentLinkEmailAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -93,6 +99,9 @@ export interface EstablishmentCustomer {
   id: string;
   displayName: string | null;
   email: string;
+  phone?: string | null;
+  /** Cuando la API lo exponga; usado para ubicar reservas pendientes. */
+  nationalId?: string | null;
   bookingsCount: number;
   lastBookingAt: string;
 }
@@ -149,18 +158,40 @@ function tenantPath(establishmentId: string, suffix: string): string {
   return `/establishments/${encodeURIComponent(establishmentId)}${suffix}`;
 }
 
+function matchesMockQuery(
+  booking: Booking,
+  query: ListBookingsQuery,
+  timeZone: string,
+): boolean {
+  if (query.status && booking.status !== query.status) return false;
+  if (query.spaceId && booking.spaceId !== query.spaceId) return false;
+  if (query.playerId && booking.playerId !== query.playerId) return false;
+  if (query.date && dateInTimeZone(timeZone, new Date(booking.startsAt)) !== query.date) {
+    return false;
+  }
+  return true;
+}
+
 export function fetchTenantBookings(
   establishmentId: string,
   query: ListBookingsQuery = {},
+  timeZone = 'America/Bogota',
 ): Promise<Booking[]> {
-  return request<Booking[]>(tenantPath(establishmentId, '/bookings'), {
-    params: {
-      status: query.status,
-      spaceId: query.spaceId,
-      playerId: query.playerId,
-      date: query.date,
-    },
-  });
+  const fetchRemote = () => fetchEstablishmentBookings(establishmentId, query);
+
+  if (!paymentFlowMockEnabled()) {
+    return fetchRemote();
+  }
+
+  const mockRows = () =>
+    mockTenantBookings(establishmentId).filter((booking) =>
+      matchesMockQuery(booking, query, timeZone),
+    );
+  const mergeMock = (rows: Booking[]) => upsertBookings(rows, mockRows());
+
+  return fetchRemote()
+    .then((rows) => (rows.length > 0 ? mergeMock(rows) : mockRows()))
+    .catch(() => mockRows());
 }
 
 export function createTenantBooking(

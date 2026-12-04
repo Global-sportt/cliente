@@ -709,6 +709,112 @@ h3 {
   word-break: break-all;
 }
 
+/* ---------- Toast emergentes ---------- */
+
+.app-toast-stack {
+  position: fixed;
+  z-index: 200;
+  top: 20px;
+  right: 20px;
+  display: grid;
+  gap: 10px;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.app-toast {
+  position: relative;
+  pointer-events: auto;
+  padding: 14px 40px 14px 16px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  box-shadow: 0 16px 40px -18px rgba(8, 43, 85, 0.45);
+  animation: app-toast-in 220ms ease;
+}
+
+.app-toast-title {
+  display: block;
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.app-toast-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+.app-toast-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.app-toast-close:hover {
+  opacity: 1;
+}
+
+.app-toast--success {
+  border-color: #9ed86a;
+  background: linear-gradient(180deg, #f4ffe8 0%, #e8f9d4 100%);
+  color: #2d6b12;
+}
+
+.app-toast--success .app-toast-close {
+  color: #2d6b12;
+}
+
+.app-toast--error {
+  border-color: #f0a8a8;
+  background: linear-gradient(180deg, #fff5f5 0%, #ffe8e8 100%);
+  color: #7a1f1f;
+}
+
+.app-toast--error .app-toast-close {
+  color: #7a1f1f;
+}
+
+.app-toast--info {
+  border-color: #9ccae8;
+  background: linear-gradient(180deg, #f4faff 0%, #e8f4fc 100%);
+  color: #0b3d6b;
+}
+
+.app-toast--info .app-toast-close {
+  color: #0b3d6b;
+}
+
+@keyframes app-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .app-toast-stack {
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
+}
+
 .success-panel {
   text-align: center;
 }
@@ -1715,6 +1821,19 @@ h3 {
 
 /* ---------- Owner dashboard ---------- */
 
+.dash-route-preview-banner {
+  margin: 0;
+  padding: 10px 16px;
+  font-size: 13px;
+  background: #fff3cd;
+  border-bottom: 1px solid #e6c65c;
+  color: #5c4a00;
+}
+
+.dash-route-preview-banner code {
+  font-size: 12px;
+}
+
 .dash {
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
@@ -2479,15 +2598,21 @@ h3 {
   position: fixed;
   z-index: 40;
   inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px;
+  overflow-y: auto;
   background: rgba(8, 43, 85, 0.42);
   animation: dash-modal-in 180ms ease;
 }
 
 .dash-modal-card {
+  display: flex;
+  flex-direction: column;
   width: min(100%, 420px);
+  max-height: min(92vh, calc(100dvh - 40px));
+  margin: auto;
   border: 1px solid var(--line);
   border-radius: 24px;
   background: #fff;
@@ -2498,6 +2623,7 @@ h3 {
 
 .dash-modal-stage {
   position: relative;
+  flex-shrink: 0;
   height: 92px;
   background:
     linear-gradient(180deg, rgba(183, 242, 58, 0.28), transparent 42%),
@@ -2558,7 +2684,26 @@ h3 {
 }
 
 .dash-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 18px 18px 16px;
+}
+
+.dash-modal-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.dash-modal-body::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #c5d6e8;
+}
+
+.dash-modal-body::-webkit-scrollbar-thumb:hover {
+  background: #a8bfd9;
 }
 
 .dash-modal-card header {
@@ -2685,6 +2830,353 @@ h3 {
 .dash-bookings small {
   color: #6d829b;
   font-size: 12px;
+}
+
+.dash-booking-when {
+  margin-top: 2px;
+  color: var(--blue-deep);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.dash-booking-code {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.dash-reservation-when {
+  margin: 6px 0 0;
+  color: var(--blue-deep);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.dash-payment-slot {
+  margin: 6px 0 0;
+  color: var(--blue-deep);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+
+.dash-reminder-vars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.dash-reminder-vars code {
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: #eef4fa;
+  color: #2a5278;
+}
+
+.dash-reminder-template-field {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #4a607c;
+}
+
+.dash-reminder-template-field textarea {
+  width: 100%;
+  min-height: 112px;
+  padding: 12px 14px;
+  border: 1.5px solid #c9d9e8;
+  border-radius: 12px;
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.dash-reminder-template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.dash-reminder-charcount {
+  margin-right: auto;
+  font-size: 12px;
+  color: #7c90a8;
+}
+
+.dash-ghost-btn {
+  padding: 8px 12px;
+  border: 1px solid #c9d9e8;
+  border-radius: 10px;
+  background: #fff;
+  color: #2a5278;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dash-ghost-btn:hover {
+  background: #f4f9fd;
+}
+
+.dash-reminder-preview {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed #c5d6e8;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #4a607c;
+}
+
+.dash-reminder-preview strong {
+  color: var(--blue);
+}
+
+.dash-reminder-confirm-card {
+  width: min(100%, 620px);
+}
+
+.dash-reminder-charcount--modal {
+  margin: -4px 0 12px;
+}
+
+.dash-reminder-confirm-body {
+  padding-top: 8px;
+}
+
+.dash-reminder-confirm-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #5f738c;
+}
+
+.dash-reminder-confirm-lead {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #4a607c;
+}
+
+.dash-reminder-confirm-message {
+  margin: 0 0 14px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid #dce8f3;
+  background: #f7fbfe;
+  font-size: 15px;
+  line-height: 1.55;
+  color: #183654;
+  white-space: pre-wrap;
+}
+
+.dash-reminder-confirm-note {
+  margin: 0 0 16px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #7c90a8;
+}
+
+.dash-reminder-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.dash-credits-page .dash-pending-pay {
+  max-width: 720px;
+}
+
+.dash-credits-empty {
+  max-width: 520px;
+}
+
+.dash-pending-pay {
+  margin-bottom: 16px;
+  border-color: #e8d4a0;
+  background: linear-gradient(180deg, #fffdf6 0%, #fff 100%);
+}
+
+.dash-pending-pay-filter {
+  display: grid;
+  gap: 6px;
+  max-width: 320px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--blue-deep);
+}
+
+.dash-pending-pay-filter input {
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1.5px solid #e0d2b8;
+  border-radius: 11px;
+  font: inherit;
+  font-weight: 600;
+}
+
+.dash-pending-pay-hint {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #6d829b;
+}
+
+.dash-pending-pay-list {
+  margin-top: 4px;
+}
+
+.dash-pending-pay-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+
+.dash-pending-pay-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dash-pending-pay-client {
+  font-size: 12px;
+  color: #5f738c;
+}
+
+.dash-pending-pay-cooldown {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #7c90a8;
+}
+
+.dash-pending-pay-actions {
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+}
+
+.dash-payment-reminder-action {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.dash-payment-reminder-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #5f738c;
+  line-height: 1.4;
+}
+
+.dash-ghost-btn {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #c8dff2;
+  background: #fff;
+  color: var(--blue-deep);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dash-ghost-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.public-payment-page {
+  width: min(100%, 640px);
+}
+
+.public-payment-head {
+  margin-bottom: 16px;
+}
+
+.public-payment-head h1 {
+  margin: 0 0 8px;
+  color: var(--blue-deep);
+  font-size: 24px;
+}
+
+.public-payment-head p {
+  margin: 0 0 6px;
+  color: #4a607c;
+  line-height: 1.45;
+}
+
+.public-payment-total {
+  font-weight: 800;
+  color: var(--blue-deep);
+}
+
+.public-payment-checkout .dash-payment-card {
+  width: 100%;
+  max-height: none;
+}
+
+.public-payment-checkout .dash-payment-body {
+  max-height: none;
+}
+
+.public-payment-success h1 {
+  margin: 0 0 12px;
+  color: var(--blue-deep);
+}
+
+.public-payment-summary {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 20px;
+}
+
+.public-payment-summary div {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.public-payment-summary dt {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.public-payment-summary dd {
+  margin: 4px 0 0;
+  font-weight: 800;
+  color: var(--blue-deep);
+}
+
+.public-payment-dev-hint {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed #c5d6e8;
+  background: #f6fafd;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.public-payment-dev-hint a {
+  word-break: break-all;
 }
 
 .dash-bookings em {
@@ -3041,25 +3533,78 @@ h3 {
 .dash-status-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 10px;
+  margin-top: 0;
 }
 
-.dash-status-actions button,
+.dash-status-btn,
 .dash-closes .dash-card-head button {
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1.5px solid #d5e2ef;
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1.5px solid transparent;
   border-radius: 999px;
-  background: #fff;
-  color: var(--blue-deep);
   font: inherit;
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+  transition:
+    filter 120ms ease,
+    transform 120ms ease;
 }
 
-.dash-status-actions button:disabled,
+.dash-status-btn:hover:not(:disabled),
+.dash-closes .dash-card-head button:hover:not(:disabled) {
+  filter: brightness(0.97);
+}
+
+.dash-status-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.dash-status-btn--confirm {
+  background: #e8f9e0;
+  border-color: #9ae26a;
+  color: #1f5c12;
+}
+
+.dash-status-btn--cancel {
+  background: #ffecec;
+  border-color: #f0a8a8;
+  color: #8a1f1f;
+}
+
+.dash-status-btn--pending {
+  background: #fff6e0;
+  border-color: #f0c96a;
+  color: #7a5200;
+}
+
+.dash-status-btn--checkin {
+  background: #e4f4ff;
+  border-color: #7ec4f0;
+  color: #0b4a7a;
+}
+
+.dash-status-btn--complete {
+  background: #e8eef5;
+  border-color: #b8c9dc;
+  color: #2a4560;
+}
+
+.dash-status-btn--noshow {
+  background: #f4efff;
+  border-color: #c4b0f0;
+  color: #4a2a7a;
+}
+
+.dash-closes .dash-card-head button {
+  border: 1.5px solid #d5e2ef;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--blue-deep);
+}
+
+.dash-status-btn:disabled,
 .dash-closes .dash-card-head button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -3320,6 +3865,869 @@ h3 {
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* ---------- DaviPay / reservas ---------- */
+
+.dash-payment-pick-wrap {
+  margin-top: 14px;
+}
+
+.dash-payment-pick-label {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #5f738c;
+}
+
+.dash-payment-pick {
+  display: grid;
+  gap: 10px;
+}
+
+.dash-payment-pick-classic,
+.dash-payment-pick-digital {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 12px 14px;
+  border: 1.5px solid #d5e2ef;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.dash-payment-pick-digital {
+  grid-template-columns: auto 1fr auto;
+  border-color: #b8d4f0;
+  background: linear-gradient(135deg, #f8fcff 0%, #edf6fc 100%);
+  box-shadow: 0 8px 24px -18px rgba(8, 124, 193, 0.45);
+}
+
+.dash-payment-pick-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #eef4fa;
+  color: var(--blue);
+}
+
+.dash-payment-pick-digital .dash-payment-pick-icon {
+  background: rgba(8, 124, 193, 0.12);
+}
+
+.dash-payment-pick-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dash-payment-pick-badge {
+  display: inline-block;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #0b3d6b;
+  background: rgba(8, 124, 193, 0.15);
+}
+
+.dash-payment-pick-secure {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: #3d6a94;
+  white-space: nowrap;
+}
+
+@media (min-width: 520px) {
+  .dash-payment-pick-secure {
+    display: inline-flex;
+  }
+}
+
+.dash-payment-pick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.dash-payment-pick-chips em {
+  font-size: 10px;
+  font-style: normal;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #d0e3f2;
+  color: #3d5f85;
+}
+
+.dash-payment-mock-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #6b5a00;
+}
+
+.dash-payment-link-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #4a607c;
+}
+
+.dash-payment-link-hint code {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: #eef4fa;
+  color: #0b3d6b;
+}
+
+.dash-reservation-pay-section {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 16px;
+}
+
+.dash-reservation-status-section {
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.dash-reservation-status-title {
+  margin: 0 0 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #6d829b;
+}
+
+.dash-booking-pay-link {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #b8d4f0;
+  background: linear-gradient(145deg, #f8fcff 0%, #eaf4fc 55%, #f5faff 100%);
+  box-shadow: 0 10px 28px -22px rgba(8, 124, 193, 0.55);
+}
+
+.dash-booking-pay-link.is-compact {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.dash-booking-pay-link-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+}
+
+.dash-booking-pay-link-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #0b3d6b;
+  background: rgba(8, 124, 193, 0.14);
+}
+
+.dash-booking-pay-link-label {
+  margin: 0;
+  flex: 1 1 180px;
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--blue-deep);
+}
+
+.dash-booking-pay-link-label small {
+  font-weight: 500;
+  font-size: 12px;
+  color: #5f738c;
+}
+
+.dash-booking-pay-link-url {
+  margin-bottom: 2px;
+}
+
+.dash-booking-pay-link-input {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #d0e3f2;
+  background: #fff;
+  color: #2a4060;
+  box-shadow: inset 0 1px 2px rgba(15, 45, 80, 0.04);
+}
+
+.dash-booking-pay-link-toolbar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dash-pay-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1.5px solid #c8dff2;
+  background: #fff;
+  color: var(--blue-deep);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 120ms ease;
+}
+
+.dash-pay-tool:hover:not(:disabled) {
+  background: #f4f9fd;
+  border-color: #9fc8ea;
+}
+
+.dash-pay-tool:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.dash-pay-tool--open {
+  border-color: #b8d4f0;
+  color: var(--blue);
+}
+
+.dash-pay-tool--wa {
+  border-color: #1da851;
+  background: linear-gradient(180deg, #32d46f 0%, #1da851 100%);
+  color: #fff;
+  box-shadow: 0 4px 14px -6px rgba(29, 168, 81, 0.65);
+}
+
+.dash-pay-tool--wa:hover:not(:disabled) {
+  background: linear-gradient(180deg, #3be078 0%, #1fbb5a 100%);
+  filter: none;
+}
+
+.dash-pay-tool--wa.is-muted,
+.dash-pay-tool--wa:disabled {
+  border-color: #d5e2ef;
+  background: #eef3f8;
+  color: #8a9bb0;
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.dash-booking-pay-link-contact {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #4a607c;
+}
+
+.dash-booking-pay-link-contact.is-warn {
+  color: #8a6418;
+}
+
+.dash-booking-pay-link-contact strong {
+  font-weight: 700;
+  color: var(--blue-deep);
+}
+
+@media (max-width: 380px) {
+  .dash-booking-pay-link-toolbar {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dash-booking-pay-link-footer {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed #c8dff2;
+}
+
+.dash-booking-pay-link-mail {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #b8d4f0;
+  background: #fff;
+  color: var(--blue-deep);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.dash-booking-pay-link-mail:hover:not(:disabled) {
+  background: #f3f9ff;
+  border-color: #7eb8e8;
+}
+
+.dash-booking-pay-link-mail:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dash-modal-card-wide {
+  width: min(100%, 520px);
+  max-height: min(92vh, calc(100dvh - 40px));
+}
+
+.dash-created-pay-links {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.dash-created-pay-links-code {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #4a607c;
+}
+
+.dash-booking-pay-delivery {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #4a607c;
+}
+
+.dash-payment-demo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid #c5e27a;
+  background: linear-gradient(90deg, #f4fce8 0%, #f8fcff 100%);
+}
+
+.dash-payment-demo-bar p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #3d5a28;
+  max-width: 52ch;
+}
+
+.dash-payment-demo-bar code {
+  font-size: 12px;
+}
+
+.dash-payment-mock-run {
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed #87b8de;
+  background: #f2f9fd;
+  color: #0b3d6b;
+  font-weight: 600;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dash-payment-pick button strong,
+.dash-payment-pick-classic strong,
+.dash-payment-pick-digital strong {
+  font-size: 14px;
+  color: var(--blue);
+}
+
+.dash-payment-pick button small,
+.dash-payment-pick-classic small,
+.dash-payment-pick-digital small {
+  font-size: 12px;
+  color: #5f738c;
+}
+
+.dash-payment-pick button strong {
+  font-size: 14px;
+  color: var(--blue);
+}
+
+.dash-payment-pick button small {
+  font-size: 12px;
+  color: #5f738c;
+}
+
+.dash-payment-pick button.is-on,
+.dash-payment-pick-classic.is-on,
+.dash-payment-pick-digital.is-on {
+  border-color: var(--blue);
+  background: #f2f9fd;
+}
+
+.dash-payment-pick-digital.is-on {
+  box-shadow: 0 0 0 2px rgba(8, 124, 193, 0.2);
+}
+
+.dash-payment-channels-block {
+  margin-bottom: 12px;
+}
+
+.dash-payment-channels-title {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #6b7f98;
+}
+
+.dash-payment-channels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-payment-channel {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 10px;
+  border-radius: 12px;
+  border: 1px solid #dce8f3;
+  background: linear-gradient(180deg, #fff 0%, #f6fafd 100%);
+}
+
+.dash-payment-channel-btn {
+  width: 100%;
+  margin: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash-payment-channel-btn.is-on,
+.dash-payment-channel.is-on {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(8, 124, 193, 0.18);
+  background: #f2f9fd;
+}
+
+.dash-payment-checkout-fields {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 16px;
+  padding: 16px 16px;
+  border-radius: 16px;
+  border: 1px solid #dce8f3;
+  background: #fbfdff;
+}
+
+.dash-payment-checkout-fields-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--blue);
+}
+
+.dash-payment-checkout-fields-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #5f738c;
+}
+
+.dash-payment-checkout-row {
+  display: grid;
+  grid-template-columns: 1fr 0.9fr;
+  gap: 10px;
+}
+
+.dash-payment-checkout-fields .dash-field input,
+.dash-payment-checkout-fields .dash-field select {
+  width: 100%;
+}
+
+.dash-payment-input {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--blue-deep);
+}
+
+.dash-payment-input span {
+  letter-spacing: 0.02em;
+}
+
+.dash-payment-input input,
+.dash-payment-input select {
+  width: 100%;
+  min-height: 50px;
+  padding: 12px 14px;
+  border: 1.5px solid #c9d9e8;
+  border-radius: 12px;
+  font-size: 15px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dash-payment-input input:focus,
+.dash-payment-input select:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(8, 124, 193, 0.15);
+}
+
+.dash-payment-input input::placeholder {
+  color: #8ba3be;
+  font-weight: 500;
+}
+
+.dash-payment-input-cardnum {
+  font-family: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', monospace;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+
+.dash-payment-input-cvv {
+  font-family: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', monospace;
+  letter-spacing: 0.2em;
+}
+
+.dash-payment-card-fields,
+.dash-payment-pse-fields {
+  display: grid;
+  gap: 16px;
+}
+
+.dash-payment-card-form {
+  gap: 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.dash-payment-card-preview {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  padding: 18px 16px 16px;
+  border-radius: 16px;
+  border: 1px solid #1f3d66;
+  background: linear-gradient(135deg, #0b3d6b 0%, #0e5a96 48%, #087cc1 100%);
+  color: #f4fbff;
+  box-shadow: 0 14px 32px rgba(11, 61, 107, 0.28);
+}
+
+.dash-payment-card-brand {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.92;
+}
+
+.dash-payment-card-chip {
+  width: 38px;
+  height: 28px;
+  border-radius: 6px;
+  background: linear-gradient(145deg, #f6e6a5 0%, #c9a227 55%, #f1de8a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.dash-payment-card-digits {
+  font-family: ui-monospace, 'Cascadia Code', 'Segoe UI Mono', monospace;
+  font-size: 18px;
+  letter-spacing: 0.12em;
+}
+
+.dash-payment-card-meta {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.dash-payment-card-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-payment-card-exp {
+  flex: none;
+}
+
+.dash-payment-card-form .dash-payment-card-fields {
+  padding: 20px 20px 22px;
+  border-radius: 16px;
+  border: 1px solid #dce8f3;
+  background: linear-gradient(180deg, #fff 0%, #f7fbfe 100%);
+}
+
+.dash-payment-pse-form .dash-payment-pse-fields {
+  padding: 20px 20px 22px;
+  border-radius: 16px;
+  border: 1px solid #dce8f3;
+  background: #fbfdff;
+}
+
+.dash-payment-alert {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #f0d878;
+  background: #fffbea;
+  color: #5c4a00;
+}
+
+.dash-payment-alert strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.dash-payment-alert p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.dash-payment-alert.is-fail {
+  border-color: #f0a8a8;
+  background: #fff4f4;
+  color: #7a1f1f;
+}
+
+.dash-payment-checkout-fields--info {
+  border-style: dashed;
+}
+
+.dash-payment-channel-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #0b3d6b;
+  background: rgba(8, 124, 193, 0.1);
+}
+
+.dash-payment-channel-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dash-payment-channel-copy strong {
+  font-size: 12px;
+  color: var(--blue);
+}
+
+.dash-payment-channel-copy small {
+  font-size: 10px;
+  color: #5f738c;
+  line-height: 1.35;
+}
+
+.dash-payment-channel-copy em {
+  font-size: 9px;
+  font-style: normal;
+  color: #7c90a8;
+  text-transform: uppercase;
+}
+
+.dash-payment-mock-outcome {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px dashed #c5d6e8;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.dash-payment-mock-outcome legend {
+  padding: 0 4px;
+  color: #6b5a00;
+}
+
+.dash-payment-mock-outcome label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 12px;
+}
+
+.dash-payment-card {
+  width: min(100%, 640px);
+  max-height: min(92dvh, 780px);
+}
+
+.dash-payment-body {
+  max-height: calc(92dvh - 92px);
+  overflow: auto;
+}
+
+.dash-payment-lede {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #4a607c;
+}
+
+.dash-payment-methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-payment-method {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f9fbfd;
+}
+
+.dash-payment-method strong {
+  font-size: 13px;
+  color: var(--blue);
+}
+
+.dash-payment-method small {
+  font-size: 11px;
+  color: #5f738c;
+  line-height: 1.35;
+}
+
+.dash-payment-method em {
+  font-size: 10px;
+  font-style: normal;
+  color: #7c90a8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dash-payment-origin {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px dashed #c5d6e8;
+  border-radius: 10px;
+}
+
+.dash-payment-origin legend {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--blue);
+}
+
+.dash-payment-origin label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 14px;
+  font-size: 13px;
+}
+
+.dash-payment-breakdown {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.dash-payment-breakdown div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dash-payment-breakdown .is-total {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-weight: 700;
+  color: var(--blue);
+}
+
+.dash-payment-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dash-payment-secondary {
+  border: 0;
+  background: transparent;
+  color: #4a607c;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dash-payment-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #6b7f98;
+}
+
+.dash-payment-return {
+  max-width: 520px;
+  margin: 40px auto;
+}
+
+@media (max-width: 640px) {
+  .dash-payment-methods {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 1020px) {

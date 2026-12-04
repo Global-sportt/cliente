@@ -20,8 +20,13 @@ export interface EstablishmentDetail {
   timezone: string;
   currency: string;
   status: EstablishmentStatus;
+  paymentReminderMessageTemplate?: string | null;
   createdAt: string;
 }
+
+export type EstablishmentPatch = {
+  paymentReminderMessageTemplate?: string | null;
+};
 
 export interface OperatingHour {
   dayOfWeek: number;
@@ -91,6 +96,16 @@ export function fetchEstablishment(
 ): Promise<EstablishmentDetail> {
   return request<EstablishmentDetail>(
     `/establishments/${encodeURIComponent(establishmentId)}`,
+  );
+}
+
+export function updateEstablishment(
+  establishmentId: string,
+  patch: EstablishmentPatch,
+): Promise<EstablishmentDetail> {
+  return request<EstablishmentDetail>(
+    `/establishments/${encodeURIComponent(establishmentId)}`,
+    { method: 'PATCH', data: patch },
   );
 }
 

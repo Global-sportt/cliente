@@ -1,46 +1,97 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { shouldRetry } from '../../api/client';
+import { sendBookingPaymentLinkEmail } from '../../api/bookingPaymentLinkEmail';
+import { ApiError, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import { establishmentKeys, fetchSpaceAvailability, type AvailabilitySlot } from '../../api/establishments';
 import {
   createTenantBooking,
   updateBookingStatus,
   venueKeys,
+  type Booking,
   type BookingStatus,
+  type EstablishmentCustomer,
   type PaymentMethod,
 } from '../../api/venue';
+import { ReservationPaymentMethods } from '../../components/dashboard/ReservationPaymentMethods';
+import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
+import {
+  mockCreateBooking,
+  mockGetBooking,
+  mockSendPaymentLinkEmail,
+  mockSetBookingStatus,
+  mockTenantBookings,
+  mockSlot,
+  MOCK_PLAYER_DOCUMENT,
+  MOCK_PLAYER_ID,
+  paymentFlowMockEnabled,
+} from '../../mocks/paymentFlowMock';
+import { CreatedBookingPaymentLinksDialog } from '../../components/dashboard/CreatedBookingPaymentLinksDialog';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
+import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
+import {
+  bookingsForOperationsPanel,
+  dedupeBookingsById,
+  findPlayerPendingBooking,
+  removeBookingById,
+  upsertBookings,
+} from '../../dashboard/bookingList';
 import { toBookingView, type BookingView } from '../../dashboard/bookingView';
 import { formatMinor, type SportKind } from '../../dashboard/model';
 import { useVenueData } from '../../dashboard/useVenueData';
-import { formatClock } from '../../dashboard/venueTime';
-
-const PAYMENTS: { id: PaymentMethod; label: string }[] = [
-  { id: 'cash', label: 'Efectivo' },
-  { id: 'transfer', label: 'Transferencia' },
-  { id: 'card', label: 'Tarjeta' },
-];
+import {
+  registerPlayerNationalId,
+  resolvePlayerIdByNationalId,
+} from '../../dashboard/playerIdentity';
+import { dateInTimeZone, formatClock } from '../../dashboard/venueTime';
+import {
+  canSendPaymentLinkEmail,
+  paymentLinkEmailNextAllowedAt,
+} from '../../lib/paymentLinkEmailCooldown';
+import { formatReminderCooldownLabel } from '../../lib/paymentReminderCooldown';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function ReservationsPage() {
   const data = useVenueData();
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [courtId, setCourtId] = useState('');
   const [date, setDate] = useState('');
   const [playerDraft, setPlayerDraft] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [chosen, setChosen] = useState<string[]>([]);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [created, setCreated] = useState(0);
+  const [createdCardBookings, setCreatedCardBookings] = useState<Booking[]>([]);
+  const [createdCardPlayerEmail, setCreatedCardPlayerEmail] = useState<string | null>(null);
+  const [createdCardServerEmail, setCreatedCardServerEmail] = useState(true);
   const [selected, setSelected] = useState<BookingView | null>(null);
+  const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
+  const flowMock = paymentFlowMockEnabled();
 
   useEffect(() => {
-    if (!date && data.today) setDate(data.today);
-  }, [data.today, date]);
+    if (date) return;
+    if (data.today) {
+      setDate(data.today);
+      return;
+    }
+    if (flowMock) setDate(dateInTimeZone(data.timeZone ?? 'America/Bogota'));
+  }, [data.today, data.timeZone, date, flowMock]);
+
+  useEffect(() => {
+    if (!flowMock) return;
+    registerPlayerNationalId(MOCK_PLAYER_ID, MOCK_PLAYER_DOCUMENT);
+    queryClient.setQueryData<Booking[]>(venueKeys.bookings(tenantId), (current) =>
+      upsertBookings(current ?? [], mockTenantBookings(tenantId)),
+    );
+  }, [flowMock, tenantId, queryClient]);
+
+  useEffect(() => {
+    if (flowMock && !courtId && data.courts[0]) {
+      setCourtId(data.courts[0].id);
+    }
+  }, [flowMock, courtId, data.courts]);
 
   const availability = useQuery({
     queryKey: establishmentKeys.availability(data.establishmentId ?? 'none', courtId, date),
@@ -50,36 +101,109 @@ export function ReservationsPage() {
   });
 
   const freeSlots = (availability.data?.slots ?? []).filter((slot) => slot.available);
-  const timeZone = availability.data?.timezone ?? data.timeZone ?? 'UTC';
+  const timeZone = availability.data?.timezone ?? data.timeZone ?? 'America/Bogota';
+
+  useEffect(() => {
+    if (!availability.isError) return;
+    toast.error({ title: 'Disponibilidad', message: apiMessage(availability.error) });
+  }, [availability.isError, availability.error, toast]);
+
+  const bookingsSnapshot = useMemo(
+    () =>
+      dedupeBookingsById([
+        ...(data.bookings.data ?? []),
+        ...(flowMock ? mockTenantBookings(tenantId) : []),
+      ]),
+    [data.bookings.data, flowMock, tenantId],
+  );
+
+  const bookingsForList = useMemo(
+    () => bookingsForOperationsPanel(bookingsSnapshot),
+    [bookingsSnapshot],
+  );
+
+  const selectedRaw = selected
+    ? bookingsSnapshot.find((booking) => booking.id === selected.id)
+    : undefined;
+  const selectedEmailNextAt = paymentLinkEmailNextAllowedAt(
+    selectedRaw?.lastPaymentLinkEmailAt ?? null,
+  );
+  const selectedEmailNextAtMs = selectedEmailNextAt?.getTime() ?? null;
+  const [emailCooldownNow, setEmailCooldownNow] = useState(() => Date.now());
+  const canSendSelectedEmail = canSendPaymentLinkEmail(
+    selectedRaw?.lastPaymentLinkEmailAt,
+    emailCooldownNow,
+  );
+
+  // Despierta al vencer el cooldown del detalle abierto.
+  useEffect(() => {
+    if (!selectedEmailNextAtMs) return;
+    const delay = selectedEmailNextAtMs - Date.now();
+    if (delay <= 0) return;
+    const timer = window.setTimeout(() => setEmailCooldownNow(Date.now()), delay + 50);
+    return () => window.clearTimeout(timer);
+  }, [selected?.id, selectedEmailNextAtMs]);
 
   const views = useMemo(() => {
-    if (!data.timeZone || !data.bookings.data) return [];
-    return [...data.bookings.data]
+    const rows = bookingsForList;
+    if (!rows.length) return [];
+    return [...rows]
       .sort((left, right) => left.startsAt.localeCompare(right.startsAt))
       .map((booking) =>
         toBookingView(
           booking,
-          data.timeZone!,
+          timeZone,
           data.courts,
           data.customers.data ?? [],
           data.memberships.data ?? [],
           formatMinor(booking.totalMinor),
         ),
       );
-  }, [data.bookings.data, data.courts, data.customers.data, data.memberships.data, data.timeZone]);
+  }, [
+    bookingsForList,
+    data.courts,
+    data.customers.data,
+    data.memberships.data,
+    timeZone,
+  ]);
+
+  const customers = data.customers.data ?? [];
 
   const create = useMutation({
     mutationFn: async (slots: AvailabilitySlot[]) => {
-      const playerId = resolvePlayer(playerDraft, customerId);
+      const playerId =
+        resolvePlayer(playerDraft, customerId, customers) ??
+        (paymentFlowMockEnabled() ? MOCK_PLAYER_ID : null);
+      const spaceId =
+        courtId || data.courts[0]?.id || '00000000-0000-4000-8000-000000000010';
       if (!data.establishmentId || !playerId) {
         throw new Error('Elige un jugador activo.');
       }
-      let count = 0;
+      const openPending = findPlayerPendingBooking(bookingsSnapshot, playerId);
+      if (openPending) {
+        throw new Error(
+          `Este jugador ya tiene la reserva ${openPending.publicCode} pendiente de pago. Cancélala o complétala antes de crear otra.`,
+        );
+      }
+      const bookings: Booking[] = [];
+      const useMock = paymentFlowMockEnabled();
       for (const slot of slots) {
-        await createTenantBooking(
-          data.establishmentId,
-          {
-            spaceId: courtId,
+        if (useMock) {
+          bookings.push(
+            mockCreateBooking({
+              establishmentId: data.establishmentId,
+              spaceId,
+              playerId,
+              paymentMethod,
+              startsAt: slot.startsAt,
+              endsAt: slot.endsAt,
+            }),
+          );
+        } else {
+          const booking = await createTenantBooking(
+            data.establishmentId,
+            {
+            spaceId,
             playerId,
             paymentMethod,
             startsAt: slot.startsAt,
@@ -87,14 +211,53 @@ export function ReservationsPage() {
           },
           crypto.randomUUID(),
         );
-        count += 1;
+          bookings.push(booking);
+        }
       }
-      return count;
+      return { count: bookings.length, bookings, paymentMethod, useMock };
     },
-    onSuccess: (count) => {
-      setCreated(count);
+    onSuccess: (result) => {
+      if (result.useMock && data.establishmentId) {
+        queryClient.setQueryData<Booking[]>(
+          venueKeys.bookings(data.establishmentId),
+          (current) => upsertBookings(current ?? [], result.bookings),
+        );
+      }
+      const bookedPlayer =
+        result.bookings[0]?.playerId ??
+        resolvePlayer(playerDraft, customerId, customers) ??
+        (flowMock ? MOCK_PLAYER_ID : null);
+      if (bookedPlayer && playerDraft.trim() && !UUID_PATTERN.test(playerDraft.trim())) {
+        registerPlayerNationalId(bookedPlayer, playerDraft.trim());
+      }
+      const cardPending =
+        result.paymentMethod === 'card'
+          ? result.bookings.filter((b) => b.status === 'pending_payment')
+          : [];
+      const emailForPlayer =
+        cardPending[0]?.playerId != null
+          ? customers.find((c) => c.id === cardPending[0]!.playerId)?.email ?? null
+          : null;
+      if (cardPending.length > 0) {
+        setSelected(null);
+        setCreatedCardBookings(cardPending);
+        setCreatedCardServerEmail(!result.useMock);
+        setCreatedCardPlayerEmail(emailForPlayer);
+      }
+      toast.success({
+        title: 'Reserva creada',
+        message:
+          result.paymentMethod === 'card'
+            ? !result.useMock && emailForPlayer
+              ? `Pendiente de pago. Enviamos el enlace a ${emailForPlayer} (WhatsApp próximamente).`
+              : cardPending.length === 1
+                ? 'Pendiente de pago. Copia el enlace si el jugador no tiene correo en la sede.'
+                : `${cardPending.length} reservas creadas. Revisa los enlaces y el correo del jugador.`
+            : result.count === 1
+              ? 'La reserva fue agendada correctamente.'
+              : `${result.count} reservas agendadas correctamente.`,
+      });
       setChosen([]);
-      setFormError(null);
     },
     onSettled: async () => {
       if (!data.establishmentId) return;
@@ -104,14 +267,86 @@ export function ReservationsPage() {
         queryKey: establishmentKeys.availability(data.establishmentId, courtId, date),
       });
     },
-    onError: (error) => setFormError(apiMessage(error)),
+    onError: (error) => {
+      toast.error({ title: 'No se pudo crear', message: apiMessage(error) });
+    },
+  });
+
+  const paymentLinkEmail = useMutation({
+    mutationFn: async (bookingId: string) => {
+      if (paymentFlowMockEnabled() && mockGetBooking(bookingId)) {
+        return mockSendPaymentLinkEmail(bookingId);
+      }
+      if (!data.establishmentId) throw new Error('No hay una sede activa.');
+      return sendBookingPaymentLinkEmail(data.establishmentId, bookingId);
+    },
+    onSuccess: async (result) => {
+      if (data.establishmentId) {
+        queryClient.setQueryData<Booking[]>(
+          venueKeys.bookings(data.establishmentId),
+          (current) =>
+            (current ?? []).map((item) =>
+              item.id === result.bookingId
+                ? { ...item, lastPaymentLinkEmailAt: result.sentAt }
+                : item,
+            ),
+        );
+        await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+      }
+      toast.success({
+        title: 'Correo enviado',
+        message: `Enlace de pago enviado a ${result.sentToEmail}. Podrás reenviar en 4 horas.`,
+      });
+    },
+    onError: (error) => {
+      const details =
+        error instanceof ApiError &&
+        error.problem.details &&
+        typeof error.problem.details === 'object'
+          ? (error.problem.details as { nextAllowedAt?: string })
+          : undefined;
+      if (
+        error instanceof ApiError &&
+        error.code === 'PAYMENT_LINK_EMAIL_COOLDOWN' &&
+        details?.nextAllowedAt
+      ) {
+        const at = new Date(details.nextAllowedAt);
+        toast.error({
+          title: 'Espera un poco',
+          message: `Ya enviaste el correo. Podrás reenviar a las ${formatReminderCooldownLabel(at, timeZone)}.`,
+        });
+        return;
+      }
+      toast.error({ title: 'No se pudo enviar', message: apiMessage(error) });
+    },
   });
 
   const statusChange = useMutation({
-    mutationFn: (input: { id: string; status: BookingStatus }) =>
-      updateBookingStatus(data.establishmentId!, input.id, input.status),
+    mutationFn: (input: { id: string; status: BookingStatus }) => {
+      if (paymentFlowMockEnabled()) {
+        return Promise.resolve(mockSetBookingStatus(input.id, input.status));
+      }
+      return updateBookingStatus(data.establishmentId!, input.id, input.status);
+    },
     onSuccess: async (booking) => {
       if (!data.establishmentId || !data.timeZone) return;
+      if (booking.status === 'cancelled') {
+        queryClient.setQueryData<Booking[]>(venueKeys.bookings(data.establishmentId), (current) =>
+          removeBookingById(current ?? [], booking.id),
+        );
+        setSelected((current) => (current?.id === booking.id ? null : current));
+        if (!flowMock) {
+          await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+        }
+        await queryClient.invalidateQueries({
+          queryKey: establishmentKeys.availability(data.establishmentId, courtId, date),
+        });
+        toast.success({
+          title: 'Reserva cancelada',
+          message: `${booking.publicCode} se eliminó del listado.`,
+        });
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
       setSelected(
         toBookingView(
@@ -123,34 +358,55 @@ export function ReservationsPage() {
           formatMinor(booking.totalMinor),
         ),
       );
+      toast.success({
+        title: 'Estado actualizado',
+        message: `La reserva ${booking.publicCode} cambió de estado.`,
+      });
+    },
+    onError: (error) => {
+      toast.error({ title: 'Error', message: apiMessage(error) });
     },
   });
 
   function submit() {
-    setCreated(0);
-    const playerId = resolvePlayer(playerDraft, customerId);
+    const playerId = resolvePlayer(playerDraft, customerId, customers);
     if (!data.establishmentId) {
-      setFormError('No hay una sede activa.');
+      toast.error({ title: 'Error', message: 'No hay una sede activa.' });
       return;
     }
-    if (!courtId) {
-      setFormError('Selecciona una cancha.');
+    if (!courtId && !paymentFlowMockEnabled()) {
+      toast.error({ title: 'Error', message: 'Selecciona una cancha.' });
       return;
     }
-    if (!playerId) {
-      setFormError(
-        playerDraft.trim()
-          ? 'El id del jugador debe ser un UUID.'
-          : 'Selecciona un cliente o escribe el id de un jugador activo.',
-      );
+    if (!playerId && !paymentFlowMockEnabled()) {
+      toast.error({
+        title: 'Error',
+        message: playerDraft.trim()
+          ? 'No encontramos jugador con esa cédula o UUID.'
+          : 'Selecciona un cliente o escribe la cédula del jugador.',
+      });
       return;
     }
-    const slots = freeSlots.filter((slot) => chosen.includes(slot.startsAt));
+    let slots = freeSlots.filter((slot) => chosen.includes(slot.startsAt));
+    if (slots.length === 0 && paymentFlowMockEnabled()) {
+      slots = [mockSlot()];
+    }
     if (slots.length === 0) {
-      setFormError('Selecciona al menos una franja libre.');
+      toast.error({ title: 'Error', message: 'Selecciona al menos una franja libre.' });
       return;
     }
-    setFormError(null);
+    const resolvedPlayer =
+      playerId ?? (paymentFlowMockEnabled() ? MOCK_PLAYER_ID : null);
+    if (resolvedPlayer) {
+      const openPending = findPlayerPendingBooking(bookingsSnapshot, resolvedPlayer);
+      if (openPending) {
+        toast.error({
+          title: 'Reserva pendiente',
+          message: `Este jugador ya tiene la reserva ${openPending.publicCode} pendiente de pago. Cancélala o complétala antes de crear otra.`,
+        });
+        return;
+      }
+    }
     create.mutate(slots);
   }
 
@@ -168,9 +424,13 @@ export function ReservationsPage() {
           <div className="dash-card-head">
             <h2>Agendadas</h2>
           </div>
-          {data.bookings.isPending && data.establishmentId && <p className="dash-empty">Cargando reservas…</p>}
-          {data.bookings.isError && <p className="dash-empty">{apiMessage(data.bookings.error)}</p>}
-          {data.bookings.isSuccess && views.length === 0 && (
+          {data.bookings.isPending && data.establishmentId && !flowMock && (
+            <p className="dash-empty">Cargando reservas…</p>
+          )}
+          {data.bookings.isError && !flowMock && (
+            <p className="dash-empty">{apiMessage(data.bookings.error)}</p>
+          )}
+          {views.length === 0 && (data.bookings.isSuccess || flowMock) && (
             <p className="dash-empty">Todavía no hay reservas en esta sede.</p>
           )}
           <ul className="dash-bookings dash-bookings-page">
@@ -187,7 +447,8 @@ export function ReservationsPage() {
                   <span className={`dash-sport dash-sport-${reservation.sport as SportKind}`} aria-hidden="true" />
                   <span>
                     <strong>{reservation.court}</strong>
-                    <small>{reservation.when}</small>
+                    <small className="dash-booking-when">{reservation.when}</small>
+                    <small className="dash-booking-code">{reservation.publicCode}</small>
                   </span>
                   <em className={reservation.status === 'confirmed' ? 'is-ok' : 'is-pending'}>
                     {reservation.statusLabel}
@@ -246,31 +507,18 @@ export function ReservationsPage() {
             </select>
           </label>
           <label className="dash-field">
-            Id del jugador
+            Cédula o id del jugador
             <input
               value={playerDraft}
               onChange={(event) => setPlayerDraft(event.target.value)}
-              placeholder="UUID si todavía no tiene reservas"
+              placeholder="Cédula de quien reserva (o UUID)"
               autoComplete="off"
             />
           </label>
-          <label>
-            <CourtGlyph />
-            <select
-              value={paymentMethod}
-              onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}
-            >
-              {PAYMENTS.map((method) => (
-                <option key={method.id} value={method.id}>
-                  {method.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ReservationPaymentMethods value={paymentMethod} onChange={setPaymentMethod} />
           <div className="dash-slots">
             {!courtId || !date ? <p className="dash-empty">Selecciona cancha y fecha para ver franjas.</p> : null}
             {availability.isPending && courtId && date && <p className="dash-empty">Cargando disponibilidad…</p>}
-            {availability.isError && <p className="dash-form-error">{apiMessage(availability.error)}</p>}
             {availability.isSuccess && freeSlots.length === 0 && (
               <p className="dash-empty">No hay franjas libres ese día.</p>
             )}
@@ -298,35 +546,89 @@ export function ReservationsPage() {
               );
             })}
           </div>
-          {formError && <p className="dash-form-error">{formError}</p>}
-          {created > 0 && (
-            <p className="dash-form-ok">
-              {created === 1 ? 'Reserva creada.' : `${created} reservas creadas.`}
-            </p>
-          )}
           <button className="dash-lime" type="button" disabled={create.isPending} onClick={submit}>
             {create.isPending ? 'Creando…' : 'Crear Reserva'}
           </button>
         </section>
       </div>
+      {createdCardBookings.length > 0 ? (
+        <CreatedBookingPaymentLinksDialog
+          bookings={createdCardBookings}
+          playerEmail={createdCardPlayerEmail}
+          serverSendsEmail={createdCardServerEmail}
+          customers={customers}
+          onClose={() => {
+            const first = createdCardBookings[0];
+            setCreatedCardBookings([]);
+            setCreatedCardPlayerEmail(null);
+            setCreatedCardServerEmail(true);
+            if (first) {
+              setSelected(
+                toBookingView(
+                  first,
+                  timeZone,
+                  data.courts,
+                  data.customers.data ?? [],
+                  data.memberships.data ?? [],
+                  formatMinor(first.totalMinor),
+                ),
+              );
+            }
+          }}
+        />
+      ) : null}
       <ReservationDetail
         reservation={selected}
         onClose={() => setSelected(null)}
+        paymentLinkEmail={
+          selected &&
+          data.establishmentId &&
+          selectedRaw?.paymentMethod === 'card' &&
+          selected.status === 'pending_payment'
+            ? {
+                onSend: () => paymentLinkEmail.mutate(selected.id),
+                pending: paymentLinkEmail.isPending,
+                disabled: !canSendSelectedEmail,
+                disabledHint:
+                  !canSendSelectedEmail && selectedEmailNextAt
+                    ? `Podrás reenviar el correo a las ${formatReminderCooldownLabel(selectedEmailNextAt, timeZone)}`
+                    : undefined,
+              }
+            : undefined
+        }
         onStatus={
           data.establishmentId && selected
             ? (status) => statusChange.mutate({ id: selected.id, status })
             : undefined
         }
+        paymentMethod={
+          selected
+            ? bookingsSnapshot.find((booking) => booking.id === selected.id)?.paymentMethod
+            : undefined
+        }
+        booking={
+          selected
+            ? bookingsSnapshot.find((booking) => booking.id === selected.id)
+            : undefined
+        }
+        customers={customers}
+        establishmentId={data.establishmentId}
         statusPending={statusChange.isPending}
-        statusError={statusChange.isError ? apiMessage(statusChange.error) : null}
       />
     </section>
   );
 }
 
-function resolvePlayer(draft: string, customerId: string): string | null {
+function resolvePlayer(
+  draft: string,
+  customerId: string,
+  customers: EstablishmentCustomer[],
+): string | null {
   const typed = draft.trim();
-  if (typed) return UUID_PATTERN.test(typed) ? typed : null;
+  if (typed) {
+    if (UUID_PATTERN.test(typed)) return typed;
+    return resolvePlayerIdByNationalId(typed, customers);
+  }
   return customerId || null;
 }
 

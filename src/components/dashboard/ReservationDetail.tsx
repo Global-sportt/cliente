@@ -1,20 +1,68 @@
 import { useEffect } from 'react';
-import type { BookingStatus } from '../../api/venue';
-import { NEXT_STATUSES, STATUS_LABEL, type BookingView } from '../../dashboard/bookingView';
+import { useQuery } from '@tanstack/react-query';
+import {
+  bookingPlayerContactKeys,
+  fetchBookingWithPlayerContact,
+} from '../../api/bookingWithPlayerContact';
+import type { Booking, BookingStatus, EstablishmentCustomer, PaymentMethod } from '../../api/venue';
+import { BookingPaymentLinkField } from './BookingPaymentLinkField';
+import {
+  NEXT_STATUSES,
+  STATUS_ACTION_CLASS,
+  STATUS_ACTION_LABEL,
+  type BookingView,
+} from '../../dashboard/bookingView';
 
 export function ReservationDetail({
   reservation,
   onClose,
   onStatus,
+  paymentReminder,
+  paymentLinkEmail,
+  paymentMethod,
+  booking,
+  customers,
+  establishmentId,
   statusPending = false,
-  statusError = null,
 }: {
   reservation: BookingView | null;
   onClose: () => void;
   onStatus?: (status: BookingStatus) => void;
+  paymentMethod?: PaymentMethod;
+  booking?: Pick<Booking, 'id' | 'playerId'>;
+  customers?: EstablishmentCustomer[];
+  establishmentId?: string | null;
+  paymentReminder?: {
+    onSend: () => void;
+    pending?: boolean;
+    disabled?: boolean;
+    disabledHint?: string;
+  };
+  paymentLinkEmail?: {
+    onSend: () => void;
+    pending?: boolean;
+    disabled?: boolean;
+    disabledHint?: string;
+  };
   statusPending?: boolean;
-  statusError?: string | null;
 }) {
+  const showPaymentLink = Boolean(
+    reservation &&
+      paymentMethod === 'card' &&
+      reservation.status === 'pending_payment',
+  );
+
+  const playerContactQuery = useQuery({
+    queryKey: bookingPlayerContactKeys.one(
+      establishmentId ?? '',
+      reservation?.id ?? '',
+    ),
+    queryFn: () =>
+      fetchBookingWithPlayerContact(establishmentId!, reservation!.id),
+    enabled: Boolean(establishmentId && reservation && showPaymentLink),
+    staleTime: 60_000,
+  });
+
   useEffect(() => {
     if (!reservation) return;
     const onKey = (event: KeyboardEvent) => {
@@ -57,6 +105,7 @@ export function ReservationDetail({
             <div>
               <p>Detalle de la reserva · {reservation.publicCode}</p>
               <h2 id="reservation-detail-title">{reservation.court}</h2>
+              <p className="dash-reservation-when">{reservation.schedule}</p>
             </div>
             <button type="button" aria-label="Cerrar" onClick={onClose}>
               ×
@@ -85,21 +134,66 @@ export function ReservationDetail({
               </div>
             )}
           </dl>
-          {next.length > 0 && (
-            <div className="dash-status-actions">
-              {next.map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  disabled={statusPending}
-                  onClick={() => onStatus?.(status)}
-                >
-                  {STATUS_LABEL[status]}
-                </button>
-              ))}
-            </div>
+          {(showPaymentLink || (reservation.status === 'pending_payment' && paymentReminder)) && (
+            <section className="dash-reservation-pay-section" aria-label="Cobro con tarjeta">
+              {showPaymentLink ? (
+                <BookingPaymentLinkField
+                  bookingId={reservation.id}
+                  publicCode={reservation.publicCode}
+                  booking={booking}
+                  customers={customers}
+                  playerPhone={playerContactQuery.data?.playerPhone}
+                  phoneState={
+                    playerContactQuery.isPending
+                      ? 'loading'
+                      : playerContactQuery.isError
+                        ? 'error'
+                        : 'ready'
+                  }
+                  onRetryPhone={() => void playerContactQuery.refetch()}
+                  emailAction={paymentLinkEmail}
+                />
+              ) : null}
+              {reservation.status === 'pending_payment' && paymentReminder ? (
+                <div className="dash-payment-reminder-action">
+                  <button
+                    type="button"
+                    className="dash-lime dash-lime-compact"
+                    disabled={paymentReminder.pending || paymentReminder.disabled}
+                    onClick={paymentReminder.onSend}
+                  >
+                    {paymentReminder.pending ? 'Enviando recordatorio…' : 'Recordatorio push de cobro'}
+                  </button>
+                  {paymentReminder.disabledHint ? (
+                    <p className="dash-payment-reminder-hint">{paymentReminder.disabledHint}</p>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
           )}
-          {statusError && <p className="dash-form-error">{statusError}</p>}
+          {next.length > 0 && (
+            <section className="dash-reservation-status-section" aria-label="Cambiar estado">
+              <p className="dash-reservation-status-title">Cambiar estado</p>
+              <div className="dash-status-actions">
+                {next.map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    className={[
+                      'dash-status-btn',
+                      STATUS_ACTION_CLASS[status] ?? '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    disabled={statusPending}
+                    onClick={() => onStatus?.(status)}
+                  >
+                    {STATUS_ACTION_LABEL[status] ?? status}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </div>

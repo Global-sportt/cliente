@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PAYMENT_REMINDER_MESSAGE_MAX_LEN } from './paymentReminderMessage';
 
 export const emailSchema = z
   .string()
@@ -39,6 +40,19 @@ export const registerSchema = z
 export const forgotPasswordSchema = z.object({
   email: emailSchema,
 });
+
+export const paymentReminderTemplateSchema = z.object({
+  template: z
+    .string()
+    .trim()
+    .min(1, 'Escribe el mensaje del recordatorio.')
+    .max(
+      PAYMENT_REMINDER_MESSAGE_MAX_LEN,
+      `El mensaje no puede superar ${PAYMENT_REMINDER_MESSAGE_MAX_LEN} caracteres.`,
+    ),
+});
+
+export type PaymentReminderTemplateValues = z.infer<typeof paymentReminderTemplateSchema>;
 
 export const resetPasswordSchema = z
   .object({

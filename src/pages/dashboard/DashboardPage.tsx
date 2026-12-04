@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import type { BookingStatus } from '../../api/venue';
+import type { Booking, BookingStatus } from '../../api/venue';
 import { updateBookingStatus, venueKeys } from '../../api/venue';
 import { apiMessage } from '../../api/establishments';
 import { ReservationChart } from '../../components/dashboard/ReservationChart';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
+import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
+import { removeBookingById } from '../../dashboard/bookingList';
 import {
   chartFromBookings,
   monthSummary,
@@ -26,6 +28,7 @@ import { useVenueData } from '../../dashboard/useVenueData';
 const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
 
 export function DashboardPage() {
+  const toast = useToast();
   const data = useVenueData();
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<BookingView | null>(null);
@@ -73,7 +76,20 @@ export function DashboardPage() {
     mutationFn: (input: { id: string; status: BookingStatus }) =>
       updateBookingStatus(data.establishmentId!, input.id, input.status),
     onSuccess: async (booking) => {
-      await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId!) });
+      if (!data.establishmentId) return;
+      if (booking.status === 'cancelled') {
+        queryClient.setQueryData<Booking[]>(venueKeys.bookings(data.establishmentId), (current) =>
+          removeBookingById(current ?? [], booking.id),
+        );
+        setSelected((current) => (current?.id === booking.id ? null : current));
+        await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+        toast.success({
+          title: 'Reserva cancelada',
+          message: `${booking.publicCode} se eliminó del listado.`,
+        });
+        return;
+      }
+      await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
       if (!data.timeZone) return;
       setSelected(
         toBookingView(
@@ -85,6 +101,9 @@ export function DashboardPage() {
           formatMinor(booking.totalMinor),
         ),
       );
+    },
+    onError: (error) => {
+      toast.error({ title: 'Error', message: apiMessage(error) });
     },
   });
 
@@ -176,7 +195,6 @@ export function DashboardPage() {
             : undefined
         }
         statusPending={statusChange.isPending}
-        statusError={statusChange.isError ? apiMessage(statusChange.error) : null}
       />
     </div>
   );

@@ -5,11 +5,13 @@ import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { SampleBadge } from './SampleBadge';
 import { previewNotifications } from '../../dashboard/model';
+import { routesPreviewOpen } from '../../auth/routePreview';
 
 const NAV = [
   { to: '/panel', label: 'Dashboard', end: true, icon: 'home' },
   { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
   { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
+  { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
   { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
   { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
   { to: '/panel/configuracion', label: 'Configuración', icon: 'settings' },
@@ -31,6 +33,32 @@ export function DashboardLayout() {
   const [navOpen, setNavOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const topRef = useRef<HTMLElement>(null);
+  const sideRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(max-width: 839px)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const query = window.matchMedia('(max-width: 839px)');
+    const onChange = () => setIsMobile(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile || !navOpen) return;
+    const first = sideRef.current?.querySelector<HTMLElement>('a, button');
+    first?.focus();
+  }, [isMobile, navOpen]);
+
+  const closeNav = () => {
+    setNavOpen(false);
+    if (isMobile) menuButtonRef.current?.focus();
+  };
 
   const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Propietario';
   const mark = initials(displayName, user?.email ?? '');
@@ -56,9 +84,15 @@ export function DashboardLayout() {
     }
   };
 
+  const previewRoutes = routesPreviewOpen();
+
   return (
     <div className={`dash${navOpen ? ' dash-nav-open' : ''}`}>
-      <aside className="dash-side">
+      <aside
+        ref={sideRef}
+        className="dash-side"
+        inert={isMobile && !navOpen ? true : undefined}
+      >
         <NavLink to="/panel" className="dash-logo" aria-label="Global Sport" onClick={() => setNavOpen(false)}>
           <img src={logo} alt="" />
         </NavLink>
@@ -93,12 +127,20 @@ export function DashboardLayout() {
       </aside>
 
       <div className="dash-body">
+        {previewRoutes && (
+          <div className="dash-route-preview-banner" role="status">
+            Vista previa temporal: sin login ni comprobación de sede. Desactivar con{' '}
+            <code>VITE_ROUTES_UNPROTECTED=0</code> en <code>.env.local</code>.
+          </div>
+        )}
         <header className="dash-top" ref={topRef}>
           <button
+            ref={menuButtonRef}
             className="dash-menu-button"
             type="button"
             aria-label="Abrir menú"
-            onClick={() => setNavOpen((open) => !open)}
+            aria-expanded={navOpen}
+            onClick={() => (navOpen ? closeNav() : setNavOpen(true))}
           >
             <NavIcon name="menu" />
           </button>
@@ -166,7 +208,7 @@ export function DashboardLayout() {
           <Outlet />
         </main>
       </div>
-      {navOpen && <button className="dash-scrim" type="button" aria-label="Cerrar menú" onClick={() => setNavOpen(false)} />}
+      {navOpen && <button className="dash-scrim" type="button" aria-label="Cerrar menú" onClick={closeNav} />}
     </div>
   );
 }
@@ -203,6 +245,15 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <rect x="3.5" y="5" width="17" height="15" rx="2" />
         <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17" />
+      </svg>
+    );
+  }
+  if (name === 'credits') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="6" width="18" height="14" rx="2" />
+        <path d="M3 10h18" />
+        <path d="M7 15h4" />
       </svg>
     );
   }

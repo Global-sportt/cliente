@@ -8,6 +8,8 @@ import {
   type SpaceSummary,
 } from '../api/establishments';
 import { useAuth } from '../auth/AuthProvider';
+import { PREVIEW_ESTABLISHMENT_ID, routesPreviewOpen } from '../auth/routePreview';
+import { MOCK_COURT_ID } from '../mocks/paymentFlowMock';
 import { courtPhotoSrc, type CourtItem, type SportKind } from './model';
 
 const MANAGER_GROUPS = ['owner', 'staff'] as const;
@@ -38,13 +40,23 @@ function toCourt(space: SpaceSummary, establishmentId: string): CourtItem {
   };
 }
 
+const previewVenue = (): MyEstablishment => ({
+  id: PREVIEW_ESTABLISHMENT_ID,
+  name: 'Sede (vista previa)',
+  slug: 'vista-previa',
+  status: 'active',
+  groups: ['owner'],
+});
+
 export function useOwnerCourts() {
   const { status } = useAuth();
+  const preview = routesPreviewOpen() && status === 'authenticated';
+
   const establishments = useQuery({
     queryKey: establishmentKeys.mine,
     queryFn: fetchMyEstablishments,
     retry: shouldRetry,
-    enabled: status === 'authenticated',
+    enabled: status === 'authenticated' && !preview,
   });
 
   const memberships = establishments.data ?? [];
@@ -53,12 +65,42 @@ export function useOwnerCourts() {
   );
 
   const spaceQueries = useQueries({
-    queries: managed.map((venue) => ({
-      queryKey: establishmentKeys.spaces(venue.id),
-      queryFn: () => fetchSpaces(venue.id),
-      retry: shouldRetry,
-    })),
+    queries: preview
+      ? []
+      : managed.map((venue) => ({
+          queryKey: establishmentKeys.spaces(venue.id),
+          queryFn: () => fetchSpaces(venue.id),
+          retry: shouldRetry,
+        })),
   });
+
+  if (preview) {
+    const venue = previewVenue();
+    const courts: CourtItem[] = [
+      {
+        id: MOCK_COURT_ID,
+        establishmentId: PREVIEW_ESTABLISHMENT_ID,
+        name: 'Cancha demo (prueba)',
+        status: 'active',
+        image: courtPhotoSrc(),
+        href: `/panel/${PREVIEW_ESTABLISHMENT_ID}/espacios`,
+        sport: 'padel',
+      },
+    ];
+    return {
+      courts,
+      courtCount: courts.length,
+      courtsStatus: 'ready' as CourtsStatus,
+      canManage: true,
+      owner: true,
+      staff: false,
+      venue,
+      venues: [venue],
+      pendingEstablishments: false,
+      establishmentsError: false,
+      establishmentsStatus: null,
+    };
+  }
 
   const spacesPending = managed.length > 0 && spaceQueries.some((query) => query.isPending);
   const spacesError = spaceQueries.some((query) => query.isError);

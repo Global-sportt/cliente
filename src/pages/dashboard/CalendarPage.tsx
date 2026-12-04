@@ -7,18 +7,22 @@ import {
   updateBookingStatus,
   venueKeys,
   type AgendaBooking,
+  type Booking,
   type BookingStatus,
 } from '../../api/venue';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
+import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { personName, STATUS_LABEL, type BookingView } from '../../dashboard/bookingView';
 import { formatMinor } from '../../dashboard/model';
+import { removeBookingById } from '../../dashboard/bookingList';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { formatMonthTitle, formatSchedule, monthStart, shiftDate } from '../../dashboard/venueTime';
 
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
 export function CalendarPage() {
+  const toast = useToast();
   const data = useVenueData();
   const queryClient = useQueryClient();
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -39,15 +43,29 @@ export function CalendarPage() {
       updateBookingStatus(data.establishmentId!, input.id, input.status),
     onSuccess: async (booking) => {
       if (!data.establishmentId) return;
+      if (booking.status === 'cancelled') {
+        queryClient.setQueryData(venueKeys.bookings(data.establishmentId), (current) =>
+          removeBookingById((current as Booking[]) ?? [], booking.id),
+        );
+        setSelected((current) => (current?.id === booking.id ? null : current));
+        toast.success({
+          title: 'Reserva cancelada',
+          message: `${booking.publicCode} se eliminó del listado.`,
+        });
+      } else {
+        setSelected((current) =>
+          current && current.id === booking.id
+            ? { ...current, status: booking.status, statusLabel: STATUS_LABEL[booking.status] }
+            : current,
+        );
+      }
       await queryClient.invalidateQueries({
         queryKey: venueKeys.agenda(data.establishmentId, day ?? ''),
       });
       await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
-      setSelected((current) =>
-        current && current.id === booking.id
-          ? { ...current, status: booking.status, statusLabel: STATUS_LABEL[booking.status] }
-          : current,
-      );
+    },
+    onError: (error) => {
+      toast.error({ title: 'Error', message: apiMessage(error) });
     },
   });
 
@@ -153,7 +171,6 @@ export function CalendarPage() {
             : undefined
         }
         statusPending={statusChange.isPending}
-        statusError={statusChange.isError ? apiMessage(statusChange.error) : null}
       />
     </section>
   );
