@@ -25,7 +25,7 @@ concurrency:
 jobs:
   deploy:
     name: Desplegar portal en dev
-    if: github.repository == 'Global-sportt/cliente'
+    if: github.repository == 'Global-sportt/cliente' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -49,8 +49,11 @@ jobs:
         run: npm run build
 
       - name: Neutralizar la marca en el HTML
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
           python3 - <<'PY'
+          import os
           import re
           from pathlib import Path
 
@@ -63,8 +66,15 @@ jobs:
               html,
               flags=re.S,
           )
+          sha = os.environ["DEPLOY_SHA"]
+          html = html.replace(
+              "<head>",
+              f'<head><meta name="deploy-sha" content="{sha}">',
+              1,
+          )
           ruta.write_text(html)
           assert "<title>Panel</title>" in html, "no se pudo neutralizar el titulo"
+          assert f'content="{sha}"' in html, "no se pudo marcar la version desplegada"
           PY
 
       - name: Preparar SSH
@@ -112,12 +122,25 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" <<'REMOTE'
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'REMOTE'
           set -euo pipefail
           destino="$1"
           sha="$2"
+          run_id="$3"
           cd "$destino"
           test -f docker-compose.yml
+
+          # Si una ejecucion anterior murio entre los dos mv, el unico arbol
+          # bueno esta en web.dist.prev: se restaura antes de continuar.
+          if [ ! -d web/dist ] && [ -f web.dist.prev/index.html ]; then
+            mv web.dist.prev web/dist
+          fi
+
+          # El marcador es por ejecucion: solo revierte quien movio la
+          # version activa a web.dist.prev, nunca una ejecucion que fallo
+          # antes de tocar el sitio.
+          marker=".deploy-rollback-$run_id"
+          rm -f .deploy-rollback-*
 
           rm -rf web.dist.new
           mkdir web.dist.new
@@ -127,6 +150,7 @@ jobs:
 
           rm -rf web.dist.prev
           mv web/dist web.dist.prev
+          printf '%s\n' "$sha" > "$marker"
           mv web.dist.new/dist web/dist
           rmdir web.dist.new
 
@@ -141,17 +165,50 @@ jobs:
         run: |
           set -euo pipefail
           for intento in $(seq 1 20); do
-            if curl -fsS -m 10 "$SITE_URL" | grep -q 'id="root"'; then
-              echo "Portal sirviendo"
+            if curl -fsS -m 10 "$SITE_URL" | grep -q "content=\"$GITHUB_SHA\""; then
+              echo "Portal sirviendo la version $GITHUB_SHA"
               exit 0
             fi
             sleep 5
           done
-          echo "::error::El portal no respondio despues del despliegue"
+          echo "::error::El portal no respondio con la version $GITHUB_SHA despues del despliegue"
           exit 1
 
       - name: Revertir si fallo el despliegue
         if: failure() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure')
+        env:
+          SITE_URL: ${{ secrets.DEPLOY_SITE_URL }}
         run: |
+          set -euo pipefail
           ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd '$DEPLOY_PATH' && rm -rf web/dist && mv web.dist.prev web/dist && docker compose up -d --build --force-recreate site" || true
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_RUN_ID" <<'REMOTE'
+          set -euo pipefail
+          destino="$1"
+          run_id="$2"
+          cd "$destino"
+
+          marker=".deploy-rollback-$run_id"
+          if [ ! -f "$marker" ]; then
+            echo "Esta ejecucion no reemplazo la version activa; no hay nada que revertir."
+            exit 0
+          fi
+          if [ ! -f web.dist.prev/index.html ]; then
+            echo "::error::Falta web.dist.prev; no se toca la version activa."
+            exit 1
+          fi
+
+          rm -rf web/dist web.dist.new
+          mv web.dist.prev web/dist
+          rm -f "$marker"
+          docker compose up -d --build --force-recreate site
+          REMOTE
+
+          for intento in $(seq 1 20); do
+            if curl -fsS -m 10 "$SITE_URL" | grep -q 'id="root"'; then
+              echo "Portal restaurado"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::La reversion no dejo el portal sirviendo"
+          exit 1
