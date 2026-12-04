@@ -15,6 +15,7 @@ import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { CalendarPage } from './pages/dashboard/CalendarPage';
 import { CourtsPage } from './pages/dashboard/CourtsPage';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
+import { NotificationsPage } from './pages/dashboard/NotificationsPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
 import { CreditsPage } from './pages/dashboard/CreditsPage';
@@ -64,6 +65,7 @@ export default function App() {
             <Route path="/panel" element={<DashboardPage />} />
             <Route path="/panel/canchas" element={<CourtsPage />} />
             <Route path="/panel/reservas" element={<ReservationsPage />} />
+            <Route path="/panel/notificaciones" element={<NotificationsPage />} />
             <Route path="/panel/creditos" element={<CreditsPage />} />
             <Route path="/panel/calendario" element={<CalendarPage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />

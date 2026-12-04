@@ -3,9 +3,9 @@ import type { PermissionScope, PermissionsSnapshot } from '../api/permissions';
 /**
  * Contrato congelado para desarrollar sin API (`VITE_AUTHZ_GUARD=off`).
  *
- * Reproduce los 20 códigos vigentes en `develop` con el alcance que un dueño
- * recibe. Cuando el back mergee #34/#33/#18 se suman los cuatro códigos
- * nuevos a este mapa.
+ * Reproduce los códigos que consumen las pantallas del portal con el alcance
+ * que recibe un dueño. Se mantiene alineado con el catálogo de `api/develop`
+ * para las claves que el front evalúa.
  */
 const FIXTURE_SCOPES: Record<string, PermissionScope> = {
   'establishment:read': 'establishment',
@@ -25,6 +25,7 @@ const FIXTURE_SCOPES: Record<string, PermissionScope> = {
   'booking:read': 'establishment',
   'booking:create': 'establishment',
   'booking:cancel': 'establishment',
+  'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
