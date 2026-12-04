@@ -40,20 +40,38 @@ export function DavipayCheckoutFields({
   methodId,
   draft,
   onChange,
+  formId,
+  onSubmit,
+  error,
 }: {
   methodId: string;
   draft: DavipayCheckoutDraft;
   onChange: (patch: Partial<DavipayCheckoutDraft>) => void;
+  /** Id para que el botón «Pagar ahora» fuera del form active el mismo submit. */
+  formId?: string;
+  onSubmit?: () => void;
+  /** Error de validación mostrado junto a los campos. */
+  error?: string | null;
 }) {
-  const stop = (event: FormEvent) => event.preventDefault();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    onSubmit?.();
+  };
+  const errorNode = error ? (
+    <p className="field-error" role="alert">
+      {error}
+    </p>
+  ) : null;
 
   if (methodId === 'tdc') {
     const displayNumber = formatCardNumber(draft.cardNumber ?? '');
 
     return (
       <form
+        id={formId}
         className="dash-payment-checkout-fields dash-payment-card-form"
-        onSubmit={stop}
+        onSubmit={submit}
+        noValidate
         aria-label="Datos de tarjeta"
       >
         <div className="dash-payment-card-preview" aria-hidden="true">
@@ -73,6 +91,7 @@ export function DavipayCheckoutFields({
         </div>
 
         <p className="dash-payment-checkout-fields-title">Datos de la tarjeta</p>
+        {errorNode}
         <p className="dash-payment-checkout-fields-note">
           Simulación local: en producción estos campos los captura el checkout seguro de DaviPay.
         </p>
@@ -132,11 +151,14 @@ export function DavipayCheckoutFields({
   if (methodId === 'pse') {
     return (
       <form
+        id={formId}
         className="dash-payment-checkout-fields dash-payment-pse-form"
-        onSubmit={stop}
+        onSubmit={submit}
+        noValidate
         aria-label="Datos PSE"
       >
         <p className="dash-payment-checkout-fields-title">Pago PSE</p>
+        {errorNode}
         <p className="dash-payment-checkout-fields-note">
           Elige banco y datos del titular. En producción redirige al portal de tu entidad.
         </p>
@@ -196,10 +218,17 @@ export function DavipayCheckoutFields({
 
   if (methodId === 'dp' || methodId === 'bbc') {
     return (
-      <form className="dash-payment-checkout-fields" onSubmit={stop} aria-label="Billetera o banco">
+      <form
+        id={formId}
+        className="dash-payment-checkout-fields"
+        onSubmit={submit}
+        noValidate
+        aria-label="Billetera o banco"
+      >
         <p className="dash-payment-checkout-fields-title">
           {methodId === 'dp' ? 'Daviplata' : 'Botón Bancolombia'}
         </p>
+        {errorNode}
         <p className="dash-payment-checkout-fields-note">
           Simulación: en producción confirmarías en la app o en la ventana del banco.
         </p>

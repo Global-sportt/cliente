@@ -80,7 +80,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={toast.id}
               className={`app-toast app-toast--${toast.kind}`}
-              role={toast.kind === 'error' ? 'alert' : 'status'}
+              role="status"
             >
               <button
                 type="button"

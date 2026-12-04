@@ -143,6 +143,14 @@ export function ReservationDetail({
                   booking={booking}
                   customers={customers}
                   playerPhone={playerContactQuery.data?.playerPhone}
+                  phoneState={
+                    playerContactQuery.isPending
+                      ? 'loading'
+                      : playerContactQuery.isError
+                        ? 'error'
+                        : 'ready'
+                  }
+                  onRetryPhone={() => void playerContactQuery.refetch()}
                   emailAction={paymentLinkEmail}
                 />
               ) : null}

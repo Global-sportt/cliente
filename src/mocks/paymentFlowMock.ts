@@ -30,8 +30,23 @@ export const MOCK_DEMO_BOOKING_ID = '00000000-0000-4000-8000-000000000088';
 export { PREVIEW_ESTABLISHMENT_ID as MOCK_ESTABLISHMENT_ID };
 
 const store = new Map<string, Booking>();
+const seededEstablishments = new Set<string>();
 let payOutcome: MockPayOutcome = 'success';
 let codeSeq = 1;
+
+/** Id estable por sede: el fijo solo se reserva para la vista previa pública. */
+const demoBookingId = (establishmentId: string): string =>
+  establishmentId === PREVIEW_ESTABLISHMENT_ID
+    ? MOCK_DEMO_BOOKING_ID
+    : `mock-demo-${establishmentId}`;
+
+/** Vacía el estado del mock; solo para aislar pruebas. */
+export const resetPaymentFlowMock = (): void => {
+  store.clear();
+  seededEstablishments.clear();
+  payOutcome = 'success';
+  codeSeq = 1;
+};
 
 const iso = (hoursFromNow: number) =>
   new Date(Date.now() + hoursFromNow * 3_600_000).toISOString();
@@ -214,11 +229,14 @@ export const mockSlot = () => ({
   available: true,
 });
 
-/** Listado de reservas mock para una sede. Solo crea demo si no hay ninguna reserva aún. */
+/** Listado de reservas mock para una sede. Solo siembra la demo en la primera carga. */
 export const mockTenantBookings = (establishmentId: string): Booking[] => {
   const list = [...store.values()].filter((item) => item.establishmentId === establishmentId);
-  if (list.length === 0) {
-    list.push(ensureDemoPendingBooking(establishmentId));
+  if (!seededEstablishments.has(establishmentId)) {
+    seededEstablishments.add(establishmentId);
+    if (list.length === 0) {
+      list.push(ensureDemoPendingBooking(establishmentId));
+    }
   }
   return list.sort((left, right) => left.startsAt.localeCompare(right.startsAt));
 };
@@ -235,7 +253,7 @@ export const ensureDemoPendingBooking = (establishmentId: string): Booking => {
 
   const slot = mockSlot();
   const booking: Booking = {
-    id: MOCK_DEMO_BOOKING_ID,
+    id: demoBookingId(establishmentId),
     publicCode: 'MOCK-DEMO',
     establishmentId,
     spaceId: MOCK_COURT_ID,

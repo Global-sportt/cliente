@@ -1,14 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-const { request } = vi.hoisted(() => ({
-  request: vi.fn(),
-}));
-
-vi.mock('./client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./client')>();
-  return { ...actual, request };
-});
-
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './client';
 import {
   accessErrorMessage,
@@ -21,6 +11,7 @@ import {
   updateEstablishment,
   updateSpace,
 } from './establishments';
+import { installTransport } from './testTransport';
 
 describe('accessErrorMessage', () => {
   it('mapea 401 y 403 de tenant', () => {
@@ -53,27 +44,33 @@ describe('accessErrorMessage', () => {
   });
 });
 
+let transport: ReturnType<typeof installTransport>;
+
 describe('establishments API client', () => {
   beforeEach(() => {
-    request.mockReset();
+    vi.stubGlobal('document', { cookie: '' });
+    transport = installTransport(() => ({ status: 200, data: {} }));
+  });
+
+  afterEach(() => {
+    transport.restore();
+    vi.unstubAllGlobals();
   });
 
   it('consume el cliente Axios con params y data', async () => {
-    request.mockResolvedValue({});
     await fetchMyEstablishments();
-    expect(request).toHaveBeenCalledWith('/me/establishments');
+    expect(transport.requests.at(-1)!.url).toBe('/me/establishments');
 
     await fetchEstablishment('e1');
-    expect(request).toHaveBeenCalledWith('/establishments/e1');
+    expect(transport.requests.at(-1)!.url).toBe('/establishments/e1');
 
     await fetchSpaces('e1');
-    expect(request).toHaveBeenCalledWith('/establishments/e1/spaces');
+    expect(transport.requests.at(-1)!.url).toBe('/establishments/e1/spaces');
 
     await fetchSpaceAvailability('e1', 's1', '2026-02-01');
-    expect(request).toHaveBeenCalledWith(
-      '/establishments/e1/spaces/s1/availability',
-      { params: { date: '2026-02-01' } },
-    );
+    let request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/e1/spaces/s1/availability');
+    expect(request.params).toEqual({ date: '2026-02-01' });
 
     await createSpace('e1', {
       name: 'Cancha',
@@ -82,25 +79,43 @@ describe('establishments API client', () => {
       bufferMinutes: 0,
       status: 'active',
     });
-    expect(request).toHaveBeenCalledWith(
-      '/establishments/e1/spaces',
-      expect.objectContaining({ method: 'POST' }),
-    );
+    request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/e1/spaces');
+    expect(request.method).toBe('post');
 
     await updateSpace('e1', 's1', { name: 'Nueva' });
-    expect(request).toHaveBeenCalledWith(
-      '/establishments/e1/spaces/s1',
-      expect.objectContaining({ method: 'PATCH', data: { name: 'Nueva' } }),
-    );
+    request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/e1/spaces/s1');
+    expect(request.method).toBe('patch');
+    expect(request.data).toBe('{"name":"Nueva"}');
+  });
 
+  it('updateEstablishment envía el CSRF de la cookie y normaliza errores', async () => {
+    document.cookie = 'reservas_csrf=csrf-update';
     await updateEstablishment('e1', { paymentReminderMessageTemplate: 'Hola {{codigo}}' });
-    expect(request).toHaveBeenCalledWith(
-      '/establishments/e1',
-      expect.objectContaining({
-        method: 'PATCH',
-        data: { paymentReminderMessageTemplate: 'Hola {{codigo}}' },
-      }),
-    );
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/e1');
+    expect(request.method).toBe('patch');
+    expect(request.headers.get('X-CSRF-Token')).toBe('csrf-update');
+    expect(request.data).toBe('{"paymentReminderMessageTemplate":"Hola {{codigo}}"}');
+
+    transport.setHandler(() => ({
+      status: 403,
+      data: { status: 403, code: 'PERMISSION_DENIED', message: 'sin permiso' },
+    }));
+    await expect(
+      updateEstablishment('e1', { paymentReminderMessageTemplate: 'x' }),
+    ).rejects.toMatchObject({ status: 403, code: 'PERMISSION_DENIED' });
+
+    transport.setHandler(() => ({ error: 'timeout' }));
+    await expect(
+      updateEstablishment('e1', { paymentReminderMessageTemplate: 'x' }),
+    ).rejects.toMatchObject({ status: 0, code: 'TIMEOUT' });
+
+    transport.setHandler(() => ({ error: 'network' }));
+    await expect(
+      updateEstablishment('e1', { paymentReminderMessageTemplate: 'x' }),
+    ).rejects.toMatchObject({ status: 0, code: 'NETWORK_ERROR' });
   });
 });
 

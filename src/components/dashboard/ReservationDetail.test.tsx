@@ -1,19 +1,13 @@
+/** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ComponentProps } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BookingView } from '../../dashboard/bookingView';
+import { installTransport } from '../../api/testTransport';
 import { ReservationDetail } from './ReservationDetail';
 
-vi.mock('../../api/bookingWithPlayerContact', () => ({
-  bookingPlayerContactKeys: {
-    one: (est: string, id: string) => ['booking-player-contact', est, id] as const,
-  },
-  fetchBookingWithPlayerContact: vi.fn().mockResolvedValue({
-    playerPhone: '3009998877',
-    playerEmail: 'j@test.com',
-  }),
-}));
+afterEach(cleanup);
 
 const reservation: BookingView = {
   id: 'res-1',
@@ -29,11 +23,21 @@ const reservation: BookingView = {
   sport: 'futbol',
 };
 
+const paymentProps: ComponentProps<typeof ReservationDetail> = {
+  reservation,
+  onClose: () => undefined,
+  paymentMethod: 'card',
+  establishmentId: 'est-1',
+  booking: { id: 'res-1', playerId: 'p1' },
+};
+
+let transport: ReturnType<typeof installTransport>;
+
 function renderDetail(props: ComponentProps<typeof ReservationDetail>) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return renderToStaticMarkup(
+  return render(
     createElement(
       QueryClientProvider,
       { client },
@@ -44,28 +48,63 @@ function renderDetail(props: ComponentProps<typeof ReservationDetail>) {
 
 describe('ReservationDetail', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
+    document.cookie = 'reservas_csrf=';
+    transport = installTransport(() => ({
+      status: 200,
+      data: { id: 'res-1', playerPhone: '3009998877', playerEmail: 'j@test.com' },
+    }));
+  });
+
+  afterEach(() => {
+    transport.restore();
+    vi.unstubAllEnvs();
   });
 
   it('no renderiza sin reserva seleccionada', () => {
-    expect(
-      renderDetail({
-        reservation: null,
-        onClose: () => undefined,
-      }),
-    ).toBe('');
+    const { container } = renderDetail({
+      reservation: null,
+      onClose: () => undefined,
+    });
+    expect(container.innerHTML).toBe('');
   });
 
-  it('muestra bloque de pago con tarjeta cuando aplica', () => {
-    const html = renderDetail({
-      reservation,
-      onClose: () => undefined,
-      paymentMethod: 'card',
-      establishmentId: 'est-1',
-      booking: { id: 'res-1', playerId: 'p1' },
+  it('monta el detalle y habilita WhatsApp con el teléfono del cliente HTTP', async () => {
+    renderDetail(paymentProps);
+    expect(screen.getByText(/Enlace de pago/)).toBeTruthy();
+    expect(screen.getByText(/BK-RES/)).toBeTruthy();
+    await screen.findByText('3009998877');
+    expect(screen.getByRole('link', { name: 'WhatsApp' })).toBeTruthy();
+    expect(transport.requests.at(-1)!.url).toBe(
+      '/establishments/est-1/bookings/res-1/with-player-contact',
+    );
+  });
+
+  it('muestra reintento cuando la consulta de contacto falla', async () => {
+    transport.setHandler(() => ({ error: 'network' }));
+    renderDetail(paymentProps);
+    expect(await screen.findByText(/No pudimos consultar el teléfono/)).toBeTruthy();
+
+    transport.setHandler(() => ({
+      status: 200,
+      data: { id: 'res-1', playerPhone: '3001112233', playerEmail: 'j@test.com' },
+    }));
+    const before = transport.requests.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await screen.findByText('3001112233');
+    expect(transport.requests.length).toBeGreaterThan(before);
+  });
+
+  it('un 401 fallido deja el estado de recuperación visible', async () => {
+    transport.setHandler((config) => {
+      if (config.url === '/auth/csrf') return { status: 200, data: {} };
+      return {
+        status: 401,
+        data: { status: 401, code: 'UNAUTHENTICATED', message: 'no' },
+      };
     });
-    expect(html).toContain('Enlace de pago');
-    expect(html).toContain('dash-reservation-pay-section');
-    expect(html).toContain('BK-RES');
+    renderDetail(paymentProps);
+    expect(await screen.findByText(/No pudimos consultar el teléfono/)).toBeTruthy();
+    expect(transport.requests.some((request) => request.url === '/auth/refresh')).toBe(true);
   });
 });

@@ -54,13 +54,27 @@ describe('bookingPaymentPoll', () => {
     const load = vi
       .fn()
       .mockResolvedValueOnce(booking('pending_payment'))
+      .mockResolvedValueOnce({ ...booking('pending_payment'), publicCode: 'segunda' })
       .mockResolvedValueOnce(booking('confirmed'));
 
-    const promise = waitForBookingConfirmation(load, { timeoutMs: 5_000 });
-    await vi.advanceTimersByTimeAsync(700);
+    let settled = false;
+    const promise = waitForBookingConfirmation(load, { timeoutMs: 5_000 }).then((value) => {
+      settled = true;
+      return value;
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(600);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1_200);
     const result = await promise;
 
     expect(result.status).toBe('confirmed');
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(3);
   });
 });

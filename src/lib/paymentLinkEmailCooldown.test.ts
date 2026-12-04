@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  PAYMENT_LINK_EMAIL_COOLDOWN_MS,
   canSendPaymentLinkEmail,
   paymentLinkEmailNextAllowedAt,
 } from './paymentLinkEmailCooldown';
@@ -20,14 +19,21 @@ describe('paymentLinkEmailCooldown', () => {
     expect(paymentLinkEmailNextAllowedAt(null)).toBeNull();
   });
 
-  it('bloquea dentro del cooldown de cuatro horas', () => {
+  it('bloquea dentro del cooldown y fija el próximo envío a las 14:30', () => {
     const sentAt = new Date('2026-12-01T10:30:00.000Z').toISOString();
     expect(canSendPaymentLinkEmail(sentAt)).toBe(false);
     const next = paymentLinkEmailNextAllowedAt(sentAt);
-    expect(next?.getTime()).toBe(
-      new Date('2026-12-01T10:30:00.000Z').getTime() +
-        PAYMENT_LINK_EMAIL_COOLDOWN_MS,
-    );
+    expect(next?.toISOString()).toBe('2026-12-01T14:30:00.000Z');
+  });
+
+  it('se desbloquea exactamente al cumplirse las cuatro horas', () => {
+    const sentAt = new Date('2026-12-01T10:30:00.000Z').toISOString();
+    expect(
+      canSendPaymentLinkEmail(sentAt, new Date('2026-12-01T14:29:59.999Z').getTime()),
+    ).toBe(false);
+    expect(
+      canSendPaymentLinkEmail(sentAt, new Date('2026-12-01T14:30:00.000Z').getTime()),
+    ).toBe(true);
   });
 
   it('permite reenviar cuando ya pasó el cooldown', () => {

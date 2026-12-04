@@ -18,6 +18,8 @@ export function BookingPaymentLinkField({
   bookingId,
   publicCode,
   playerPhone: playerPhoneProp,
+  phoneState = 'ready',
+  onRetryPhone,
   compact = false,
   emailAction,
 }: {
@@ -26,6 +28,9 @@ export function BookingPaymentLinkField({
   bookingId: string;
   publicCode?: string;
   playerPhone?: string | null;
+  /** Estado de la consulta de contacto: distingue cargando/error de "sin teléfono". */
+  phoneState?: 'loading' | 'error' | 'ready';
+  onRetryPhone?: () => void;
   compact?: boolean;
   emailAction?: BookingPaymentLinkEmailAction;
 }) {
@@ -98,7 +103,18 @@ export function BookingPaymentLinkField({
             WhatsApp
           </a>
         ) : (
-          <button type="button" className="dash-pay-tool dash-pay-tool--wa is-muted" disabled title="Sin teléfono en el perfil del jugador">
+          <button
+            type="button"
+            className="dash-pay-tool dash-pay-tool--wa is-muted"
+            disabled
+            title={
+              phoneState === 'loading'
+                ? 'Consultando el teléfono del jugador'
+                : phoneState === 'error'
+                  ? 'No se pudo consultar el teléfono'
+                  : 'Sin teléfono en el perfil del jugador'
+            }
+          >
             WhatsApp
           </button>
         )}
@@ -106,6 +122,17 @@ export function BookingPaymentLinkField({
       {playerPhone ? (
         <p className="dash-booking-pay-link-contact">
           WhatsApp al jugador de la reserva: <strong>{playerPhone}</strong>
+        </p>
+      ) : phoneState === 'loading' ? (
+        <p className="dash-booking-pay-link-contact">Consultando el contacto del jugador…</p>
+      ) : phoneState === 'error' ? (
+        <p className="dash-booking-pay-link-contact is-warn">
+          No pudimos consultar el teléfono del jugador.{' '}
+          {onRetryPhone ? (
+            <button type="button" className="dash-pay-tool" onClick={onRetryPhone}>
+              Reintentar
+            </button>
+          ) : null}
         </p>
       ) : (
         <p className="dash-booking-pay-link-contact is-warn">

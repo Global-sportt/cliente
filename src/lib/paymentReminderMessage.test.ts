@@ -40,11 +40,15 @@ describe('paymentReminderMessage', () => {
       });
     });
 
-    it('guarda y lee por establecimiento', () => {
-      writeMockPaymentReminderTemplate('est-1', 'Hola {{codigo}}');
-      expect(readMockPaymentReminderTemplate('est-1')).toBe('Hola {{codigo}}');
+    it('guarda y lee por establecimiento sin sobrescribir otras sedes', () => {
+      writeMockPaymentReminderTemplate('est-1', 'Hola {{codigo}} de est-1');
+      writeMockPaymentReminderTemplate('est-2', 'Hola {{codigo}} de est-2');
+      expect(readMockPaymentReminderTemplate('est-1')).toBe('Hola {{codigo}} de est-1');
+      expect(readMockPaymentReminderTemplate('est-2')).toBe('Hola {{codigo}} de est-2');
+
       writeMockPaymentReminderTemplate('est-1', null);
       expect(readMockPaymentReminderTemplate('est-1')).toBeNull();
+      expect(readMockPaymentReminderTemplate('est-2')).toBe('Hola {{codigo}} de est-2');
     });
   });
 });

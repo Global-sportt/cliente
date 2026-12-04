@@ -1,10 +1,12 @@
-import type { Booking } from '../../api/venue';
+import type { Booking, EstablishmentCustomer } from '../../api/venue';
 import { BookingPaymentLinkField } from './BookingPaymentLinkField';
+import { useModalFocus } from './useModalFocus';
 
 export function CreatedBookingPaymentLinksDialog({
   bookings,
   playerEmail,
   serverSendsEmail = true,
+  customers,
   onClose,
 }: {
   bookings: Pick<Booking, 'id' | 'publicCode' | 'playerId'>[];
@@ -12,13 +14,18 @@ export function CreatedBookingPaymentLinksDialog({
   playerEmail?: string | null;
   /** False en mock local: no hay envío real por correo. */
   serverSendsEmail?: boolean;
+  /** Contactos de la sede para resolver el teléfono de cada reserva. */
+  customers?: EstablishmentCustomer[];
   onClose: () => void;
 }) {
+  const dialogRef = useModalFocus<HTMLDivElement>({ onEscape: onClose });
   if (bookings.length === 0) return null;
 
   return (
     <div className="dash-modal" role="presentation" onClick={onClose}>
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="dash-modal-card dash-modal-card-wide"
         role="dialog"
         aria-modal="true"
@@ -66,6 +73,7 @@ export function CreatedBookingPaymentLinksDialog({
                   bookingId={booking.id}
                   publicCode={booking.publicCode}
                   booking={booking}
+                  customers={customers}
                   compact
                 />
               </li>

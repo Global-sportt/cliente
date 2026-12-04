@@ -1,5 +1,7 @@
-import { useEffect, useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { BookingView } from '../../dashboard/bookingView';
+import { useModalFocus } from './useModalFocus';
+import { paymentReminderTemplateSchema } from '../../lib/schemas';
 import {
   DEFAULT_PAYMENT_REMINDER_TEMPLATE,
   PAYMENT_REMINDER_MESSAGE_MAX_LEN,
@@ -29,14 +31,22 @@ export function PaymentReminderConfirmModal({
   onConfirm: () => void;
 }) {
   const fieldId = useId();
+  const [error, setError] = useState<string | null>(null);
+  const busy = pending || saveDefaultPending;
+  const dialogRef = useModalFocus<HTMLDivElement>({
+    onEscape: onClose,
+    blocked: Boolean(busy),
+  });
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !pending && !saveDefaultPending) onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, pending, saveDefaultPending]);
+  const validate = (): boolean => {
+    const parsed = paymentReminderTemplateSchema.safeParse({ template: messageTemplate });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Revisa el mensaje.');
+      return false;
+    }
+    setError(null);
+    return true;
+  };
 
   const renderedMessage = useMemo(
     () =>
@@ -50,11 +60,11 @@ export function PaymentReminderConfirmModal({
     [messageTemplate, reservation, establishmentName],
   );
 
-  const busy = pending || saveDefaultPending;
-
   return (
     <div className="dash-modal" role="presentation" onClick={busy ? undefined : onClose}>
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="dash-modal-card dash-reminder-confirm-card"
         role="dialog"
         aria-modal="true"
@@ -89,10 +99,21 @@ export function PaymentReminderConfirmModal({
               maxLength={PAYMENT_REMINDER_MESSAGE_MAX_LEN}
               rows={5}
               disabled={busy}
-              onChange={(event) => onTemplateChange(event.target.value)}
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? `${fieldId}-error` : undefined}
+              onChange={(event) => {
+                setError(null);
+                onTemplateChange(event.target.value);
+              }}
               placeholder={DEFAULT_PAYMENT_REMINDER_TEMPLATE}
             />
           </label>
+
+          {error ? (
+            <p id={`${fieldId}-error`} className="field-error" role="alert">
+              {error}
+            </p>
+          ) : null}
 
           <p className="dash-reminder-charcount dash-reminder-charcount--modal">
             {messageTemplate.length}/{PAYMENT_REMINDER_MESSAGE_MAX_LEN}
@@ -113,7 +134,10 @@ export function PaymentReminderConfirmModal({
               type="button"
               className="dash-ghost-btn"
               disabled={busy}
-              onClick={() => onTemplateChange(DEFAULT_PAYMENT_REMINDER_TEMPLATE)}
+              onClick={() => {
+                setError(null);
+                onTemplateChange(DEFAULT_PAYMENT_REMINDER_TEMPLATE);
+              }}
             >
               Restaurar predeterminado
             </button>
@@ -121,14 +145,23 @@ export function PaymentReminderConfirmModal({
               type="button"
               className="dash-ghost-btn"
               disabled={busy}
-              onClick={onSaveDefault}
+              onClick={() => {
+                if (validate()) onSaveDefault();
+              }}
             >
               {saveDefaultPending ? 'Guardando…' : 'Guardar como predeterminado'}
             </button>
             <button type="button" className="dash-ghost-btn" disabled={busy} onClick={onClose}>
               Cancelar
             </button>
-            <button type="button" className="dash-lime" disabled={busy} onClick={onConfirm}>
+            <button
+              type="button"
+              className="dash-lime"
+              disabled={busy}
+              onClick={() => {
+                if (validate()) onConfirm();
+              }}
+            >
               {pending ? 'Enviando…' : 'Enviar recordatorio push'}
             </button>
           </div>

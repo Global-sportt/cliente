@@ -69,7 +69,48 @@ describe('venue API', () => {
     mockTenantBookings.mockReturnValue(mockOnly);
     const rows = await fetchTenantBookings('est-1');
     expect(mockTenantBookings).toHaveBeenCalledWith('est-1');
-    expect(rows.some((row) => row.id === 'bk-mock')).toBe(true);
+    expect(rows.map((row) => row.id).sort()).toEqual(['bk-mock', 'bk-remote']);
+  });
+
+  it('fetchTenantBookings filtra también las filas mock', async () => {
+    paymentFlowMockEnabled.mockReturnValue(true);
+    request.mockResolvedValue([]);
+    mockTenantBookings.mockReturnValue([
+      {
+        ...sampleBooking(),
+        id: 'pending',
+        status: 'pending_payment',
+        startsAt: '2026-03-01T15:00:00.000Z',
+        endsAt: '2026-03-01T16:00:00.000Z',
+      },
+      {
+        ...sampleBooking(),
+        id: 'confirmed',
+        status: 'confirmed',
+        startsAt: '2026-03-01T16:00:00.000Z',
+        endsAt: '2026-03-01T17:00:00.000Z',
+      },
+      {
+        ...sampleBooking(),
+        id: 'bogota-feb',
+        status: 'confirmed',
+        startsAt: '2026-03-01T02:00:00.000Z',
+        endsAt: '2026-03-01T03:00:00.000Z',
+      },
+    ]);
+
+    const confirmed = await fetchTenantBookings('est-1', { status: 'confirmed' });
+    expect(confirmed.map((row) => row.id).sort()).toEqual(['bogota-feb', 'confirmed']);
+
+    const march = await fetchTenantBookings(
+      'est-1',
+      { date: '2026-03-01' },
+      'America/Bogota',
+    );
+    expect(march.map((row) => row.id)).toEqual(['pending', 'confirmed']);
+
+    const all = await fetchTenantBookings('est-1');
+    expect(all).toHaveLength(3);
   });
 
   it('fetchTenantBookings cae al mock si la API falla', async () => {

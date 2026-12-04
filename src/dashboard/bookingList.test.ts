@@ -68,6 +68,7 @@ describe('bookingList helpers', () => {
   });
 
   it('removeBookingById filtra por id', () => {
-    expect(removeBookingById([booking('1'), booking('2')], '1')).toHaveLength(1);
+    const rows = removeBookingById([booking('1'), booking('2')], '1');
+    expect(rows.map((row) => row.id)).toEqual(['2']);
   });
 });

@@ -1,3 +1,4 @@
+import { useRef, type KeyboardEvent } from 'react';
 import type { PaymentMethod } from '../../api/venue';
 
 const METHODS: {
@@ -25,19 +26,44 @@ export function ReservationPaymentMethods({
   value: PaymentMethod;
   onChange: (method: PaymentMethod) => void;
 }) {
+  const buttons = useRef<Array<HTMLButtonElement | null>>([]);
+
   return (
     <div className="dash-payment-pick-wrap">
       <p className="dash-payment-pick-label">Forma de pago</p>
       <div className="dash-payment-pick" role="radiogroup" aria-label="Método de pago">
-        {METHODS.map((method) => {
+        {METHODS.map((method, index) => {
           const on = value === method.id;
           const digital = Boolean(method.digital);
+          const move = (event: KeyboardEvent<HTMLButtonElement>) => {
+            const last = METHODS.length - 1;
+            let next: number | null = null;
+            if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+              next = index === last ? 0 : index + 1;
+            } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+              next = index === 0 ? last : index - 1;
+            } else if (event.key === 'Home') {
+              next = 0;
+            } else if (event.key === 'End') {
+              next = last;
+            }
+            if (next === null) return;
+            event.preventDefault();
+            const target = METHODS[next];
+            onChange(target.id);
+            buttons.current[next]?.focus();
+          };
           return (
             <button
               key={method.id}
+              ref={(element) => {
+                buttons.current[index] = element;
+              }}
               type="button"
               role="radio"
               aria-checked={on}
+              tabIndex={on ? 0 : -1}
+              onKeyDown={move}
               className={[
                 'dash-payment-pick-classic',
                 digital ? 'dash-payment-pick-digital' : '',

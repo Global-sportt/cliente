@@ -88,4 +88,39 @@ describe('bookingView', () => {
     expect(summary.reservations).toBe(1);
     expect(summary.income).toBe(5000000n);
   });
+
+  it('monthSummary cuenta canceladas sin sumar ingresos', () => {
+    const summary = monthSummary(
+      [
+        booking,
+        {
+          ...booking,
+          id: 'b-cancelled',
+          startsAt: '2026-03-10T15:00:00.000Z',
+          status: 'cancelled',
+        },
+      ],
+      'America/Bogota',
+      '2026-03-15',
+    );
+    expect(summary.reservations).toBe(2);
+    expect(summary.income).toBe(5000000n);
+  });
+
+  it('monthSummary respeta la zona horaria de la sede', () => {
+    const summary = monthSummary(
+      [
+        {
+          ...booking,
+          id: 'b-feb',
+          startsAt: '2026-03-01T02:00:00.000Z',
+          endsAt: '2026-03-01T03:00:00.000Z',
+        },
+      ],
+      'America/Bogota',
+      '2026-03-15',
+    );
+    expect(summary.reservations).toBe(0);
+    expect(summary.income).toBe(0n);
+  });
 });

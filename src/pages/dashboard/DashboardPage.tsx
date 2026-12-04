@@ -81,7 +81,7 @@ export function DashboardPage() {
         queryClient.setQueryData<Booking[]>(venueKeys.bookings(data.establishmentId), (current) =>
           removeBookingById(current ?? [], booking.id),
         );
-        setSelected(null);
+        setSelected((current) => (current?.id === booking.id ? null : current));
         await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
         toast.success({
           title: 'Reserva cancelada',

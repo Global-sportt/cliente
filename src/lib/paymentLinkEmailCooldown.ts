@@ -7,7 +7,10 @@ export function paymentLinkEmailNextAllowedAt(
   return new Date(new Date(lastSentAt).getTime() + PAYMENT_LINK_EMAIL_COOLDOWN_MS);
 }
 
-export function canSendPaymentLinkEmail(lastSentAt: string | null | undefined): boolean {
+export function canSendPaymentLinkEmail(
+  lastSentAt: string | null | undefined,
+  now = Date.now(),
+): boolean {
   const next = paymentLinkEmailNextAllowedAt(lastSentAt);
-  return !next || next.getTime() <= Date.now();
+  return !next || next.getTime() <= now;
 }

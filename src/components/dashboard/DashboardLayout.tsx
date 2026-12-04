@@ -33,6 +33,32 @@ export function DashboardLayout() {
   const [navOpen, setNavOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const topRef = useRef<HTMLElement>(null);
+  const sideRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(max-width: 839px)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const query = window.matchMedia('(max-width: 839px)');
+    const onChange = () => setIsMobile(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile || !navOpen) return;
+    const first = sideRef.current?.querySelector<HTMLElement>('a, button');
+    first?.focus();
+  }, [isMobile, navOpen]);
+
+  const closeNav = () => {
+    setNavOpen(false);
+    if (isMobile) menuButtonRef.current?.focus();
+  };
 
   const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Propietario';
   const mark = initials(displayName, user?.email ?? '');
@@ -62,7 +88,11 @@ export function DashboardLayout() {
 
   return (
     <div className={`dash${navOpen ? ' dash-nav-open' : ''}`}>
-      <aside className="dash-side">
+      <aside
+        ref={sideRef}
+        className="dash-side"
+        inert={isMobile && !navOpen ? true : undefined}
+      >
         <NavLink to="/panel" className="dash-logo" aria-label="Global Sport" onClick={() => setNavOpen(false)}>
           <img src={logo} alt="" />
         </NavLink>
@@ -105,10 +135,12 @@ export function DashboardLayout() {
         )}
         <header className="dash-top" ref={topRef}>
           <button
+            ref={menuButtonRef}
             className="dash-menu-button"
             type="button"
             aria-label="Abrir menú"
-            onClick={() => setNavOpen((open) => !open)}
+            aria-expanded={navOpen}
+            onClick={() => (navOpen ? closeNav() : setNavOpen(true))}
           >
             <NavIcon name="menu" />
           </button>
@@ -176,7 +208,7 @@ export function DashboardLayout() {
           <Outlet />
         </main>
       </div>
-      {navOpen && <button className="dash-scrim" type="button" aria-label="Cerrar menú" onClick={() => setNavOpen(false)} />}
+      {navOpen && <button className="dash-scrim" type="button" aria-label="Cerrar menú" onClick={closeNav} />}
     </div>
   );
 }

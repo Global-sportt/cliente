@@ -17,6 +17,7 @@ import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
 import {
   MOCK_PLAYER_DOCUMENT,
   MOCK_PLAYER_ID,
+  mockGetBooking,
   mockSendPaymentLinkEmail,
   mockSendPaymentReminder,
   mockTenantBookings,
@@ -27,7 +28,10 @@ import { toBookingView, type BookingView } from '../../dashboard/bookingView';
 import { formatMinor } from '../../dashboard/model';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { registerPlayerNationalId, resolvePlayerIdByNationalId } from '../../dashboard/playerIdentity';
-import { formatReminderCooldownLabel } from '../../lib/paymentReminderCooldown';
+import {
+  formatReminderCooldownLabel,
+  PAYMENT_REMINDER_COOLDOWN_MS,
+} from '../../lib/paymentReminderCooldown';
 import {
   readMockPaymentReminderTemplate,
   resolvedReminderTemplate,
@@ -40,11 +44,12 @@ export function CreditsPage() {
   const toast = useToast();
   const [cedula, setCedula] = useState('');
   const [reminderBookingId, setReminderBookingId] = useState<string | null>(null);
-  const [paymentLinkEmailBookingId, setPaymentLinkEmailBookingId] = useState<string | null>(null);
+  const [pendingEmailIds, setPendingEmailIds] = useState<Set<string>>(() => new Set());
   const [modalTemplate, setModalTemplate] = useState('');
   const [confirmTarget, setConfirmTarget] = useState<{
     booking: Booking;
     view: BookingView;
+    establishmentId: string | null;
   } | null>(null);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
   const flowMock = paymentFlowMockEnabled();
@@ -58,6 +63,11 @@ export function CreditsPage() {
       upsertBookings(current ?? [], mockTenantBookings(tenantId)),
     );
   }, [flowMock, tenantId, queryClient]);
+
+  // El modal de confirmación pertenece a la sede donde se abrió.
+  useEffect(() => {
+    setConfirmTarget(null);
+  }, [tenantId]);
 
   function loadReminderTemplate(): string {
     if (flowMock && data.establishmentId) {
@@ -148,15 +158,19 @@ export function CreditsPage() {
 
   const paymentLinkEmail = useMutation({
     mutationFn: async (booking: Booking) => {
-      setPaymentLinkEmailBookingId(booking.id);
-      if (flowMock) return mockSendPaymentLinkEmail(booking.id);
+      if (flowMock && mockGetBooking(booking.id)) {
+        return mockSendPaymentLinkEmail(booking.id);
+      }
       if (!data.establishmentId) throw new Error('No hay una sede activa.');
       return sendBookingPaymentLinkEmail(data.establishmentId, booking.id);
     },
-    onSuccess: async (result) => {
-      if (data.establishmentId) {
+    onMutate: (booking) => {
+      setPendingEmailIds((current) => new Set(current).add(booking.id));
+    },
+    onSuccess: async (result, booking) => {
+      if (booking.establishmentId) {
         queryClient.setQueryData<Booking[]>(
-          venueKeys.bookings(data.establishmentId),
+          venueKeys.bookings(booking.establishmentId),
           (current) =>
             (current ?? []).map((item) =>
               item.id === result.bookingId
@@ -164,7 +178,9 @@ export function CreditsPage() {
                 : item,
             ),
         );
-        await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+        await queryClient.invalidateQueries({
+          queryKey: venueKeys.bookings(booking.establishmentId),
+        });
       }
       toast.success({
         title: 'Correo enviado',
@@ -192,23 +208,36 @@ export function CreditsPage() {
       }
       toast.error({ title: 'No se pudo enviar', message: apiMessage(error) });
     },
-    onSettled: () => setPaymentLinkEmailBookingId(null),
+    onSettled: (_result, _error, booking) => {
+      setPendingEmailIds((current) => {
+        const next = new Set(current);
+        next.delete(booking.id);
+        return next;
+      });
+    },
   });
 
   const paymentReminder = useMutation({
-    mutationFn: async (input: { booking: Booking; message: string }) => {
+    mutationFn: async (input: {
+      booking: Booking;
+      message: string;
+      establishmentId: string | null;
+    }) => {
       setReminderBookingId(input.booking.id);
-      if (flowMock) return mockSendPaymentReminder(input.booking.id, input.message);
-      if (!data.establishmentId) throw new Error('No hay una sede activa.');
-      return sendBookingPaymentReminder(data.establishmentId, input.booking.id, {
+      if (flowMock && mockGetBooking(input.booking.id)) {
+        return mockSendPaymentReminder(input.booking.id, input.message);
+      }
+      if (!input.establishmentId) throw new Error('No hay una sede activa.');
+      return sendBookingPaymentReminder(input.establishmentId, input.booking.id, {
         message: input.message,
       });
     },
-    onSuccess: async (result) => {
+    onSuccess: async (result, input) => {
       setConfirmTarget(null);
-      if (data.establishmentId) {
+      const establishmentId = input.establishmentId;
+      if (establishmentId) {
         queryClient.setQueryData<Booking[]>(
-          venueKeys.bookings(data.establishmentId),
+          venueKeys.bookings(establishmentId),
           (current) =>
             (current ?? []).map((item) =>
               item.id === result.bookingId
@@ -216,12 +245,12 @@ export function CreditsPage() {
                 : item,
             ),
         );
-        await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+        await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(establishmentId) });
       }
-      if (flowMock && data.establishmentId) {
+      if (flowMock && establishmentId) {
         queryClient.setQueryData<Booking[]>(
-          venueKeys.bookings(data.establishmentId),
-          (current) => upsertBookings(current ?? [], mockTenantBookings(tenantId)),
+          venueKeys.bookings(establishmentId),
+          (current) => upsertBookings(current ?? [], mockTenantBookings(establishmentId)),
         );
       }
       toast.success({
@@ -229,7 +258,7 @@ export function CreditsPage() {
         message: `Se notificó al cliente sobre la reserva ${result.publicCode}. Podrás reenviar en 4 horas.`,
       });
     },
-    onError: (error) => {
+    onError: async (error) => {
       const details =
         error instanceof ApiError &&
         error.problem.details &&
@@ -242,6 +271,21 @@ export function CreditsPage() {
         details?.nextAllowedAt
       ) {
         const at = new Date(details.nextAllowedAt);
+        const lastSentAt = new Date(at.getTime() - PAYMENT_REMINDER_COOLDOWN_MS).toISOString();
+        const bookingId = confirmTarget?.booking.id;
+        setConfirmTarget(null);
+        if (bookingId && data.establishmentId) {
+          queryClient.setQueryData<Booking[]>(
+            venueKeys.bookings(data.establishmentId),
+            (current) =>
+              (current ?? []).map((item) =>
+                item.id === bookingId ? { ...item, lastPaymentReminderAt: lastSentAt } : item,
+              ),
+          );
+          await queryClient.invalidateQueries({
+            queryKey: venueKeys.bookings(data.establishmentId),
+          });
+        }
         toast.error({
           title: 'Espera un poco',
           message: `Ya enviaste un recordatorio. Podrás reenviar a las ${formatReminderCooldownLabel(at, timeZone)}.`,
@@ -290,11 +334,11 @@ export function CreditsPage() {
               rawById={rawById}
               onRequestSendReminder={(booking, view) => {
                 setModalTemplate(loadReminderTemplate());
-                setConfirmTarget({ booking, view });
+                setConfirmTarget({ booking, view, establishmentId: data.establishmentId });
               }}
               onRequestSendPaymentLinkEmail={(booking) => paymentLinkEmail.mutate(booking)}
               sendingBookingId={reminderBookingId}
-              sendingEmailBookingId={paymentLinkEmailBookingId}
+              sendingEmailBookingIds={pendingEmailIds}
               timeZone={timeZone}
             />
           )}
@@ -312,13 +356,22 @@ export function CreditsPage() {
           onClose={() => {
             if (!paymentReminder.isPending && !saveTemplate.isPending) setConfirmTarget(null);
           }}
-          onSaveDefault={() => saveTemplate.mutate(modalTemplate)}
-          onConfirm={() =>
+          onSaveDefault={() => saveTemplate.mutate(resolvedReminderTemplate(modalTemplate))}
+          onConfirm={() => {
+            if (!confirmTarget || confirmTarget.establishmentId !== data.establishmentId) {
+              setConfirmTarget(null);
+              toast.error({
+                title: 'Cambió la sede',
+                message: 'Vuelve a abrir el recordatorio para la sede activa.',
+              });
+              return;
+            }
             paymentReminder.mutate({
               booking: confirmTarget.booking,
-              message: modalTemplate.trim(),
-            })
-          }
+              establishmentId: confirmTarget.establishmentId,
+              message: resolvedReminderTemplate(modalTemplate),
+            });
+          }}
         />
       )}
     </section>

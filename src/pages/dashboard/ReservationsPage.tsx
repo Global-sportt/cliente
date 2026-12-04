@@ -17,6 +17,7 @@ import { ReservationPaymentMethods } from '../../components/dashboard/Reservatio
 import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
 import {
   mockCreateBooking,
+  mockGetBooking,
   mockSendPaymentLinkEmail,
   mockSetBookingStatus,
   mockTenantBookings,
@@ -43,7 +44,7 @@ import {
   registerPlayerNationalId,
   resolvePlayerIdByNationalId,
 } from '../../dashboard/playerIdentity';
-import { formatClock } from '../../dashboard/venueTime';
+import { dateInTimeZone, formatClock } from '../../dashboard/venueTime';
 import {
   canSendPaymentLinkEmail,
   paymentLinkEmailNextAllowedAt,
@@ -70,9 +71,13 @@ export function ReservationsPage() {
   const flowMock = paymentFlowMockEnabled();
 
   useEffect(() => {
-    if (!date && data.today) setDate(data.today);
-    if (!date && flowMock) setDate(new Date().toISOString().slice(0, 10));
-  }, [data.today, date, flowMock]);
+    if (date) return;
+    if (data.today) {
+      setDate(data.today);
+      return;
+    }
+    if (flowMock) setDate(dateInTimeZone(data.timeZone ?? 'America/Bogota'));
+  }, [data.today, data.timeZone, date, flowMock]);
 
   useEffect(() => {
     if (!flowMock) return;
@@ -116,6 +121,28 @@ export function ReservationsPage() {
     () => bookingsForOperationsPanel(bookingsSnapshot),
     [bookingsSnapshot],
   );
+
+  const selectedRaw = selected
+    ? bookingsSnapshot.find((booking) => booking.id === selected.id)
+    : undefined;
+  const selectedEmailNextAt = paymentLinkEmailNextAllowedAt(
+    selectedRaw?.lastPaymentLinkEmailAt ?? null,
+  );
+  const selectedEmailNextAtMs = selectedEmailNextAt?.getTime() ?? null;
+  const [emailCooldownNow, setEmailCooldownNow] = useState(() => Date.now());
+  const canSendSelectedEmail = canSendPaymentLinkEmail(
+    selectedRaw?.lastPaymentLinkEmailAt,
+    emailCooldownNow,
+  );
+
+  // Despierta al vencer el cooldown del detalle abierto.
+  useEffect(() => {
+    if (!selectedEmailNextAtMs) return;
+    const delay = selectedEmailNextAtMs - Date.now();
+    if (delay <= 0) return;
+    const timer = window.setTimeout(() => setEmailCooldownNow(Date.now()), delay + 50);
+    return () => window.clearTimeout(timer);
+  }, [selected?.id, selectedEmailNextAtMs]);
 
   const views = useMemo(() => {
     const rows = bookingsForList;
@@ -212,20 +239,10 @@ export function ReservationsPage() {
           ? customers.find((c) => c.id === cardPending[0]!.playerId)?.email ?? null
           : null;
       if (cardPending.length > 0) {
+        setSelected(null);
         setCreatedCardBookings(cardPending);
         setCreatedCardServerEmail(!result.useMock);
         setCreatedCardPlayerEmail(emailForPlayer);
-        const first = cardPending[0];
-        setSelected(
-          toBookingView(
-            first,
-            timeZone,
-            data.courts,
-            data.customers.data ?? [],
-            data.memberships.data ?? [],
-            formatMinor(first.totalMinor),
-          ),
-        );
       }
       toast.success({
         title: 'Reserva creada',
@@ -257,7 +274,9 @@ export function ReservationsPage() {
 
   const paymentLinkEmail = useMutation({
     mutationFn: async (bookingId: string) => {
-      if (paymentFlowMockEnabled()) return mockSendPaymentLinkEmail(bookingId);
+      if (paymentFlowMockEnabled() && mockGetBooking(bookingId)) {
+        return mockSendPaymentLinkEmail(bookingId);
+      }
       if (!data.establishmentId) throw new Error('No hay una sede activa.');
       return sendBookingPaymentLinkEmail(data.establishmentId, bookingId);
     },
@@ -315,7 +334,7 @@ export function ReservationsPage() {
         queryClient.setQueryData<Booking[]>(venueKeys.bookings(data.establishmentId), (current) =>
           removeBookingById(current ?? [], booking.id),
         );
-        setSelected(null);
+        setSelected((current) => (current?.id === booking.id ? null : current));
         if (!flowMock) {
           await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
         }
@@ -537,10 +556,24 @@ export function ReservationsPage() {
           bookings={createdCardBookings}
           playerEmail={createdCardPlayerEmail}
           serverSendsEmail={createdCardServerEmail}
+          customers={customers}
           onClose={() => {
+            const first = createdCardBookings[0];
             setCreatedCardBookings([]);
             setCreatedCardPlayerEmail(null);
             setCreatedCardServerEmail(true);
+            if (first) {
+              setSelected(
+                toBookingView(
+                  first,
+                  timeZone,
+                  data.courts,
+                  data.customers.data ?? [],
+                  data.memberships.data ?? [],
+                  formatMinor(first.totalMinor),
+                ),
+              );
+            }
           }}
         />
       ) : null}
@@ -550,22 +583,17 @@ export function ReservationsPage() {
         paymentLinkEmail={
           selected &&
           data.establishmentId &&
-          bookingsSnapshot.find((b) => b.id === selected.id)?.paymentMethod === 'card' &&
+          selectedRaw?.paymentMethod === 'card' &&
           selected.status === 'pending_payment'
-            ? (() => {
-                const raw = bookingsSnapshot.find((b) => b.id === selected.id);
-                const canSend = canSendPaymentLinkEmail(raw?.lastPaymentLinkEmailAt);
-                const nextAt = paymentLinkEmailNextAllowedAt(raw?.lastPaymentLinkEmailAt ?? null);
-                return {
-                  onSend: () => paymentLinkEmail.mutate(selected.id),
-                  pending: paymentLinkEmail.isPending,
-                  disabled: !canSend,
-                  disabledHint:
-                    !canSend && nextAt
-                      ? `Podrás reenviar el correo a las ${formatReminderCooldownLabel(nextAt, timeZone)}`
-                      : undefined,
-                };
-              })()
+            ? {
+                onSend: () => paymentLinkEmail.mutate(selected.id),
+                pending: paymentLinkEmail.isPending,
+                disabled: !canSendSelectedEmail,
+                disabledHint:
+                  !canSendSelectedEmail && selectedEmailNextAt
+                    ? `Podrás reenviar el correo a las ${formatReminderCooldownLabel(selectedEmailNextAt, timeZone)}`
+                    : undefined,
+              }
             : undefined
         }
         onStatus={

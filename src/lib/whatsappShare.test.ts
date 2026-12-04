@@ -16,10 +16,12 @@ describe('normalizeWhatsAppPhone', () => {
 });
 
 describe('WhatsApp payment link URLs', () => {
-  it('genera wa.me genérico con texto codificado', () => {
+  it('genera wa.me genérico con el mensaje completo', () => {
     const url = buildPaymentLinkWhatsAppUrl('https://app/pagar/1', 'BK1');
     expect(url).toMatch(/^https:\/\/wa\.me\/\?text=/);
-    expect(decodeURIComponent(url.split('text=')[1] ?? '')).toContain('BK1');
+    expect(new URL(url).searchParams.get('text')).toBe(
+      'Hola, completa el pago de tu reserva (BK1) en este enlace: https://app/pagar/1',
+    );
   });
 
   it('genera wa.me al número cuando el teléfono es válido', () => {

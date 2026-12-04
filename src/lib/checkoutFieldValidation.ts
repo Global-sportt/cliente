@@ -5,7 +5,7 @@ export { digitsOnly };
 const hasValidEmailShape = (email: string): boolean => {
   if (!email || email.includes(' ')) return false;
   const at = email.indexOf('@');
-  if (at < 1) return false;
+  if (at < 1 || at !== email.lastIndexOf('@')) return false;
   const domain = email.slice(at + 1);
   const dot = domain.indexOf('.');
   if (dot < 1 || dot === domain.length - 1) return false;

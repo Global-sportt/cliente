@@ -1,13 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { EstablishmentCustomer } from '../api/venue';
 import {
   formatNationalIdDisplay,
   normalizeNationalId,
   registerPlayerNationalId,
+  resetPlayerIdentityCache,
   resolvePlayerIdByNationalId,
 } from './playerIdentity';
 
 describe('playerIdentity', () => {
+  beforeEach(() => {
+    resetPlayerIdentityCache();
+  });
+
   const customers: EstablishmentCustomer[] = [
     {
       id: 'player-real',
@@ -30,5 +35,10 @@ describe('playerIdentity', () => {
   it('formatea cédula para mostrar', () => {
     registerPlayerNationalId('cached-id', '1234567890');
     expect(formatNationalIdDisplay('cached-id')).toBe('1.234.567.890');
+  });
+
+  it('prioriza el cliente de la sede activa sobre una caché de otra sede', () => {
+    registerPlayerNationalId('player-otra-sede', '1234567890');
+    expect(resolvePlayerIdByNationalId('1234567890', customers)).toBe('player-real');
   });
 });

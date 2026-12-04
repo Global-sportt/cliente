@@ -47,7 +47,7 @@ export function CalendarPage() {
         queryClient.setQueryData(venueKeys.bookings(data.establishmentId), (current) =>
           removeBookingById((current as Booking[]) ?? [], booking.id),
         );
-        setSelected(null);
+        setSelected((current) => (current?.id === booking.id ? null : current));
         toast.success({
           title: 'Reserva cancelada',
           message: `${booking.publicCode} se eliminó del listado.`,

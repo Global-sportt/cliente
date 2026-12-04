@@ -1,4 +1,5 @@
 import {
+  mockGetBooking,
   mockGetBookingWithPlayerContact,
   paymentFlowMockEnabled,
 } from '../mocks/paymentFlowMock';
@@ -19,7 +20,7 @@ export function fetchBookingWithPlayerContact(
   establishmentId: string,
   bookingId: string,
 ): Promise<BookingWithPlayerContact> {
-  if (paymentFlowMockEnabled()) {
+  if (paymentFlowMockEnabled() && mockGetBooking(bookingId)) {
     return Promise.resolve(mockGetBookingWithPlayerContact(bookingId));
   }
   return request<BookingWithPlayerContact>(

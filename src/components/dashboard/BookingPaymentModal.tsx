@@ -76,6 +76,9 @@ export function BookingPaymentModal({
   const [mockOutcome, setMockOutcome] = useState<MockPayOutcome>(getMockPayOutcome());
   const [checkoutMethod, setCheckoutMethod] = useState('tdc');
   const [checkoutDraft, setCheckoutDraft] = useState<DavipayCheckoutDraft>({});
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const checkoutFormId = 'davipay-checkout-form';
+  const checkoutHasForm = ['tdc', 'pse', 'dp', 'bbc'].includes(checkoutMethod);
   useEffect(() => {
     if (variant !== 'modal') return;
     const onKey = (event: KeyboardEvent) => {
@@ -131,7 +134,6 @@ export function BookingPaymentModal({
       const updated = await waitForBookingConfirmation(reloadBooking, {
         timeoutMs: flowMock ? 1_500 : 18_000,
       });
-      await refreshBookingQueries();
       if (isCardPaymentSettled(updated)) {
         setBreakdown(null);
         if (audience === 'staff') {
@@ -139,6 +141,7 @@ export function BookingPaymentModal({
             upsertBookings(current ?? [], [updated]),
           );
         }
+        await refreshBookingQueries();
         notifyPaymentSuccess(updated);
         onPaid?.(updated);
         return;
@@ -148,12 +151,22 @@ export function BookingPaymentModal({
           title: 'Pago en proceso',
           message:
             audience === 'player'
-              ? 'Aún no vemos la confirmación del cobro. Espera un momento y, si sigue pendiente, pulsa «Pagar ahora» de nuevo.'
+              ? 'Aún no vemos la confirmación del cobro. Espera un momento y vuelve a comprobar el estado; no se ha rechazado el pago.'
               : 'El cobro puede tardar unos segundos. Revisa el estado antes de dar por fallido el pago.',
         });
         return;
       }
+      if (updated.status === 'cancelled' || updated.status === 'expired') {
+        toast.error({
+          title: 'Reserva no disponible',
+          message: `La reserva ${updated.publicCode} ya no está pendiente de pago (${
+            updated.status === 'cancelled' ? 'cancelada' : 'vencida'
+          }).`,
+        });
+        return;
+      }
       notifyPaymentFailed();
+      await refreshBookingQueries();
     } finally {
       setSyncing(false);
     }
@@ -232,6 +245,18 @@ export function BookingPaymentModal({
       });
     },
   });
+
+  const runCheckout = () => {
+    if (flowMock) {
+      const validation = validateMockCheckout(checkoutMethod, checkoutDraft);
+      if (validation) {
+        setCheckoutError(validation);
+        return;
+      }
+    }
+    setCheckoutError(null);
+    if (breakdown) checkout.mutate(breakdown);
+  };
 
   const cancelBooking = useMutation({
     mutationFn: () =>
@@ -323,7 +348,13 @@ export function BookingPaymentModal({
               <DavipayCheckoutFields
                 methodId={checkoutMethod}
                 draft={checkoutDraft}
-                onChange={(patch) => setCheckoutDraft((current) => ({ ...current, ...patch }))}
+                onChange={(patch) => {
+                  setCheckoutError(null);
+                  setCheckoutDraft((current) => ({ ...current, ...patch }));
+                }}
+                formId={checkoutFormId}
+                onSubmit={runCheckout}
+                error={checkoutError}
               />
             </>
           ) : (
@@ -411,19 +442,11 @@ export function BookingPaymentModal({
               </button>
             ) : (
               <button
-                type="button"
+                type={flowMock && checkoutHasForm ? 'submit' : 'button'}
+                form={flowMock && checkoutHasForm ? checkoutFormId : undefined}
                 className="dash-lime"
                 disabled={checkout.isPending || syncing}
-                onClick={() => {
-                  if (flowMock) {
-                    const validation = validateMockCheckout(checkoutMethod, checkoutDraft);
-                    if (validation) {
-                      toast.error({ title: 'Revisa los datos', message: validation });
-                      return;
-                    }
-                  }
-                  checkout.mutate(breakdown);
-                }}
+                onClick={flowMock && checkoutHasForm ? undefined : runCheckout}
               >
                 {checkout.isPending || syncing
                   ? 'Procesando pago…'

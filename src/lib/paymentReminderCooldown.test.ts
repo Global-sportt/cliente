@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  PAYMENT_REMINDER_COOLDOWN_MS,
   canSendPaymentReminder,
   formatReminderCooldownLabel,
   paymentReminderNextAllowedAt,
@@ -21,20 +20,24 @@ describe('paymentReminderCooldown', () => {
     expect(paymentReminderNextAllowedAt(null)).toBeNull();
   });
 
-  it('respeta el cooldown de cuatro horas', () => {
+  it('respeta el cooldown y se desbloquea en el límite', () => {
     const last = new Date('2026-12-01T10:00:00.000Z').toISOString();
     expect(canSendPaymentReminder(last)).toBe(false);
     const next = paymentReminderNextAllowedAt(last);
-    expect(next?.getTime()).toBe(
-      new Date('2026-12-01T10:00:00.000Z').getTime() + PAYMENT_REMINDER_COOLDOWN_MS,
-    );
+    expect(next?.toISOString()).toBe('2026-12-01T14:00:00.000Z');
+    expect(
+      canSendPaymentReminder(last, new Date('2026-12-01T13:59:59.999Z').getTime()),
+    ).toBe(false);
+    expect(
+      canSendPaymentReminder(last, new Date('2026-12-01T14:00:00.000Z').getTime()),
+    ).toBe(true);
   });
 
-  it('formatReminderCooldownLabel devuelve hora en es-CO', () => {
+  it('formatReminderCooldownLabel usa la hora de Bogotá', () => {
     const label = formatReminderCooldownLabel(
       new Date('2026-12-01T14:30:00.000Z'),
       'America/Bogota',
     );
-    expect(label).toMatch(/\d{2}:\d{2}/);
+    expect(label).toBe('09:30');
   });
 });

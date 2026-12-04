@@ -20,19 +20,27 @@ export function getPlayerNationalId(playerId: string): string | undefined {
   return documentByPlayer.get(playerId);
 }
 
+/** Vacía las cachés documentales; solo para aislar pruebas. */
+export function resetPlayerIdentityCache(): void {
+  documentByPlayer.clear();
+  playerByDocument.clear();
+}
+
 export function resolvePlayerIdByNationalId(
   document: string,
   customers: EstablishmentCustomer[],
 ): string | null {
   const key = normalizeNationalId(document);
   if (key.length < 6) return null;
-  const cached = playerByDocument.get(key);
-  if (cached) return cached;
 
+  // La sede activa manda: un emparejamiento cacheado de otra sede no debe
+  // pisar al cliente correcto de la sede actual.
   const fromCustomer = customers.find(
     (customer) => customer.nationalId && normalizeNationalId(customer.nationalId) === key,
   );
-  return fromCustomer?.id ?? null;
+  if (fromCustomer) return fromCustomer.id;
+
+  return playerByDocument.get(key) ?? null;
 }
 
 export function formatNationalIdDisplay(playerId: string): string | null {

@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react';
 import type { Booking } from '../../api/venue';
 import { formatNationalIdDisplay } from '../../dashboard/playerIdentity';
 import type { BookingView } from '../../dashboard/bookingView';
@@ -20,7 +21,7 @@ export function PendingPaymentPanel({
   onRequestSendPaymentLinkEmail,
   rawById,
   sendingBookingId,
-  sendingEmailBookingId,
+  sendingEmailBookingIds,
   timeZone,
 }: {
   cedula: string;
@@ -30,9 +31,35 @@ export function PendingPaymentPanel({
   onRequestSendPaymentLinkEmail?: (booking: Booking, view: BookingView) => void;
   rawById: Map<string, Booking>;
   sendingBookingId?: string | null;
-  sendingEmailBookingId?: string | null;
+  sendingEmailBookingIds?: ReadonlySet<string>;
   timeZone: string;
 }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  // Un solo reloj compartido: despierta cuando vence el primer cooldown.
+  const deadlines = useMemo(
+    () =>
+      results.flatMap((reservation) => {
+        const raw = rawById.get(reservation.id);
+        const reminder = paymentReminderNextAllowedAt(raw?.lastPaymentReminderAt ?? null);
+        const email = paymentLinkEmailNextAllowedAt(raw?.lastPaymentLinkEmailAt ?? null);
+        return [reminder?.getTime(), email?.getTime()].filter(
+          (value): value is number => typeof value === 'number',
+        );
+      }),
+    [results, rawById],
+  );
+
+  useEffect(() => {
+    const next = deadlines.filter((deadline) => deadline > now).sort((a, b) => a - b)[0];
+    if (!next) return;
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.max(next - Date.now() + 50, 0),
+    );
+    return () => window.clearTimeout(timer);
+  }, [deadlines, now]);
+
   return (
     <section className="dash-card dash-pending-pay" aria-labelledby="pending-pay-title">
       <div className="dash-card-head">
@@ -68,16 +95,16 @@ export function PendingPaymentPanel({
         {results.map((reservation) => {
           const raw = rawById.get(reservation.id);
           const doc = formatNationalIdDisplay(raw?.playerId ?? '');
-          const canSend = canSendPaymentReminder(raw?.lastPaymentReminderAt);
+          const canSend = canSendPaymentReminder(raw?.lastPaymentReminderAt, now);
           const nextAt = paymentReminderNextAllowedAt(raw?.lastPaymentReminderAt ?? null);
           const cooldownLabel =
             !canSend && nextAt ? formatReminderCooldownLabel(nextAt, timeZone) : null;
           const sending = Boolean(raw && sendingBookingId === raw.id);
-          const canEmail = canSendPaymentLinkEmail(raw?.lastPaymentLinkEmailAt);
+          const canEmail = canSendPaymentLinkEmail(raw?.lastPaymentLinkEmailAt, now);
           const emailNextAt = paymentLinkEmailNextAllowedAt(raw?.lastPaymentLinkEmailAt ?? null);
           const emailCooldownLabel =
             !canEmail && emailNextAt ? formatReminderCooldownLabel(emailNextAt, timeZone) : null;
-          const sendingEmail = Boolean(raw && sendingEmailBookingId === raw.id);
+          const sendingEmail = Boolean(raw && sendingEmailBookingIds?.has(raw.id));
 
           return (
             <li key={reservation.id}>

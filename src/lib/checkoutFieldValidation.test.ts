@@ -24,10 +24,14 @@ describe('checkoutFieldValidation', () => {
     expect(formatPhoneDisplay('3001234567')).toBe('300 123 4567');
   });
 
-  it('valida correo y documentos', () => {
+  it('valida correo y documentos con casos válidos e inválidos', () => {
     expect(isValidEmail('a@b.co')).toBe(true);
+    expect(isValidEmail('a@@b.co')).toBe(false);
+    expect(isValidEmail('sin-arroba')).toBe(false);
     expect(validateNationalDocument('CC', '12345')).toMatch(/cédula/i);
+    expect(validateNationalDocument('CC', '123456')).toBeNull();
     expect(validateNationalDocument('NIT', '900123456')).toBeNull();
+    expect(validateNationalDocument('NIT', '12345678')).toMatch(/NIT/i);
   });
 
   it('rechaza tarjeta vencida', () => {

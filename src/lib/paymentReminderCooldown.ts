@@ -7,9 +7,12 @@ export function paymentReminderNextAllowedAt(
   return new Date(new Date(lastReminderAt).getTime() + PAYMENT_REMINDER_COOLDOWN_MS);
 }
 
-export function canSendPaymentReminder(lastReminderAt: string | null | undefined): boolean {
+export function canSendPaymentReminder(
+  lastReminderAt: string | null | undefined,
+  now = Date.now(),
+): boolean {
   const next = paymentReminderNextAllowedAt(lastReminderAt);
-  return !next || next.getTime() <= Date.now();
+  return !next || next.getTime() <= now;
 }
 
 export function formatReminderCooldownLabel(nextAllowedAt: Date, timeZone: string): string {
