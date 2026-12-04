@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BookingNotice } from '../../api/bookingNotices';
 import { installTransport } from '../../api/testTransport';
@@ -14,13 +14,19 @@ const venue = vi.hoisted(() => ({
   bookings: [] as Array<{ id: string; status: string }>,
 }));
 
+const refetchBookings = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+
 vi.mock('../../dashboard/useVenueData', () => ({
   useVenueData: () => ({
     establishmentId: venue.establishmentId,
     pendingEstablishments: venue.pendingEstablishments,
     timeZone: venue.timeZone,
     detail: { isPending: false, isError: false, error: null },
-    bookings: { data: venue.bookings },
+    bookings: {
+      data: venue.bookings,
+      isFetching: false,
+      refetch: refetchBookings,
+    },
     venues: [],
   }),
   selectEstablishment: vi.fn(),
@@ -76,13 +82,17 @@ function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
+  const renderTree = () => (
     <QueryClientProvider client={client}>
       <ToastProvider>
         <NotificationsPage />
       </ToastProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(renderTree());
+  return {
+    rerenderPage: () => view.rerender(renderTree()),
+  };
 }
 
 describe('NotificationsPage', () => {
@@ -91,6 +101,7 @@ describe('NotificationsPage', () => {
     venue.pendingEstablishments = false;
     venue.timeZone = 'America/Bogota';
     venue.bookings = [{ id: 'bk-1', status: 'pending_payment' }];
+    refetchBookings.mockClear();
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
     document.cookie = 'reservas_csrf=csrf-1';
     transport = installTransport((config) => {
@@ -143,6 +154,39 @@ describe('NotificationsPage', () => {
     expect(await screen.findByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
   });
 
+  it('actualiza avisos y estados de reservas con el botón', async () => {
+    renderPage();
+
+    await screen.findByText(/Reserva nueva · Cancha 1/);
+    const before = transport.requests.filter((request) =>
+      request.url?.endsWith('/booking-notices'),
+    ).length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+
+    await waitFor(() => expect(refetchBookings).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        transport.requests.filter((request) =>
+          request.url?.endsWith('/booking-notices'),
+        ).length,
+      ).toBeGreaterThan(before),
+    );
+  });
+
+  it('cierra el diálogo cuando cambia la sede activa', async () => {
+    const { rerenderPage } = renderPage();
+
+    await screen.findByText(/Reserva nueva · Cancha 1/);
+    fireEvent.click(screen.getByRole('button', { name: /Reserva nueva/ }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+
+    venue.establishmentId = 'est-2';
+    rerenderPage();
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('explica cuando no hay una sede activa', async () => {
     venue.establishmentId = null;
     renderPage();
@@ -150,5 +194,10 @@ describe('NotificationsPage', () => {
     expect(
       await screen.findByText('No administras una sede activa.'),
     ).toBeTruthy();
+    expect(
+      transport.requests.some((request) =>
+        request.url?.includes('/booking-notices'),
+      ),
+    ).toBe(false);
   });
 });

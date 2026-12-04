@@ -59,6 +59,11 @@ export function BookingNoticeDialog({
       queryClient.invalidateQueries({
         queryKey: venueKeys.bookings(establishmentId),
       }),
+      // Denegar libera la franja: la agenda cacheada no comparte la clave de
+      // reservas, así que se invalida por su prefijo.
+      queryClient.invalidateQueries({
+        queryKey: ['agenda', establishmentId],
+      }),
     ]);
     onClose();
   };

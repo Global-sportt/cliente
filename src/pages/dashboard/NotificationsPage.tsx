@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   bookingNoticeKeys,
@@ -21,6 +21,12 @@ export function NotificationsPage() {
   const data = useVenueData();
   const [selected, setSelected] = useState<BookingNotice | null>(null);
 
+  // Un aviso pertenece a una sede: al cambiarla, el diálogo anterior deja de
+  // ser válido aunque el componente siga montado.
+  useEffect(() => {
+    setSelected(null);
+  }, [data.establishmentId]);
+
   const notices = useQuery({
     queryKey: bookingNoticeKeys.list(data.establishmentId ?? 'none'),
     queryFn: () => fetchBookingNotices(data.establishmentId!),
@@ -33,6 +39,12 @@ export function NotificationsPage() {
   );
   const timeZone = data.timeZone;
   const canRenderList = Boolean(data.establishmentId && timeZone);
+  const refreshing = notices.isFetching || data.bookings.isFetching;
+
+  const refresh = () => {
+    void notices.refetch();
+    void data.bookings.refetch();
+  };
 
   return (
     <section className="dash-page">
@@ -49,10 +61,10 @@ export function NotificationsPage() {
           <button
             className="dash-status-btn"
             type="button"
-            disabled={!data.establishmentId || notices.isFetching}
-            onClick={() => void notices.refetch()}
+            disabled={!data.establishmentId || refreshing}
+            onClick={refresh}
           >
-            {notices.isFetching ? 'Actualizando…' : 'Actualizar'}
+            {refreshing ? 'Actualizando…' : 'Actualizar'}
           </button>
         </div>
       </header>
@@ -149,7 +161,10 @@ export function NotificationsPage() {
         </ul>
       ) : null}
 
-      {selected && data.establishmentId && timeZone ? (
+      {selected &&
+      data.establishmentId &&
+      timeZone &&
+      selected.establishmentId === data.establishmentId ? (
         <BookingNoticeDialog
           notice={selected}
           establishmentId={data.establishmentId}
