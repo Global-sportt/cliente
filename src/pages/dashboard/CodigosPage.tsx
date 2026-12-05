@@ -62,7 +62,7 @@ export function CodigosPage() {
   const data = useVenueData();
   const content = useOwnerContent(data.establishmentId);
   const toast = useToast();
-  const today = todayKey();
+  const today = data.today ?? todayKey();
 
   const [draft, setDraft] = useState<PromoCodeDraft>(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});

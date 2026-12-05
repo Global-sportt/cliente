@@ -59,7 +59,7 @@ export function NoticiasPage() {
   const data = useVenueData();
   const content = useOwnerContent(data.establishmentId);
   const toast = useToast();
-  const today = todayKey();
+  const today = data.today ?? todayKey();
 
   const [draft, setDraft] = useState<NewsDraft>(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});

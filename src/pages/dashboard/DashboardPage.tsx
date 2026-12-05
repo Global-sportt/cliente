@@ -17,7 +17,6 @@ import { CategoryChip, StatusPill } from '../../components/dashboard/content/Con
 import {
   contentState,
   formatDate,
-  todayKey,
   type ContentState,
 } from '../../mocks/ownerContent';
 
@@ -53,14 +52,13 @@ export function DashboardPage() {
     tabRefs.current[next]?.focus();
   };
 
-  const today = todayKey();
   const newsFeed: FeedItem[] = dashboard.content.news.map((item) => ({
     id: item.id,
     title: item.title,
     text: item.body,
     imageUrl: item.imageUrl,
     category: item.category,
-    state: contentState(item.status, item.endsAt, today),
+    state: contentState(item.status, item.endsAt, item.today),
     meta: `Publicado el ${formatDate(item.createdAt.slice(0, 10))}`,
     venue: item.venueName,
   }));
@@ -70,7 +68,7 @@ export function DashboardPage() {
     text: item.description,
     imageUrl: item.imageUrl,
     category: item.category,
-    state: contentState(item.status, item.endsAt, today),
+    state: contentState(item.status, item.endsAt, item.today),
     meta: `Vigencia: ${formatDate(item.startsAt)} - ${formatDate(item.endsAt)}`,
     venue: item.venueName,
   }));

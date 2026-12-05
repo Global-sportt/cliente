@@ -31,8 +31,8 @@ export type DashboardState = 'loading' | 'error' | 'ready';
 export interface DashboardContent {
   promotionsActive: number;
   codesCreated: number;
-  news: Array<NewsItem & { venueName: string }>;
-  promotions: Array<Promotion & { venueName: string }>;
+  news: Array<NewsItem & { venueName: string; today: string }>;
+  promotions: Array<Promotion & { venueName: string; today: string }>;
 }
 
 export interface DashboardVenue {
@@ -107,23 +107,28 @@ export function useOwnerDashboard() {
   const today = todayKey();
   const content = (() => {
     void contentVersion;
-    const news: Array<NewsItem & { venueName: string }> = [];
-    const promotions: Array<Promotion & { venueName: string }> = [];
+    const news: Array<NewsItem & { venueName: string; today: string }> = [];
+    const promotions: Array<Promotion & { venueName: string; today: string }> = [];
     let promotionsActive = 0;
     let codesCreated = 0;
 
-    for (const venue of venues) {
+    venues.forEach((venue, index) => {
+      // Cada sede puede estar en otra zona horaria: la vigencia se evalúa con
+      // la fecha local de esa sede, no con la del navegador.
+      const timeZone = details[index]?.data?.timezone;
+      const venueToday = timeZone ? dateInTimeZone(timeZone) : today;
+
       for (const item of listNews(venue.id)) {
-        news.push({ ...item, venueName: venue.name });
+        news.push({ ...item, venueName: venue.name, today: venueToday });
       }
       for (const item of listPromotions(venue.id)) {
-        promotions.push({ ...item, venueName: venue.name });
-        if (contentState(item.status, item.endsAt, today) === 'active') {
+        promotions.push({ ...item, venueName: venue.name, today: venueToday });
+        if (contentState(item.status, item.endsAt, venueToday) === 'active') {
           promotionsActive += 1;
         }
       }
       codesCreated += listPromoCodes(venue.id).length;
-    }
+    });
 
     news.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
     promotions.sort((left, right) =>

@@ -40,10 +40,20 @@ function emptyState(): OwnerContentState {
   return { news: [], promotions: [], codes: [], seeded: [] };
 }
 
-function readStorage(): OwnerContentState | null {
-  if (typeof window === 'undefined' || !window.localStorage) return null;
+function storage(): Storage | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    // El navegador puede bloquear el acceso al almacenamiento (modo privado).
+    return null;
+  }
+}
+
+function readStorage(): OwnerContentState | null {
+  const store = storage();
+  if (!store) return null;
+  try {
+    const raw = store.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<OwnerContentState>;
     return {
@@ -66,9 +76,10 @@ function load(): void {
 function commit(next: OwnerContentState): void {
   state = next;
   version += 1;
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const store = storage();
+  if (store) {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      store.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {
       // Cuota llena o modo privado: la demo sigue en memoria.
     }
@@ -91,8 +102,13 @@ export function resetOwnerContent(): void {
   state = emptyState();
   loaded = true;
   version += 1;
-  if (typeof window !== 'undefined' && window.localStorage) {
-    window.localStorage.removeItem(STORAGE_KEY);
+  const store = storage();
+  if (store) {
+    try {
+      store.removeItem(STORAGE_KEY);
+    } catch {
+      // Almacenamiento bloqueado: la demo vive solo en memoria.
+    }
   }
   listeners.forEach((listener) => listener());
 }
