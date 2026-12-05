@@ -49,6 +49,32 @@ describe('fetchPermissions', () => {
     });
   });
 
+  it.each([
+    ['cadena "false"', 'false'],
+    ['cadena "true"', 'true'],
+    ['número 1', 1],
+    ['null', null],
+    ['campo ausente', undefined],
+  ])(
+    'degrada isPlatformAdmin no booleano a false (%s)',
+    async (_caso, valor) => {
+      const data: Record<string, unknown> = {
+        version: 'v2',
+        establishmentId: 'e1',
+        role: 'owner',
+        membershipStatus: 'active',
+        permissions: { 'venue:read': 'establishment' },
+      };
+      if (valor !== undefined) data.isPlatformAdmin = valor;
+
+      transport = installTransport(() => ({ status: 200, data }));
+
+      await expect(fetchPermissions('e1')).resolves.toMatchObject({
+        isPlatformAdmin: false,
+      });
+    },
+  );
+
   it('degrada un rol desconocido a null sin romper el contrato', async () => {
     transport = installTransport(() => ({
       status: 200,
