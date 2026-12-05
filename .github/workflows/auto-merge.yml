@@ -16,6 +16,13 @@ name: Auto-merge
 # commits nuevos: con `require_last_push_approval` la aprobación anterior deja
 # de valer, así que el PR espera una aprobación nueva y mergea sin botón.
 #
+# TOKEN: un merge completado por `GITHUB_TOKEN` no dispara los workflows de
+# `push` (GitHub los suprime para evitar recursión), así que `deploy-dev.yml`
+# no correría y el portal de desarrollo se quedaría atrás. Por eso se prefiere
+# `AUTO_MERGE_TOKEN`: un PAT fine-grained con Contents y Pull requests en
+# escritura sobre este repo. Sin ese secreto el workflow funciona igual, pero
+# cada merge avisa con `::warning::` de que el despliegue no se disparó.
+#
 # main queda fuera a propósito: sus releases se mergean a mano.
 
 on:
@@ -37,12 +44,19 @@ concurrency:
 
 jobs:
   armar:
+    # Los eventos de PR solo valen si el destino es develop; un push a develop
+    # o una ejecución manual barren todos los PRs abiertos a develop.
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.base.ref == 'develop'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Armar auto-merge
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || secrets.GITHUB_TOKEN }}
+          TIENE_PAT: ${{ secrets.AUTO_MERGE_TOKEN != '' }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
@@ -62,6 +76,9 @@ jobs:
             # próximo evento lo reintenta.
             if gh pr merge --auto --merge "$numero" 2>&1; then
               echo "#$numero: auto-merge armado"
+              if [ "$TIENE_PAT" != "true" ]; then
+                echo "::warning::Sin AUTO_MERGE_TOKEN: el merge de #$numero no disparará deploy-dev (los eventos de GITHUB_TOKEN están suprimidos)."
+              fi
             else
               echo "#$numero: auto-merge no armado (¿conflictos o ya mergeado?)"
             fi
