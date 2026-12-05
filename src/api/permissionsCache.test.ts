@@ -13,7 +13,9 @@ function snapshot(
   return {
     establishmentId,
     version,
+    role: 'owner',
     membershipStatus: 'active',
+    isPlatformAdmin: false,
     permissions: { 'venue:read': 'establishment' },
   };
 }

@@ -38,7 +38,9 @@ export function permissionsFixture(
   return {
     version: 'fixture-1',
     establishmentId: establishmentId ?? null,
+    role: establishmentId ? 'owner' : 'player',
     membershipStatus: establishmentId ? 'active' : null,
+    isPlatformAdmin: false,
     permissions: FIXTURE_SCOPES,
   };
 }

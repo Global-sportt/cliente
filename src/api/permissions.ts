@@ -5,17 +5,36 @@ import type { MembershipStatus } from './establishments';
 /** Alcance con el que la API concede una clave. */
 export type PermissionScope = 'own' | 'establishment' | 'platform';
 
+/** Rol de presentación que acompaña al snapshot; no concede permisos. */
+export type ViewerRole =
+  | 'platform_admin'
+  | 'owner'
+  | 'staff'
+  | 'member'
+  | 'player';
+
+const VALID_ROLES: ReadonlySet<string> = new Set([
+  'platform_admin',
+  'owner',
+  'staff',
+  'member',
+  'player',
+]);
+
 /**
  * Respuesta de `GET /auth/me/permissions`.
  *
- * `version` cambia cuando cambian las concesiones del usuario y forma parte de
- * la clave de la caché en memoria. `establishmentId` identifica la sede de la
- * instantánea: el front nunca la reutiliza para otra sede.
+ * `version` es el hash de rol, membresía, sede y permisos; cambia cuando cambia
+ * cualquiera de ellos y forma parte de la clave de la caché en memoria.
+ * `establishmentId` identifica la sede de la instantánea: el front nunca la
+ * reutiliza para otra sede. El cuerpo no incluye identidad del usuario.
  */
 export interface PermissionsSnapshot {
   version: string;
   establishmentId: string | null;
+  role: ViewerRole | null;
   membershipStatus: MembershipStatus | null;
+  isPlatformAdmin: boolean;
   permissions: Record<string, PermissionScope>;
 }
 
@@ -51,7 +70,12 @@ function normalize(data: PermissionsSnapshot): PermissionsSnapshot {
   return {
     version: data.version,
     establishmentId: data.establishmentId ?? null,
+    role:
+      typeof data.role === 'string' && VALID_ROLES.has(data.role)
+        ? data.role
+        : null,
     membershipStatus: data.membershipStatus ?? null,
+    isPlatformAdmin: data.isPlatformAdmin === true,
     permissions,
   };
 }
