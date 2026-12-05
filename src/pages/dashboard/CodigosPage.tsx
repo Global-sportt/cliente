@@ -23,7 +23,7 @@ import {
   StatusPill,
 } from '../../components/dashboard/content/ContentUi';
 import { useOwnerContent } from '../../dashboard/useOwnerContent';
-import { useVenueData } from '../../dashboard/useVenueData';
+import { useVenueContext } from '../../dashboard/useVenueContext';
 import {
   discountLabel,
   formatDate,
@@ -59,7 +59,7 @@ function emptyDraft(): PromoCodeDraft {
 }
 
 export function CodigosPage() {
-  const data = useVenueData();
+  const data = useVenueContext();
   const content = useOwnerContent(data.establishmentId);
   const toast = useToast();
   const today = data.today ?? todayKey();

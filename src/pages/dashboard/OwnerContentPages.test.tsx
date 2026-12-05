@@ -10,12 +10,13 @@ vi.mock('../../components/dashboard/VenueSwitch', () => ({
 vi.mock('../../components/ToastProvider', () => ({
   useToast: () => toast,
 }));
-vi.mock('../../dashboard/useVenueData', () => ({
-  useVenueData: () => ({
+vi.mock('../../dashboard/useVenueContext', () => ({
+  useVenueContext: () => ({
     establishmentId: 'est-1',
     pendingEstablishments: false,
     venues: [],
-    establishmentError: false,
+    timeZone: 'America/Bogota',
+    today: '2026-12-05',
   }),
 }));
 
