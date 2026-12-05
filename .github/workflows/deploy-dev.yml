@@ -8,6 +8,9 @@ name: Deploy dev
 #   queda como `web.dist.prev` para revertir.
 # - La instancia se apaga sola por inactividad, asi que el primer paso la
 #   despierta y espera al SSH.
+# - El security group solo admite la IP del administrador: el runner pide al
+#   Lambda de despertar que autorice su IP /32 antes de conectar y la revoca
+#   al terminar, incluso si el despliegue falla.
 # - Los nombres reales (host, ruta, URL) viven en secrets: el repo es publico.
 
 on:
@@ -88,6 +91,16 @@ jobs:
           chmod 600 "$HOME/.ssh/deploy"
           printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Autorizar SSH del runner
+        env:
+          WAKE_URL: ${{ secrets.DEPLOY_WAKE_URL }}
+        run: |
+          set -euo pipefail
+          ip=$(curl -fsS -m 10 https://checkip.amazonaws.com | tr -d '\r\n')
+          test -n "$ip"
+          echo "RUNNER_IP=$ip" >> "$GITHUB_ENV"
+          curl -fsS -m 30 "$WAKE_URL&action=authorize&ip=$ip"
 
       - name: Despertar la instancia
         env:
@@ -212,3 +225,13 @@ jobs:
           done
           echo "::error::La reversion no dejo el portal sirviendo"
           exit 1
+
+      - name: Revocar SSH del runner
+        if: always()
+        env:
+          WAKE_URL: ${{ secrets.DEPLOY_WAKE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -n "${RUNNER_IP:-}" ]; then
+            curl -fsS -m 30 "$WAKE_URL&action=revoke&ip=$RUNNER_IP" || true
+          fi
