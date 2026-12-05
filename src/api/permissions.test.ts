@@ -1,8 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fetchPermissions } from './permissions';
+import { clearPermissionsCache } from './permissionsCache';
 import { installTransport } from './testTransport';
 
 let transport: ReturnType<typeof installTransport> | undefined;
+
+beforeEach(() => {
+  // Sin esto, `e1@v2` quedaría en memoria del caso anterior y la aserción
+  // recibiría el objeto cacheado en vez de la respuesta recién normalizada.
+  clearPermissionsCache();
+});
 
 afterEach(() => {
   transport?.restore();
