@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
 import { ApiError, shouldRetry } from '../api/client';
 import { establishmentKeys, fetchEstablishment } from '../api/establishments';
 import {
@@ -9,29 +8,15 @@ import {
   fetchTenantBookings,
   venueKeys,
 } from '../api/venue';
+import { useActiveEstablishmentId } from './activeVenue';
 import { useOwnerCourts } from './useOwnerCourts';
 import { dateInTimeZone, monthStart } from './venueTime';
 
-let activeEstablishmentId: string | null = null;
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function readActiveId(): string | null {
-  return activeEstablishmentId;
-}
-
-export function selectEstablishment(establishmentId: string): void {
-  activeEstablishmentId = establishmentId;
-  listeners.forEach((listener) => listener());
-}
+export { selectEstablishment } from './activeVenue';
 
 export function useVenueData() {
   const owner = useOwnerCourts();
-  const picked = useSyncExternalStore(subscribe, readActiveId, readActiveId);
+  const picked = useActiveEstablishmentId();
   const establishmentId =
     picked && owner.venues.some((venue) => venue.id === picked)
       ? picked

@@ -1,7 +1,8 @@
-import { selectEstablishment, useVenueData } from '../../dashboard/useVenueData';
+import { selectEstablishment } from '../../dashboard/activeVenue';
+import { useVenueContext } from '../../dashboard/useVenueContext';
 
 export function VenueSwitch() {
-  const { venues, establishmentId } = useVenueData();
+  const { venues, establishmentId } = useVenueContext();
   if (venues.length < 2 || !establishmentId) return null;
 
   return (

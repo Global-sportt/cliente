@@ -13,10 +13,14 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SpacesPage } from './pages/SpacesPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { CalendarPage } from './pages/dashboard/CalendarPage';
+import { CodigosPage } from './pages/dashboard/CodigosPage';
 import { CourtsPage } from './pages/dashboard/CourtsPage';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
+import { EstablecimientosPage } from './pages/dashboard/EstablecimientosPage';
+import { NoticiasPage } from './pages/dashboard/NoticiasPage';
 import { NotificationsPage } from './pages/dashboard/NotificationsPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
+import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
 import { CreditsPage } from './pages/dashboard/CreditsPage';
 import { ReservationsPage } from './pages/dashboard/ReservationsPage';
@@ -63,9 +67,13 @@ export default function App() {
         <Route element={<OwnerRoute />}>
           <Route element={<DashboardLayout />}>
             <Route path="/panel" element={<DashboardPage />} />
+            <Route path="/panel/establecimientos" element={<EstablecimientosPage />} />
             <Route path="/panel/canchas" element={<CourtsPage />} />
             <Route path="/panel/reservas" element={<ReservationsPage />} />
             <Route path="/panel/notificaciones" element={<NotificationsPage />} />
+            <Route path="/panel/noticias" element={<NoticiasPage />} />
+            <Route path="/panel/promociones" element={<PromocionesPage />} />
+            <Route path="/panel/codigos" element={<CodigosPage />} />
             <Route path="/panel/creditos" element={<CreditsPage />} />
             <Route path="/panel/calendario" element={<CalendarPage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />

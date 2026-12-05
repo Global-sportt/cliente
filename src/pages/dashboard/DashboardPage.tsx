@@ -1,349 +1,576 @@
-import { useMemo, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router-dom';
-import type { Booking, BookingStatus } from '../../api/venue';
-import { updateBookingStatus, venueKeys } from '../../api/venue';
-import { apiMessage } from '../../api/establishments';
-import { ReservationChart } from '../../components/dashboard/ReservationChart';
-import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
-import { useToast } from '../../components/ToastProvider';
-import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
-import { removeBookingById } from '../../dashboard/bookingList';
+import { AddVenueCard, OwnerVenueCard } from '../../components/dashboard/OwnerVenueCard';
+import { formatRelativeTime, type ActivityItem } from '../../dashboard/activityFeed';
+import { formatCount, formatMinor } from '../../dashboard/model';
+import { trendLabel } from '../../dashboard/ownerMetrics';
 import {
-  chartFromBookings,
-  monthSummary,
-  toBookingView,
-  type BookingView,
-} from '../../dashboard/bookingView';
+  useOwnerDashboard,
+  type DashboardTotals,
+} from '../../dashboard/useOwnerDashboard';
+import { CategoryChip, StatusPill } from '../../components/dashboard/content/ContentUi';
 import {
-  formatCount,
-  formatMinor,
-  type ChartPoint,
-  type ChartRange,
-  type CourtItem,
-  type SportKind,
-} from '../../dashboard/model';
-import { useVenueData } from '../../dashboard/useVenueData';
+  contentState,
+  formatDate,
+  type ContentState,
+} from '../../mocks/ownerContent';
 
-const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
+type FeedTab = 'noticias' | 'promociones';
+
+interface FeedItem {
+  id: string;
+  title: string;
+  text: string;
+  imageUrl: string | null;
+  category: string;
+  state: ContentState;
+  meta: string;
+  venue: string;
+}
+
+const TABS: Array<{ id: FeedTab; label: string }> = [
+  { id: 'noticias', label: 'Noticias' },
+  { id: 'promociones', label: 'Promociones' },
+];
 
 export function DashboardPage() {
-  const toast = useToast();
-  const data = useVenueData();
-  const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<BookingView | null>(null);
-  const courtValue = data.courtsStatus === 'ready'
-    ? formatCount(data.courtCount)
-    : data.courtsStatus === 'error'
-      ? '—'
-      : '…';
+  const dashboard = useOwnerDashboard();
+  const totals = dashboard.totals;
+  const [tab, setTab] = useState<FeedTab>('noticias');
+  const tabRefs = useRef<Partial<Record<FeedTab, HTMLButtonElement | null>>>({});
 
-  const month = data.timeZone && data.today && data.bookings.data
-    ? monthSummary(data.bookings.data, data.timeZone, data.today)
-    : null;
-  const series = data.timeZone && data.today && data.bookings.data
-    ? chartFromBookings(data.bookings.data, data.timeZone, data.today)
-    : EMPTY_SERIES;
-  const customers = data.customers.data;
-  const customerValue = !data.establishmentId
-    ? '—'
-    : data.customers.isPending
-      ? '…'
-      : data.customers.isError
-        ? '—'
-        : customers && customers.length >= 100
-          ? '100+'
-          : formatCount(customers?.length ?? 0);
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const next: FeedTab = tab === 'noticias' ? 'promociones' : 'noticias';
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
 
-  const views = useMemo(() => {
-    if (!data.timeZone || !data.bookings.data) return [];
-    return [...data.bookings.data]
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-      .slice(0, 4)
-      .map((booking) =>
-        toBookingView(
-          booking,
-          data.timeZone!,
-          data.courts,
-          data.customers.data ?? [],
-          data.memberships.data ?? [],
-          formatMinor(booking.totalMinor),
-        ),
-      );
-  }, [data.bookings.data, data.courts, data.customers.data, data.memberships.data, data.timeZone]);
-
-  const statusChange = useMutation({
-    mutationFn: (input: { id: string; status: BookingStatus }) =>
-      updateBookingStatus(data.establishmentId!, input.id, input.status),
-    onSuccess: async (booking) => {
-      if (!data.establishmentId) return;
-      if (booking.status === 'cancelled') {
-        queryClient.setQueryData<Booking[]>(venueKeys.bookings(data.establishmentId), (current) =>
-          removeBookingById(current ?? [], booking.id),
-        );
-        setSelected((current) => (current?.id === booking.id ? null : current));
-        await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
-        toast.success({
-          title: 'Reserva cancelada',
-          message: `${booking.publicCode} se eliminó del listado.`,
-        });
-        return;
-      }
-      await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
-      if (!data.timeZone) return;
-      setSelected(
-        toBookingView(
-          booking,
-          data.timeZone,
-          data.courts,
-          data.customers.data ?? [],
-          data.memberships.data ?? [],
-          formatMinor(booking.totalMinor),
-        ),
-      );
-    },
-    onError: (error) => {
-      toast.error({ title: 'Error', message: apiMessage(error) });
-    },
-  });
+  const newsFeed: FeedItem[] = dashboard.content.news.map((item) => ({
+    id: item.id,
+    title: item.title,
+    text: item.body,
+    imageUrl: item.imageUrl,
+    category: item.category,
+    state: contentState(item.status, item.endsAt, item.today),
+    meta: `Publicado el ${formatDate(item.createdAt.slice(0, 10))}`,
+    venue: item.venueName,
+  }));
+  const promotionFeed: FeedItem[] = dashboard.content.promotions.map((item) => ({
+    id: item.id,
+    title: item.title,
+    text: item.description,
+    imageUrl: item.imageUrl,
+    category: item.category,
+    state: contentState(item.status, item.endsAt, item.today),
+    meta: `Vigencia: ${formatDate(item.startsAt)} - ${formatDate(item.endsAt)}`,
+    venue: item.venueName,
+  }));
 
   return (
-    <div className="dash-home">
-      <div className="dash-page-head">
-        <div>
-          <h2>Dashboard</h2>
-          <p>{data.venue ? data.venue.name : 'Sede activa del panel.'}</p>
-        </div>
-        <VenueSwitch />
-      </div>
-      <section className="dash-stats" aria-label="Resumen">
-        <Stat to="/panel/canchas" icon="courts" value={courtValue} label="Canchas registradas" />
-        <Stat
-          to="/panel/reservas"
-          icon="calendar"
-          value={statValue(data.establishmentId, data.bookings.isPending || !month, data.bookings.isError, month ? formatCount(month.reservations) : '0')}
-          label="Reservas este mes"
-        />
-        <Stat
-          to="/panel/reportes"
-          icon="wallet"
-          value={statValue(data.establishmentId, data.bookings.isPending || !month, data.bookings.isError, month ? formatMinor(month.income) : formatMinor(0))}
-          label="Ingresos del mes"
-        />
-        <Stat to="/panel/reportes" icon="people" value={customerValue} label="Clientes con reservas" />
-      </section>
-
-      <div className="dash-split">
-        <ReservationChart
-          series={series}
-          pending={Boolean(data.establishmentId) && (data.bookings.isPending || data.detail.isPending)}
-          error={data.bookings.isError ? apiMessage(data.bookings.error) : null}
-        />
-        <Link className="dash-card dash-create dash-create-link" to="/panel/reservas">
-          <div className="dash-create-art" aria-hidden="true" />
-          <h2 id="create-title">Crear Reserva</h2>
-          <p>Elige la cancha y una franja libre desde Reservas.</p>
-          <span className="dash-lime">
-            <CalendarPlus /> Ir a reservas
-          </span>
-        </Link>
-      </div>
-
-      <div className="dash-split dash-split-bottom">
-        <section className="dash-card" aria-labelledby="courts-title">
-          <div className="dash-card-head">
-            <h2 id="courts-title">
-              <CourtGlyph /> Mis Canchas
-            </h2>
-            <Link to="/panel/canchas">Ver todas</Link>
-          </div>
-          <div className="dash-courts">
-            <CourtCards courts={data.courts} status={data.courtsStatus} />
-          </div>
-        </section>
-
-        <section className="dash-card" aria-labelledby="latest-title">
-          <div className="dash-card-head">
-            <h2 id="latest-title">Últimas Reservas</h2>
-            <Link to="/panel/reservas">Ver todas</Link>
-          </div>
-          {data.bookings.isPending && data.establishmentId && <p className="dash-empty">Cargando reservas…</p>}
-          {data.bookings.isError && <p className="dash-empty">{apiMessage(data.bookings.error)}</p>}
-          {data.bookings.isSuccess && views.length === 0 && (
-            <p className="dash-empty">Todavía no hay reservas en esta sede.</p>
+    <div className="dash-home odash">
+      <div className="odash-kpi-block">
+        <section className="odash-kpis" aria-label="Resumen del mes de todas tus sedes">
+        <KpiCard
+          tone="blue"
+          icon={<CalendarGlyph />}
+          value={figure(
+            totals.state,
+            totals.reservations === null ? '—' : formatCount(totals.reservations),
           )}
-          <ul className="dash-bookings">
-            {views.map((reservation) => (
-              <BookingRow
-                key={reservation.id}
-                reservation={reservation}
-                onOpen={() => {
-                  statusChange.reset();
-                  setSelected(reservation);
-                }}
-              />
-            ))}
-          </ul>
+          label="Reservas este mes"
+          trend={totals.reservationTrend}
+        />
+        <KpiCard
+          tone="green"
+          icon={<MoneyGlyph />}
+          value={incomeValue(totals)}
+          label="Ingresos este mes"
+          trend={totals.incomeTrend}
+        />
+        <KpiCard
+          tone="violet"
+          icon={<StarGlyph />}
+          value={formatCount(dashboard.content.promotionsActive)}
+          label="Promociones activas"
+          to="/panel/promociones"
+        />
+        <KpiCard
+          tone="lime"
+          icon={<TagGlyph />}
+          value={formatCount(dashboard.content.codesCreated)}
+          label="Códigos creados"
+          to="/panel/codigos"
+        />
+        </section>
+        <p className="odash-demo-note">
+          Promociones, códigos y novedades usan datos de demostración.
+        </p>
+      </div>
+
+      <div className="odash-row">
+        <section className="dash-card odash-panel" aria-labelledby="venues-title">
+          <div className="dash-card-head odash-panel-head">
+            <h2 id="venues-title">
+              <StoreGlyph /> Mis establecimientos
+            </h2>
+            <Link to="/panel/establecimientos">Ver todos ›</Link>
+          </div>
+          {dashboard.pending ? (
+            <p className="odash-muted" role="status">
+              Cargando tus establecimientos…
+            </p>
+          ) : null}
+          {!dashboard.pending && !dashboard.hasVenues ? (
+            <p className="odash-muted">
+              Tu cuenta aún no administra establecimientos activos.
+            </p>
+          ) : null}
+          {dashboard.hasVenues ? (
+            <div className="odash-venues">
+              {dashboard.venues.map((venue) => (
+                <OwnerVenueCard key={venue.id} venue={venue} />
+              ))}
+              <AddVenueCard />
+            </div>
+          ) : null}
+        </section>
+
+        <section
+          className="dash-card odash-panel odash-panel-actions"
+          aria-labelledby="actions-title"
+        >
+          <div className="dash-card-head odash-panel-head">
+            <h2 id="actions-title">
+              <BoltGlyph /> Acciones rápidas
+            </h2>
+          </div>
+          <div className="odash-actions">
+            <Link className="odash-action odash-action-blue" to="/panel/noticias">
+              <DocGlyph />
+              <strong>Crear noticia</strong>
+              <span>Comparte novedades</span>
+            </Link>
+            <Link className="odash-action odash-action-green" to="/panel/promociones">
+              <TagGlyph />
+              <strong>Crear promoción</strong>
+              <span>Anuncia ofertas</span>
+            </Link>
+            <Link className="odash-action odash-action-violet" to="/panel/codigos">
+              <TicketGlyph />
+              <strong>Crear código promocional</strong>
+              <span>Genera un código</span>
+            </Link>
+            <Link className="odash-action odash-action-teal" to="/panel/reportes">
+              <ChartGlyph />
+              <strong>Ver reportes</strong>
+              <span>Analiza tus resultados</span>
+            </Link>
+          </div>
         </section>
       </div>
-      <ReservationDetail
-        reservation={selected}
-        onClose={() => setSelected(null)}
-        onStatus={
-          data.establishmentId && selected
-            ? (status) => statusChange.mutate({ id: selected.id, status })
-            : undefined
-        }
-        statusPending={statusChange.isPending}
-      />
+
+      <div className="odash-row">
+        <section className="dash-card odash-panel" aria-labelledby="activity-title">
+          <div className="dash-card-head odash-panel-head">
+            <h2 id="activity-title">
+              <ActivityGlyph /> Actividad reciente
+            </h2>
+            <Link to="/panel/reservas">Ver todas ›</Link>
+          </div>
+          <ActivityList state={dashboard.activityState} items={dashboard.activity} />
+        </section>
+
+        <section className="dash-card odash-panel" aria-labelledby="feed-title">
+          <h2 id="feed-title" className="odash-visually-hidden">
+            Noticias y promociones
+          </h2>
+          <div className="odash-feed-head">
+            <div className="odash-tabs" role="tablist" aria-label="Novedades de tus sedes">
+              {TABS.map((item) => (
+                <button
+                  key={item.id}
+                  ref={(node) => {
+                    tabRefs.current[item.id] = node;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`feed-tab-${item.id}`}
+                  aria-selected={tab === item.id}
+                  aria-controls={`feed-panel-${item.id}`}
+                  tabIndex={tab === item.id ? 0 : -1}
+                  className={tab === item.id ? 'is-active' : undefined}
+                  onClick={() => setTab(item.id)}
+                  onKeyDown={onTabKeyDown}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <Link
+              className="odash-feed-link"
+              to={tab === 'noticias' ? '/panel/noticias' : '/panel/promociones'}
+            >
+              Ver todas ›
+            </Link>
+          </div>
+          <div
+            role="tabpanel"
+            id="feed-panel-noticias"
+            aria-labelledby="feed-tab-noticias"
+            hidden={tab !== 'noticias'}
+          >
+            <FeedPreview
+              items={newsFeed}
+              icon={<NewspaperGlyph />}
+              emptyTitle="Aún no hay noticias publicadas"
+              emptyText="Cuando publiques una noticia, aparecerá aquí y se mostrará a los jugadores de la ciudad donde está tu establecimiento."
+            />
+          </div>
+          <div
+            role="tabpanel"
+            id="feed-panel-promociones"
+            aria-labelledby="feed-tab-promociones"
+            hidden={tab !== 'promociones'}
+          >
+            <FeedPreview
+              items={promotionFeed}
+              icon={<TagGlyph />}
+              emptyTitle="Aún no hay promociones activas"
+              emptyText="Las promociones se recomendarán a los jugadores de la ciudad donde está tu establecimiento."
+            />
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
 
-function statValue(
-  establishmentId: string | null,
-  pending: boolean,
-  failed: boolean,
-  value: string,
-): string {
-  if (!establishmentId) return '—';
-  if (pending) return '…';
-  if (failed) return '—';
-  return value;
-}
-
-function CourtCards({
-  courts,
-  status,
-}: {
-  courts: CourtItem[];
-  status: 'loading' | 'error' | 'ready';
-}) {
-  if (status === 'loading') return <p className="dash-empty">Cargando canchas…</p>;
-  if (status === 'error') return <p className="dash-empty">No pudimos cargar las canchas.</p>;
-  if (courts.length === 0) return <p className="dash-empty">Todavía no tienes canchas registradas.</p>;
-  return courts.slice(0, 4).map((court) => <CourtCard key={court.id} court={court} />);
-}
-
-function CourtCard({ court }: { court: CourtItem }) {
-  const body = (
-    <>
-      <img src={court.image} alt="" />
-      <div>
-        <h3>{court.name}</h3>
-        <span className={court.status === 'active' ? 'dash-pill dash-pill-ok' : 'dash-pill'}>
-          {court.status === 'active' ? 'Activa' : 'Inactiva'}
-        </span>
-      </div>
-    </>
-  );
-  if (!court.href) return <article className="dash-court">{body}</article>;
-  return (
-    <Link className="dash-court" to={court.href}>
-      {body}
-    </Link>
-  );
-}
-
-function BookingRow({
-  reservation,
-  onOpen,
-}: {
-  reservation: BookingView;
-  onOpen: () => void;
-}) {
-  const settled =
-    reservation.status === 'confirmed' ||
-    reservation.status === 'checked_in' ||
-    reservation.status === 'completed';
-  return (
-    <li>
-      <button type="button" className="dash-booking" onClick={onOpen}>
-        <SportMark sport={reservation.sport} />
-        <span>
-          <strong>{reservation.court}</strong>
-          <small>{reservation.when}</small>
-        </span>
-        <em className={settled ? 'is-ok' : 'is-pending'}>{reservation.statusLabel}</em>
-      </button>
-    </li>
-  );
-}
-
-function SportMark({ sport }: { sport: SportKind }) {
-  return <span className={`dash-sport dash-sport-${sport}`} aria-hidden="true" />;
-}
-
-function Stat({
-  to,
+function KpiCard({
+  tone,
   icon,
   value,
   label,
+  trend,
+  to,
 }: {
-  to: string;
-  icon: 'courts' | 'calendar' | 'wallet' | 'people';
+  tone: 'blue' | 'green' | 'violet' | 'lime';
+  icon: ReactNode;
   value: string;
   label: string;
+  trend?: number | null;
+  to?: string;
+}) {
+  const body = (
+    <>
+      <span className={`odash-kpi-icon odash-kpi-${tone}`} aria-hidden="true">
+        {icon}
+      </span>
+      <div className="odash-kpi-body">
+        <div className="odash-kpi-value">
+          <strong>{value}</strong>
+          {typeof trend === 'number' ? <Trend trend={trend} /> : null}
+          {to ? <span className="odash-kpi-link">Ver detalle ›</span> : null}
+        </div>
+        <span className="odash-kpi-label">{label}</span>
+      </div>
+    </>
+  );
+
+  if (to) {
+    return (
+      <Link className="odash-kpi" to={to}>
+        {body}
+      </Link>
+    );
+  }
+
+  return <article className="odash-kpi">{body}</article>;
+}
+
+function Trend({ trend }: { trend: number }) {
+  const className =
+    trend > 0
+      ? 'odash-trend is-up'
+      : trend < 0
+        ? 'odash-trend is-down'
+        : 'odash-trend is-flat';
+  return (
+    <span className={className} aria-label={trendLabel(trend)}>
+      {trend > 0 ? <ArrowUpGlyph /> : null}
+      {trend < 0 ? <ArrowDownGlyph /> : null}
+      {Math.abs(trend)}%
+    </span>
+  );
+}
+
+function ActivityList({
+  state,
+  items,
+}: {
+  state: 'loading' | 'error' | 'ready';
+  items: ActivityItem[];
+}) {
+  if (state === 'loading') {
+    return (
+      <p className="odash-muted" role="status">
+        Cargando actividad…
+      </p>
+    );
+  }
+  if (state === 'error') {
+    return <p className="odash-muted">No pudimos cargar la actividad de todas tus sedes.</p>;
+  }
+  if (items.length === 0) {
+    return <p className="odash-muted">Todavía no hay movimientos en tus sedes.</p>;
+  }
+
+  return (
+    <ul className="odash-activity">
+      {items.map((item) => (
+        <li key={item.id}>
+          <span className={`odash-dot odash-dot-${item.kind}`} aria-hidden="true">
+            {item.kind === 'cancelled' ? <TagGlyph /> : <CalendarGlyph />}
+          </span>
+          <span className="odash-activity-body">
+            <strong>{item.title}</strong>
+            <small>· {item.venue}</small>
+          </span>
+          <time dateTime={item.at}>{formatRelativeTime(item.at)}</time>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function FeedEmpty({
+  icon,
+  title,
+  text,
+}: {
+  icon: ReactNode;
+  title: string;
+  text: string;
 }) {
   return (
-    <Link className="dash-stat" to={to}>
-      <span className={`dash-stat-icon dash-stat-${icon}`} aria-hidden="true">
-        {icon === 'courts' && <CourtGlyph />}
-        {icon === 'calendar' && <CalendarPlus />}
-        {icon === 'wallet' && <WalletGlyph />}
-        {icon === 'people' && <PeopleGlyph />}
+    <div className="odash-feed-empty">
+      <span className="odash-feed-icon" aria-hidden="true">
+        {icon}
       </span>
-      <span>
-        <strong>{value}</strong>
-        <small>{label}</small>
-      </span>
-      <Chevron />
-    </Link>
+      <div>
+        <strong>{title}</strong>
+        <p>{text}</p>
+      </div>
+    </div>
   );
 }
 
-function Chevron() {
+function FeedPreview({
+  items,
+  icon,
+  emptyTitle,
+  emptyText,
+}: {
+  items: FeedItem[];
+  icon: ReactNode;
+  emptyTitle: string;
+  emptyText: string;
+}) {
+  if (items.length === 0) {
+    return <FeedEmpty icon={icon} title={emptyTitle} text={emptyText} />;
+  }
+
+  const item = items[0];
   return (
-    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-      <path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <article className="odash-feed-item">
+      <div className="odash-feed-media">
+        {item.imageUrl ? <img src={item.imageUrl} alt="" /> : icon}
+      </div>
+      <div className="odash-feed-body">
+        <div className="odash-feed-chips">
+          <CategoryChip label={item.category} />
+          <StatusPill
+            tone={
+              item.state === 'active'
+                ? 'ok'
+                : item.state === 'expired'
+                  ? 'expired'
+                  : 'off'
+            }
+          >
+            {item.state === 'active'
+              ? 'Activa'
+              : item.state === 'expired'
+                ? 'Vencida'
+                : 'Inactiva'}
+          </StatusPill>
+        </div>
+        <h3>{item.title}</h3>
+        <p>{item.text}</p>
+        <small>
+          <CalendarGlyph />{' '}
+          <span>
+            {item.meta} · {item.venue}
+          </span>
+        </small>
+      </div>
+    </article>
+  );
+}
+
+function figure(state: 'loading' | 'error' | 'ready', value: string): string {
+  if (state === 'loading') return '…';
+  if (state === 'error') return '—';
+  return value;
+}
+
+function incomeValue(totals: DashboardTotals): string {
+  if (totals.state !== 'ready' || !totals.income) {
+    return figure(totals.state, '—');
+  }
+  const entries = Object.entries(totals.income);
+  if (entries.length === 0) return formatMinor(0);
+  if (entries.length === 1) return formatMinor(entries[0][1]);
+  return entries
+    .map(([currency, amount]) => `${currency} ${formatMinor(amount)}`)
+    .join(' · ');
+}
+
+/* ---------- Iconos ---------- */
+
+function base(size = 20) {
+  return {
+    viewBox: '0 0 24 24',
+    width: size,
+    height: size,
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+}
+
+function CalendarGlyph() {
+  return (
+    <svg {...base(18)}>
+      <rect x="3.5" y="5" width="17" height="15" rx="2" />
+      <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17" />
     </svg>
   );
 }
 
-function CourtGlyph() {
+function MoneyGlyph() {
   return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M12 4v16M3 12h18" fill="none" stroke="currentColor" strokeWidth="1.8" />
+    <svg {...base()}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5v9M14.5 9.2c-.6-.7-1.5-1.1-2.5-1.1-1.4 0-2.5.8-2.5 1.9s1 1.7 2.5 1.9 2.5.8 2.5 1.9-1.1 1.9-2.5 1.9c-1 0-1.9-.4-2.5-1.1" />
     </svg>
   );
 }
 
-function CalendarPlus() {
+function StarGlyph() {
   return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect x="3.5" y="5" width="17" height="15" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17M12 13v5M9.5 15.5h5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    <svg {...base()}>
+      <path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8L12 4Z" />
     </svg>
   );
 }
 
-function WalletGlyph() {
+function TagGlyph() {
   return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect x="3" y="6" width="18" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M3 10h18M16 14h2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    <svg {...base(18)}>
+      <path d="M4 11.6V5a1 1 0 0 1 1-1h6.6a1 1 0 0 1 .7.3l7 7a1 1 0 0 1 0 1.4l-5.6 5.6a1 1 0 0 1-1.4 0l-7-7a1 1 0 0 1-.3-.7Z" />
+      <circle cx="8.5" cy="8.5" r="1.2" />
     </svg>
   );
 }
 
-function PeopleGlyph() {
+function StoreGlyph() {
   return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="9" cy="9" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M4 18c.8-2.4 2.6-3.5 5-3.5s4.2 1.1 5 3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      <circle cx="17" cy="9.5" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M16 14.6c1.6.3 2.8 1.2 3.5 2.9" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    <svg {...base(18)}>
+      <path d="M4 10h16v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" />
+      <path d="M3.5 10 5 5h14l1.5 5" />
+      <path d="M9.5 20v-5h5v5" />
+    </svg>
+  );
+}
+
+function BoltGlyph() {
+  return (
+    <svg {...base(18)}>
+      <path d="m13 3-7 10h5l-1 8 7-10h-5l1-8Z" />
+    </svg>
+  );
+}
+
+function DocGlyph() {
+  return (
+    <svg {...base(24)}>
+      <path d="M6 3.5h7l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-16a1 1 0 0 1 1-1Z" />
+      <path d="M13 3.5v5h5M8.5 13h7M8.5 16.5h7" />
+    </svg>
+  );
+}
+
+function TicketGlyph() {
+  return (
+    <svg {...base(24)}>
+      <path d="M3.5 9.5V6.8a1 1 0 0 1 1-1h15a1 1 0 0 1 1 1v2.7a2.5 2.5 0 0 0 0 5v2.7a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-2.7a2.5 2.5 0 0 0 0-5Z" />
+      <path d="M14 6.5v11" strokeDasharray="2.5 2.5" />
+    </svg>
+  );
+}
+
+function ChartGlyph() {
+  return (
+    <svg {...base(24)}>
+      <path d="M4 19V5M4 19h16" />
+      <path d="M8 16v-4M12 16V8M16 16v-6" />
+    </svg>
+  );
+}
+
+function ActivityGlyph() {
+  return (
+    <svg {...base(18)}>
+      <path d="M8 6h12M8 12h12M8 18h12" />
+      <circle cx="4" cy="6" r="1" />
+      <circle cx="4" cy="12" r="1" />
+      <circle cx="4" cy="18" r="1" />
+    </svg>
+  );
+}
+
+function NewspaperGlyph() {
+  return (
+    <svg {...base(28)}>
+      <path d="M5 4.5h11a1 1 0 0 1 1 1v14H6a1 1 0 0 1-1-1v-14Z" />
+      <path d="M17 8h2a1 1 0 0 1 1 1v9.5a2 2 0 0 1-2 2H6" />
+      <path d="M8 8h5M8 11.5h5M8 15h5" />
+    </svg>
+  );
+}
+
+function ArrowUpGlyph() {
+  return (
+    <svg {...base(14)}>
+      <path d="M12 19V5M6 11l6-6 6 6" />
+    </svg>
+  );
+}
+
+function ArrowDownGlyph() {
+  return (
+    <svg {...base(14)}>
+      <path d="M12 5v14M6 13l6 6 6-6" />
     </svg>
   );
 }

@@ -3,13 +3,18 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
+import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
 import { routesPreviewOpen } from '../../auth/routePreview';
 
 const NAV = [
   { to: '/panel', label: 'Dashboard', end: true, icon: 'home' },
+  { to: '/panel/establecimientos', label: 'Mis Establecimientos', icon: 'store' },
   { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
   { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
   { to: '/panel/notificaciones', label: 'Notificaciones', icon: 'bell' },
+  { to: '/panel/noticias', label: 'Noticias', icon: 'news' },
+  { to: '/panel/promociones', label: 'Promociones', icon: 'tag' },
+  { to: '/panel/codigos', label: 'Códigos Promocionales', icon: 'ticket' },
   { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
   { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
   { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
@@ -26,6 +31,7 @@ function initials(name: string, email: string): string {
 export function DashboardLayout() {
   const { user, logout } = useAuth();
   const { isMaster } = useMasterAccess();
+  const { owner, staff } = useOwnerCourts();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -59,6 +65,7 @@ export function DashboardLayout() {
   };
 
   const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Propietario';
+  const roleLabel = owner ? 'Propietario' : staff ? 'Equipo' : 'Propietario';
   const mark = initials(displayName, user?.email ?? '');
 
   useEffect(() => {
@@ -142,8 +149,11 @@ export function DashboardLayout() {
             <NavIcon name="menu" />
           </button>
           <div className="dash-welcome">
-            <h1>Bienvenido, {displayName}</h1>
-            <p>Gestiona tus espacios deportivos de forma simple y eficiente</p>
+            <h1>Bienvenido, {roleLabel}</h1>
+            <p>
+              Gestiona tus establecimientos, crea promociones y mantén
+              informados a tus clientes.
+            </p>
           </div>
           <div className="dash-top-actions">
             <NavLink
@@ -275,6 +285,40 @@ function NavIcon({ name }: { name: string }) {
     return (
       <svg {...common} width="14" height="14">
         <path d="m5 8 5 5 5-5" />
+      </svg>
+    );
+  }
+  if (name === 'store') {
+    return (
+      <svg {...common}>
+        <path d="M4 10h16v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" />
+        <path d="M3.5 10 5 5h14l1.5 5" />
+        <path d="M9.5 20v-5h5v5" />
+      </svg>
+    );
+  }
+  if (name === 'news') {
+    return (
+      <svg {...common}>
+        <path d="M4 10v4a1 1 0 0 0 1 1h3l7 4V5L8 9H5a1 1 0 0 0-1 1Z" />
+        <path d="M18 9a4 4 0 0 1 0 6" />
+        <path d="M7 15v4a1 1 0 0 0 1 1h1" />
+      </svg>
+    );
+  }
+  if (name === 'tag') {
+    return (
+      <svg {...common}>
+        <path d="M4 11.6V5a1 1 0 0 1 1-1h6.6a1 1 0 0 1 .7.3l7 7a1 1 0 0 1 0 1.4l-5.6 5.6a1 1 0 0 1-1.4 0l-7-7a1 1 0 0 1-.3-.7Z" />
+        <circle cx="8.5" cy="8.5" r="1.2" />
+      </svg>
+    );
+  }
+  if (name === 'ticket') {
+    return (
+      <svg {...common}>
+        <path d="M3.5 9.5V6.8a1 1 0 0 1 1-1h15a1 1 0 0 1 1 1v2.7a2.5 2.5 0 0 0 0 5v2.7a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-2.7a2.5 2.5 0 0 0 0-5Z" />
+        <path d="M14 6.5v11" strokeDasharray="2.5 2.5" />
       </svg>
     );
   }

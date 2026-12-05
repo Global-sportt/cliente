@@ -16,6 +16,13 @@ const venue = vi.hoisted(() => ({
 
 const refetchBookings = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
+vi.mock('../../dashboard/useVenueContext', () => ({
+  useVenueContext: () => ({
+    venues: [],
+    establishmentId: venue.establishmentId,
+  }),
+}));
+
 vi.mock('../../dashboard/useVenueData', () => ({
   useVenueData: () => ({
     establishmentId: venue.establishmentId,
