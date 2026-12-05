@@ -18,6 +18,7 @@ on:
     types: [opened, reopened, ready_for_review, synchronize]
   pull_request_review:
     types: [submitted, dismissed]
+  workflow_dispatch:
 
 permissions:
   contents: write
