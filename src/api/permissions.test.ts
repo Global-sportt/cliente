@@ -1,46 +1,46 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { fetchPermissions } from './permissions';
+import { installTransport } from './testTransport';
 
-const { request } = vi.hoisted(() => ({
-  request: vi.fn(),
-}));
+let transport: ReturnType<typeof installTransport> | undefined;
 
-vi.mock('./client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./client')>();
-  return { ...actual, request };
+afterEach(() => {
+  transport?.restore();
+  transport = undefined;
 });
 
-import { fetchPermissions } from './permissions';
-
 describe('fetchPermissions', () => {
-  beforeEach(() => {
-    request.mockReset();
-  });
-
   it('pide permisos con establishmentId en params', async () => {
-    request.mockResolvedValue({
-      version: 'v1',
-      establishmentId: 'e1',
-      membershipStatus: 'active',
-      permissions: { 'venue:read': 'establishment' },
-    });
+    transport = installTransport(() => ({
+      status: 200,
+      data: {
+        version: 'v1',
+        establishmentId: 'e1',
+        membershipStatus: 'active',
+        permissions: { 'venue:read': 'establishment' },
+      },
+    }));
+
     await expect(fetchPermissions('e1')).resolves.toMatchObject({
       establishmentId: 'e1',
       permissions: { 'venue:read': 'establishment' },
     });
-    expect(request).toHaveBeenCalledWith('/auth/me/permissions', {
-      params: { establishmentId: 'e1' },
-    });
+    expect(transport.requests[0].url).toBe('/auth/me/permissions');
+    expect(transport.requests[0].params).toEqual({ establishmentId: 'e1' });
   });
 
   it('normaliza rol, membresía y bandera de plataforma', async () => {
-    request.mockResolvedValue({
-      version: 'v2',
-      establishmentId: 'e1',
-      role: 'owner',
-      membershipStatus: 'active',
-      isPlatformAdmin: false,
-      permissions: { 'venue:read': 'establishment' },
-    });
+    transport = installTransport(() => ({
+      status: 200,
+      data: {
+        version: 'v2',
+        establishmentId: 'e1',
+        role: 'owner',
+        membershipStatus: 'active',
+        isPlatformAdmin: false,
+        permissions: { 'venue:read': 'establishment' },
+      },
+    }));
 
     await expect(fetchPermissions('e1')).resolves.toMatchObject({
       role: 'owner',
@@ -50,14 +50,17 @@ describe('fetchPermissions', () => {
   });
 
   it('degrada un rol desconocido a null sin romper el contrato', async () => {
-    request.mockResolvedValue({
-      version: 'v3',
-      establishmentId: null,
-      role: 'superuser',
-      membershipStatus: null,
-      isPlatformAdmin: true,
-      permissions: {},
-    });
+    transport = installTransport(() => ({
+      status: 200,
+      data: {
+        version: 'v3',
+        establishmentId: null,
+        role: 'superuser',
+        membershipStatus: null,
+        isPlatformAdmin: true,
+        permissions: {},
+      },
+    }));
 
     await expect(fetchPermissions()).resolves.toMatchObject({
       role: null,
@@ -66,23 +69,29 @@ describe('fetchPermissions', () => {
   });
 
   it('sin sede omite params y rechaza sede distinta', async () => {
-    request.mockResolvedValueOnce({
-      version: 'v1',
-      establishmentId: null,
-      membershipStatus: 'active',
-      permissions: { 'venue:read': 'own' },
-    });
-    await fetchPermissions();
-    expect(request).toHaveBeenLastCalledWith('/auth/me/permissions', {
-      params: undefined,
-    });
+    transport = installTransport(() => ({
+      status: 200,
+      data: {
+        version: 'v1',
+        establishmentId: null,
+        membershipStatus: 'active',
+        permissions: { 'venue:read': 'own' },
+      },
+    }));
 
-    request.mockResolvedValueOnce({
-      version: 'v1',
-      establishmentId: 'other',
-      membershipStatus: 'active',
-      permissions: {},
-    });
+    await fetchPermissions();
+    expect(transport.requests[0].params).toBeUndefined();
+
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        version: 'v1',
+        establishmentId: 'other',
+        membershipStatus: 'active',
+        permissions: {},
+      },
+    }));
+
     await expect(fetchPermissions('e1')).rejects.toMatchObject({
       code: 'PERMISSIONS_VENUE_MISMATCH',
     });
