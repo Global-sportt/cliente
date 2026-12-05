@@ -1,0 +1,47 @@
+name: Auto-merge
+
+# Arma el auto-merge nativo de GitHub en los PRs que apuntan a develop.
+#
+# develop usa protección clásica de rama (no rulesets), que es el caso en el
+# que el auto-merge nativo sí entra en la cola y mergea solo cuando hay una
+# aprobación vigente y los checks requeridos están en verde.
+#
+# Se re-arma en cada push porque GitHub desactiva el auto-merge al recibir
+# commits nuevos: con `require_last_push_approval` la aprobación anterior deja
+# de valer, así que el PR espera una aprobación nueva y mergea sin que nadie
+# pulse el botón.
+#
+# main queda fuera a propósito: sus releases se mergean a mano.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  armar:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.base.ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Armar auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # Si el PR todavía no es mergeable (conflictos, p. ej. PRs apilados),
+          # GitHub rechaza armar el auto-merge. No es un fallo del PR: la
+          # próxima ejecución (nuevo push o review) lo reintenta.
+          gh pr merge --auto --merge "$PR" || echo "Auto-merge no armado (¿conflictos o ya mergeado?)"
