@@ -3,10 +3,11 @@ import type { PermissionsSnapshot } from '../api/permissions';
 /**
  * Caché en memoria de la última instantánea de permisos por sede.
  *
- * La API responde `Cache-Control: private, no-store` y el portal no persiste
- * nada: cada entrada se identifica con `establishmentId + version`, una versión
- * nueva reemplaza a la anterior de esa sede y ninguna entrada se sirve a otra
- * sede. Login, logout y cambio de usuario vacían el mapa completo.
+ * La API responde `Cache-Control: private, no-cache` con ETag: el navegador
+ * revalida y entrega un 200 al JS aunque el servidor conteste 304. El portal no
+ * persiste nada: cada entrada se identifica con `establishmentId + version`, una
+ * versión nueva reemplaza a la anterior de esa sede y ninguna entrada se sirve
+ * a otra sede. Login, logout y cambio de usuario vacían el mapa completo.
  */
 
 const SELF_KEY = 'self';

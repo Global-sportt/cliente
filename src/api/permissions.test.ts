@@ -32,6 +32,39 @@ describe('fetchPermissions', () => {
     });
   });
 
+  it('normaliza rol, membresía y bandera de plataforma', async () => {
+    request.mockResolvedValue({
+      version: 'v2',
+      establishmentId: 'e1',
+      role: 'owner',
+      membershipStatus: 'active',
+      isPlatformAdmin: false,
+      permissions: { 'venue:read': 'establishment' },
+    });
+
+    await expect(fetchPermissions('e1')).resolves.toMatchObject({
+      role: 'owner',
+      isPlatformAdmin: false,
+      membershipStatus: 'active',
+    });
+  });
+
+  it('degrada un rol desconocido a null sin romper el contrato', async () => {
+    request.mockResolvedValue({
+      version: 'v3',
+      establishmentId: null,
+      role: 'superuser',
+      membershipStatus: null,
+      isPlatformAdmin: true,
+      permissions: {},
+    });
+
+    await expect(fetchPermissions()).resolves.toMatchObject({
+      role: null,
+      isPlatformAdmin: true,
+    });
+  });
+
   it('sin sede omite params y rechaza sede distinta', async () => {
     request.mockResolvedValueOnce({
       version: 'v1',
