@@ -1,6 +1,18 @@
-import type { Booking, BookingStatus, EstablishmentCustomer, EstablishmentMembership } from '../api/venue';
+import type {
+  Booking,
+  BookingStatus,
+  EstablishmentCustomer,
+  EstablishmentMembership,
+  PaymentMethod,
+} from '../api/venue';
 import type { ChartPoint, ChartRange, CourtItem, SportKind } from './model';
 import { dateInTimeZone, formatDayLabel, formatSchedule, shiftDate } from './venueTime';
+
+export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
+  cash: 'Efectivo',
+  transfer: 'Transferencia',
+  card: 'Tarjeta',
+};
 
 export const STATUS_LABEL: Record<BookingStatus, string> = {
   pending_payment: 'Pendiente de pago',

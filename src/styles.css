@@ -4749,3 +4749,116 @@ h3 {
     font-size: 1.35rem;
   }
 }
+
+/* Bandeja de avisos de reservas */
+
+.dash-bell {
+  text-decoration: none;
+}
+
+.dash-notice-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.dash-notice-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-notice {
+  display: flex;
+  width: 100%;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(8, 43, 85, 0.05);
+  transition:
+    border-color 120ms ease,
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.dash-notice:hover {
+  border-color: #b9cde2;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px rgba(8, 43, 85, 0.1);
+}
+
+.dash-notice-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  border-radius: 13px;
+  background: #edf7df;
+  color: #3f8f06;
+}
+
+.dash-notice-body {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dash-notice-body strong {
+  color: var(--blue-deep);
+  font-size: 15px;
+}
+
+.dash-notice-body span {
+  color: #6d829b;
+  font-size: 13px;
+}
+
+.dash-notice-side {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+  text-align: right;
+}
+
+.dash-notice-side small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.dash-notice-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 18px;
+}
+
+.dash-notice-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media (max-width: 620px) {
+  .dash-notice {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .dash-notice-side {
+    justify-items: start;
+    text-align: left;
+  }
+}

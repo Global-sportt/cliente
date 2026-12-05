@@ -19,13 +19,6 @@ export interface ChartPoint {
   value: number;
 }
 
-/** The panel has no in-app notification feed yet. */
-export const previewNotifications = [
-  { id: 'n1', title: 'Nueva reserva en Pádel 1', when: 'Hace 12 min' },
-  { id: 'n2', title: 'Pago confirmado · Fútbol 5', when: 'Hace 1 h' },
-  { id: 'n3', title: 'Cancha de Tenis quedó inactiva', when: 'Ayer' },
-];
-
 export function formatMinor(minor: string | number | bigint): string {
   let value: bigint;
   try {

@@ -3,14 +3,13 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
-import { SampleBadge } from './SampleBadge';
-import { previewNotifications } from '../../dashboard/model';
 import { routesPreviewOpen } from '../../auth/routePreview';
 
 const NAV = [
   { to: '/panel', label: 'Dashboard', end: true, icon: 'home' },
   { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
   { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
+  { to: '/panel/notificaciones', label: 'Notificaciones', icon: 'bell' },
   { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
   { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
   { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
@@ -29,7 +28,6 @@ export function DashboardLayout() {
   const { isMaster } = useMasterAccess();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [alertsOpen, setAlertsOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const topRef = useRef<HTMLElement>(null);
@@ -67,7 +65,6 @@ export function DashboardLayout() {
     const close = (event: MouseEvent) => {
       if (!topRef.current?.contains(event.target as Node)) {
         setMenuOpen(false);
-        setAlertsOpen(false);
       }
     };
     document.addEventListener('mousedown', close);
@@ -149,31 +146,14 @@ export function DashboardLayout() {
             <p>Gestiona tus espacios deportivos de forma simple y eficiente</p>
           </div>
           <div className="dash-top-actions">
-            <div className="dash-pop">
-              <button
-                className="dash-bell"
-                type="button"
-                aria-label="Notificaciones de ejemplo"
-                aria-expanded={alertsOpen}
-                onClick={() => {
-                  setAlertsOpen((open) => !open);
-                  setMenuOpen(false);
-                }}
-              >
-                <NavIcon name="bell" />
-              </button>
-              {alertsOpen && (
-                <div className="dash-popover" role="menu">
-                  <SampleBadge />
-                  {previewNotifications.map((item) => (
-                    <button key={item.id} type="button" role="menuitem" onClick={() => setAlertsOpen(false)}>
-                      <strong>{item.title}</strong>
-                      <span>{item.when}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <NavLink
+              to="/panel/notificaciones"
+              className="dash-bell"
+              aria-label="Notificaciones"
+              title="Notificaciones"
+            >
+              <NavIcon name="bell" />
+            </NavLink>
             <div className="dash-pop">
               <button
                 className="dash-user"
@@ -181,7 +161,6 @@ export function DashboardLayout() {
                 aria-expanded={menuOpen}
                 onClick={() => {
                   setMenuOpen((open) => !open);
-                  setAlertsOpen(false);
                 }}
               >
                 <span className="dash-avatar" aria-hidden="true">{mark}</span>
@@ -190,6 +169,9 @@ export function DashboardLayout() {
               </button>
               {menuOpen && (
                 <div className="dash-popover dash-popover-user" role="menu">
+                  <NavLink to="/panel/notificaciones" role="menuitem" onClick={() => setMenuOpen(false)}>
+                    Notificaciones
+                  </NavLink>
                   <NavLink to="/panel/configuracion" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Configuración
                   </NavLink>
