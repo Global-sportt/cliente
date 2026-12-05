@@ -1,0 +1,85 @@
+name: Auto-merge
+
+# Arma el auto-merge nativo de GitHub en los PRs que apuntan a develop.
+#
+# develop usa protección clásica de rama (no rulesets), que es el caso en el
+# que el auto-merge nativo sí funciona: mergea solo cuando hay una aprobación
+# vigente y los checks requeridos están en verde.
+#
+# Se arma en tres momentos para no dejar huecos:
+# - Al abrir o actualizar un PR.
+# - Al recibir una review (la aprobación es lo último que suele faltar).
+# - Al mergear algo en develop, que es cuando los PRs apilados se desbloquean
+#   o cuando una aprobación llegó antes de que existiera este workflow.
+#
+# Se re-arma en cada push porque GitHub desactiva el auto-merge al recibir
+# commits nuevos: con `require_last_push_approval` la aprobación anterior deja
+# de valer, así que el PR espera una aprobación nueva y mergea sin botón.
+#
+# TOKEN: un merge completado por `GITHUB_TOKEN` no dispara los workflows de
+# `push` (GitHub los suprime para evitar recursión), así que `deploy-dev.yml`
+# no correría y el portal de desarrollo se quedaría atrás. Por eso se prefiere
+# `AUTO_MERGE_TOKEN`: un PAT fine-grained con Contents y Pull requests en
+# escritura sobre este repo. Sin ese secreto el workflow funciona igual, pero
+# cada merge avisa con `::warning::` de que el despliegue no se disparó.
+#
+# main queda fuera a propósito: sus releases se mergean a mano.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  pull_request_review:
+    types: [submitted, dismissed]
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  armar:
+    # Los eventos de PR solo valen si el destino es develop; un push a develop
+    # o una ejecución manual barren todos los PRs abiertos a develop.
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.base.ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Armar auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || secrets.GITHUB_TOKEN }}
+          TIENE_PAT: ${{ secrets.AUTO_MERGE_TOKEN != '' }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+
+          # Sin PR en el evento (push a develop o ejecución manual) se arma en
+          # todos los PRs abiertos a develop; con PR, solo en ese.
+          if [ -n "${PR:-}" ]; then
+            numeros="$PR"
+          else
+            numeros=$(gh pr list --base develop --state open --json number --jq '.[].number')
+          fi
+
+          for numero in $numeros; do
+            # Si el PR no es mergeable (conflictos, p. ej. PRs apilados),
+            # GitHub rechaza armar el auto-merge. No es un fallo del PR: el
+            # próximo evento lo reintenta.
+            if gh pr merge --auto --merge "$numero" 2>&1; then
+              echo "#$numero: auto-merge armado"
+              if [ "$TIENE_PAT" != "true" ]; then
+                echo "::warning::Sin AUTO_MERGE_TOKEN: el merge de #$numero no disparará deploy-dev (los eventos de GITHUB_TOKEN están suprimidos)."
+              fi
+            else
+              echo "#$numero: auto-merge no armado (¿conflictos o ya mergeado?)"
+            fi
+          done
