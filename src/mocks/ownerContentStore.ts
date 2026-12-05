@@ -101,11 +101,13 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+let idSequence = 0;
+
 function newId(prefix: string): string {
   const uuid =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(16).slice(2)}`;
+      : `${Date.now().toString(36)}-${(idSequence += 1).toString(36)}`;
   return `${prefix}:${uuid}`;
 }
 

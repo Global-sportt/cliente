@@ -193,13 +193,30 @@ export function normalizeCode(value: string): string {
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+let fallbackRandom = 0;
+
+/** Aleatoriedad del generador de códigos: `crypto` y, si falta, un contador. */
+function secureUnit(): number {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.getRandomValues === 'function'
+  ) {
+    const buffer = new Uint32Array(1);
+    crypto.getRandomValues(buffer);
+    return buffer[0] / 0x1_0000_0000;
+  }
+  fallbackRandom += 1;
+  return (fallbackRandom % 997) / 997;
+}
+
 export function generatePromoCode(
   length = 8,
-  random: () => number = Math.random,
+  random?: () => number,
 ): string {
+  const pick = random ?? secureUnit;
   let code = '';
   for (let index = 0; index < length; index += 1) {
-    code += CODE_ALPHABET[Math.floor(random() * CODE_ALPHABET.length)];
+    code += CODE_ALPHABET[Math.floor(pick() * CODE_ALPHABET.length)];
   }
   return code;
 }
