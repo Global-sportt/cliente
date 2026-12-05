@@ -10,7 +10,9 @@ name: Deploy dev
 #   despierta y espera al SSH.
 # - El security group solo admite la IP del administrador: el runner pide al
 #   Lambda de despertar que autorice su IP /32 antes de conectar y la revoca
-#   al terminar, incluso si el despliegue falla.
+#   al terminar, incluso si el despliegue falla. Si la revocación no responde,
+#   el job falla para no dejar el puerto abierto en silencio; el Lambda además
+#   caduca las reglas a la hora con un barrido programado cada 30 minutos.
 # - Los nombres reales (host, ruta, URL) viven en secrets: el repo es publico.
 
 on:
@@ -232,6 +234,16 @@ jobs:
           WAKE_URL: ${{ secrets.DEPLOY_WAKE_URL }}
         run: |
           set -euo pipefail
-          if [ -n "${RUNNER_IP:-}" ]; then
-            curl -fsS -m 30 "$WAKE_URL&action=revoke&ip=$RUNNER_IP" || true
+          if [ -z "${RUNNER_IP:-}" ]; then
+            echo "Esta ejecucion no autorizo ninguna IP."
+            exit 0
           fi
+          for intento in 1 2 3 4 5; do
+            if curl -fsS -m 30 "$WAKE_URL&action=revoke&ip=$RUNNER_IP"; then
+              exit 0
+            fi
+            echo "La revocacion fallo (intento $intento de 5); reintentando..."
+            sleep 5
+          done
+          echo "::error::No se pudo revocar la IP del runner ($RUNNER_IP); la regla SSH puede seguir abierta."
+          exit 1
