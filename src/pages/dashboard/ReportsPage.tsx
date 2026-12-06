@@ -259,22 +259,12 @@ export function ReportsPage() {
       </section>
       <MovementsDialog
         open={movementsView !== null}
-        title={
-          movementsView && movementsView !== 'all'
-            ? `Movimientos del ${movementsView}`
-            : 'Movimientos de la sede'
-        }
         rows={movements}
         initialDate={movementsView && movementsView !== 'all' ? movementsView : ''}
         referencesReady={referencesReady}
         exporting={exporting}
         onClose={() => setMovementsView(null)}
-        onExport={(rows) =>
-          void exportRows(
-            rows,
-            movementsView && movementsView !== 'all' ? movementsView : '',
-          )
-        }
+        onExport={(rows, date) => void exportRows(rows, date)}
       />
     </section>
   );
@@ -282,7 +272,6 @@ export function ReportsPage() {
 
 function MovementsDialog({
   open,
-  title,
   rows,
   initialDate,
   referencesReady,
@@ -291,13 +280,12 @@ function MovementsDialog({
   onExport,
 }: {
   open: boolean;
-  title: string;
   rows: readonly MovementRow[];
   initialDate: string;
   referencesReady: boolean;
   exporting: boolean;
   onClose: () => void;
-  onExport: (rows: readonly MovementRow[]) => void;
+  onExport: (rows: readonly MovementRow[], date: string) => void;
 }) {
   const [date, setDate] = useState('');
   const [payment, setPayment] = useState<PaymentMethod | 'all'>('all');
@@ -327,12 +315,13 @@ function MovementsDialog({
     0,
   );
   const totalLabel = formatMinor(totalMinor);
+  const dialogTitle = date ? `Movimientos del ${date}` : 'Movimientos de la sede';
 
   return (
     <ContentDialog open={open} labelledBy="movements-title" onClose={onClose}>
       <div className="content-detail">
         <header className="content-detail-head">
-          <h2 id="movements-title">{title}</h2>
+          <h2 id="movements-title">{dialogTitle}</h2>
           <button type="button" className="content-icon-btn" aria-label="Cerrar" onClick={onClose}>
             <CloseGlyph />
           </button>
@@ -447,7 +436,7 @@ function MovementsDialog({
             <button
               type="button"
               className="button button-primary"
-              onClick={() => onExport(filtered)}
+              onClick={() => onExport(filtered, date)}
               disabled={!filtered.length || exporting || !referencesReady}
             >
               <DownloadGlyph />
