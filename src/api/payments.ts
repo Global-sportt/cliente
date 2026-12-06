@@ -1,3 +1,4 @@
+import { assertPaginatedContinuation } from './paginatedList';
 import { request } from './client';
 import type { BookingStatus, PaymentMethod } from './bookings';
 
@@ -171,6 +172,7 @@ export async function fetchAllRecaudoMovements(
       cursor,
     });
     collected.push(...page.movements);
+    assertPaginatedContinuation(page);
     if (!page.hasMore || !page.nextCursor) break;
     cursor = page.nextCursor;
   }

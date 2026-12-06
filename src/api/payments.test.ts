@@ -162,6 +162,22 @@ describe('payments API', () => {
     ]);
   });
 
+  it('fetchAllRecaudoMovements falla si hasMore no trae cursor', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        ...recaudoPayload,
+        hasMore: true,
+        nextCursor: null,
+        movements: recaudoPayload.movements,
+      },
+    }));
+
+    await expect(
+      fetchAllRecaudoMovements('est-1', { from: '2026-11-01', to: '2026-11-28' }),
+    ).rejects.toThrow(/cursor/);
+  });
+
   it('fetchAllRecaudoMovements recorre cursores', async () => {
     transport.setHandler(() => ({
       status: 200,

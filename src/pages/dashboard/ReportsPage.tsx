@@ -122,9 +122,7 @@ export function ReportsPage() {
   const referencesReady =
     data.customers.isSuccess && !data.customers.isFetching && data.courtsStatus === 'ready';
   const exportReady = canViewRecaudo
-    ? referencesReady &&
-      ledgerMovementsQuery.isSuccess &&
-      !ledgerMovementsQuery.isFetching
+    ? ledgerMovementsQuery.isSuccess && !ledgerMovementsQuery.isFetching
     : referencesReady && data.bookings.isSuccess && !data.bookings.isFetching;
 
   const memberById = useMemo(

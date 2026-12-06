@@ -11,8 +11,8 @@ import { DownloadGlyph } from '../components/dashboard/content/ContentIcons';
 import { PAYMENT_METHOD_LABEL, STATUS_LABEL } from '../dashboard/bookingView';
 import {
   downloadRecaudoXlsx,
+  recaudoSummaryFromLedger,
   type MovementRow,
-  type RecaudoSummary,
 } from '../dashboard/exportMovements';
 import { fetchAllRecaudoMovements } from '../api/payments';
 import { useEstablishmentRecaudo } from './useEstablishmentRecaudo';
@@ -147,24 +147,6 @@ function ledgerMovementRows(
   });
 }
 
-function recaudoSummaryFromView(
-  view: ReturnType<typeof useEstablishmentRecaudo>['view'],
-): RecaudoSummary {
-  const totals = view.totalsByPaymentMethod;
-  return {
-    total: Number(view.collectedMinor) / 100,
-    revenueCount: view.collectedCount,
-    cash: Number(totals.cash.totalMinor) / 100,
-    cashCount: totals.cash.count,
-    transfer: Number(totals.transfer.totalMinor) / 100,
-    transferCount: totals.transfer.count,
-    card: Number(totals.card.totalMinor) / 100,
-    cardCount: totals.card.count,
-    cancelled: Number(view.cancelledMinor) / 100,
-    cancelledCount: view.cancelledCount,
-  };
-}
-
 export function CollectionsPage() {
   const { establishmentId = '' } = useParams();
   const navigate = useNavigate();
@@ -246,7 +228,7 @@ export function CollectionsPage() {
         return;
       }
       const rows = ledgerMovementRows(movements, view.timezone);
-      const summary = recaudoSummaryFromView(view);
+      const summary = recaudoSummaryFromLedger(movements);
       const nombre = establishmentQuery.data?.name ?? 'sede';
       const suffix = mode === 'page' ? `pagina-${page}` : 'completo';
       await downloadRecaudoXlsx(

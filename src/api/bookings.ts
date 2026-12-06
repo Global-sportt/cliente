@@ -1,3 +1,4 @@
+import { assertPaginatedContinuation } from './paginatedList';
 import { request } from './client';
 
 export type BookingStatus =
@@ -128,6 +129,7 @@ export async function findEstablishmentBookingInList(
     });
     const found = page.items.find((item) => item.id === bookingId);
     if (found) return found;
+    assertPaginatedContinuation(page);
     if (!page.hasMore || !page.nextCursor) break;
     cursor = page.nextCursor;
   }
@@ -149,6 +151,7 @@ export async function fetchAllEstablishmentBookings(
       limit: BOOKINGS_LIST_MAX_LIMIT,
     });
     items.push(...page.items);
+    assertPaginatedContinuation(page);
     if (!page.hasMore || !page.nextCursor) break;
     cursor = page.nextCursor;
   }

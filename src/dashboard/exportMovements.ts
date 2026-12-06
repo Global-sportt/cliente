@@ -206,6 +206,49 @@ export function recaudoSummary(bookings: readonly Booking[]): RecaudoSummary {
   return summary;
 }
 
+/** Totales a partir del ledger exportado (misma instantánea que las filas). */
+export function recaudoSummaryFromLedger(
+  entries: readonly PaymentLedgerEntry[],
+): RecaudoSummary {
+  const summary: RecaudoSummary = {
+    total: 0,
+    revenueCount: 0,
+    cash: 0,
+    cashCount: 0,
+    transfer: 0,
+    transferCount: 0,
+    card: 0,
+    cardCount: 0,
+    cancelled: 0,
+    cancelledCount: 0,
+  };
+
+  for (const entry of entries) {
+    const amount = Number(entry.totalMinor) / 100;
+    if (entry.status === 'cancelled') {
+      summary.cancelled += amount;
+      summary.cancelledCount += 1;
+      continue;
+    }
+    if (!REVENUE_STATUSES.has(entry.status)) continue;
+
+    summary.total += amount;
+    summary.revenueCount += 1;
+    if (entry.paymentMethod === 'cash') {
+      summary.cash += amount;
+      summary.cashCount += 1;
+    } else if (entry.paymentMethod === 'transfer') {
+      summary.transfer += amount;
+      summary.transferCount += 1;
+    } else {
+      summary.card += amount;
+      summary.cardCount += 1;
+    }
+  }
+
+  return summary;
+}
+
 /** Genera y descarga el .xlsx en el navegador; la librería se carga al hacer clic. */
 export async function downloadMovementsXlsx(
   rows: readonly MovementRow[],

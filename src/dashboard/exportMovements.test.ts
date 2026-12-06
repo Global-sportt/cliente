@@ -8,6 +8,7 @@ import {
   movementRows,
   movementRowsFromLedger,
   recaudoSummary,
+  recaudoSummaryFromLedger,
 } from './exportMovements';
 
 const { writeXlsxFile, toFile } = vi.hoisted(() => {
@@ -64,6 +65,43 @@ function booking(overrides: Partial<Booking>): Booking {
     ...overrides,
   } as Booking;
 }
+
+describe('recaudoSummaryFromLedger', () => {
+  it('suma cobrado y canceladas de las filas exportadas', () => {
+    const summary = recaudoSummaryFromLedger([
+      {
+        bookingId: 'b1',
+        publicCode: 'BK1',
+        espacio: { id: 's1', name: 'Cancha' },
+        jugador: { id: 'u1', displayName: 'Ana' },
+        startsAt: '2026-11-10T15:00:00.000Z',
+        endsAt: '2026-11-10T16:00:00.000Z',
+        status: 'confirmed',
+        paymentMethod: 'cash',
+        totalMinor: '10000',
+        currency: 'COP',
+        cancelledAt: null,
+      },
+      {
+        bookingId: 'b2',
+        publicCode: 'BK2',
+        espacio: { id: 's1', name: 'Cancha' },
+        jugador: { id: 'u2', displayName: null },
+        startsAt: '2026-11-11T15:00:00.000Z',
+        endsAt: '2026-11-11T16:00:00.000Z',
+        status: 'cancelled',
+        paymentMethod: 'cash',
+        totalMinor: '5000',
+        currency: 'COP',
+        cancelledAt: '2026-11-09T12:00:00.000Z',
+      },
+    ]);
+    expect(summary.total).toBe(100);
+    expect(summary.revenueCount).toBe(1);
+    expect(summary.cancelled).toBe(50);
+    expect(summary.cancelledCount).toBe(1);
+  });
+});
 
 describe('movementRowsFromLedger', () => {
   it('mapea una fila del ledger con hora local', () => {
