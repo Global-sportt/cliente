@@ -168,14 +168,39 @@ describe('movementRows', () => {
     expect(filterMovements(rows, { date: '2026-12-07' })).toEqual([]);
   });
 
-  it('genera el Excel de movimientos con sus 9 columnas', async () => {
+  it('genera el Excel de movimientos con la primera fila exportada', async () => {
     const rows = movementRows([booking({})], courts, customers, 'America/Bogota');
 
     await downloadMovementsXlsx(rows, 'movimientos.xlsx');
 
     expect(toFile).toHaveBeenCalledWith('movimientos.xlsx');
-    const options = writeXlsxFile.mock.calls.at(-1)?.[1] as { columns: unknown[] };
+    const options = writeXlsxFile.mock.calls.at(-1)?.[1] as {
+      columns: Array<{ header: string; cell: (row: unknown) => unknown }>;
+    };
     expect(options.columns).toHaveLength(9);
+    expect(options.columns.map((column) => column.cell(rows[0]))).toEqual([
+      '2026-12-05',
+      '18:30',
+      'Cancha Fútbol 5',
+      'Daniela Restrepo',
+      'Confirmada',
+      'Efectivo',
+      { value: 90000, type: Number, format: '#,##0' },
+      'COP',
+      'MCK-000001',
+    ]);
+  });
+
+  it('exporta centavos sin perder precisión (10050 → 100,50)', () => {
+    const rows = movementRows(
+      [booking({ totalMinor: '10050' })],
+      courts,
+      customers,
+      'America/Bogota',
+    );
+
+    expect(rows[0]?.amount).toBe(100.5);
+    expect(recaudoSummary([booking({ totalMinor: '10050' })]).total).toBe(100.5);
   });
 
   it('genera Recaudo con las hojas Movimientos y Resumen', async () => {
@@ -205,6 +230,15 @@ describe('movementRows', () => {
       'Estado',
     ]);
     expect(sheets[0]?.data).toHaveLength(3);
+    expect(sheets[0]?.data[1]).toEqual([
+      '2026-12-05',
+      'Cancha Fútbol 5',
+      '18:30 – 19:30',
+      'Daniela Restrepo',
+      { value: 90000, type: Number, format: '#,##0' },
+      'Efectivo',
+      'Confirmada',
+    ]);
     expect(sheets[1]?.data.map((row) => row[0])).toEqual([
       'Concepto',
       'Total recaudado',
@@ -212,6 +246,21 @@ describe('movementRows', () => {
       'Transferencia',
       'Tarjeta',
       'Canceladas',
+    ]);
+    expect(sheets[1]?.data[1]).toEqual([
+      'Total recaudado',
+      { value: 90000, type: Number, format: '#,##0' },
+      1,
+    ]);
+    expect(sheets[1]?.data[2]).toEqual([
+      'Efectivo',
+      { value: 90000, type: Number, format: '#,##0' },
+      1,
+    ]);
+    expect(sheets[1]?.data[5]).toEqual([
+      'Canceladas',
+      { value: 90000, type: Number, format: '#,##0' },
+      1,
     ]);
   });
 });
