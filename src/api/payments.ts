@@ -17,7 +17,7 @@ export interface PaymentsStatusGroup {
   total: PaymentMethodTotal;
 }
 
-/** Fila del ledger de pagos (`GET .../payments` y `movements` en recaudo). */
+/** Fila del ledger de pagos (`movements` en `GET .../payments/recaudo`). */
 export interface PaymentLedgerEntry {
   bookingId: string;
   publicCode: string;
@@ -43,6 +43,8 @@ export interface ListPaymentsQuery extends PaymentsPeriodQuery {
   spaceId?: string;
   limit?: number;
   cursor?: string;
+  /** Pide el objeto `summary` en la respuesta de recaudo (sustituye GET .../summary). */
+  includeSummary?: boolean;
 }
 
 export interface PaginatedPaymentLedger {
@@ -61,6 +63,7 @@ export interface PaymentsRecaudoResponse {
   movements: PaymentLedgerEntry[];
   nextCursor: string | null;
   hasMore: boolean;
+  summary?: PaymentsSummary;
 }
 
 export interface PaymentsSummary {
@@ -95,30 +98,45 @@ function paymentsQueryParams(
     spaceId: query.spaceId,
     limit: query.limit != null ? String(query.limit) : undefined,
     cursor: query.cursor,
+    includeSummary: query.includeSummary ? 'true' : undefined,
   };
 }
 
 const paymentsBase = (establishmentId: string) =>
   `/establishments/${encodeURIComponent(establishmentId)}/payments`;
 
-/** Listado del ledger (`get_establishment_payment_movements`, solo filas). */
-export function fetchPaymentsList(
+/**
+ * @deprecated Preferir {@link fetchPaymentsRecaudo}. Alias de `GET .../payments`.
+ */
+export async function fetchPaymentsList(
   establishmentId: string,
   query: ListPaymentsQuery = {},
 ): Promise<PaginatedPaymentLedger> {
-  return request<PaginatedPaymentLedger>(paymentsBase(establishmentId), {
-    params: paymentsQueryParams(query),
-  });
+  const recaudo = await fetchPaymentsRecaudo(establishmentId, query);
+  return {
+    items: recaudo.movements,
+    nextCursor: recaudo.nextCursor,
+    hasMore: recaudo.hasMore,
+  };
 }
 
-/** Resumen por estado y método en el rango local. */
-export function fetchPaymentsSummary(
+/**
+ * @deprecated Preferir `fetchPaymentsRecaudo(..., { includeSummary: true })`.
+ * Resumen por estado y método en el rango local.
+ */
+export async function fetchPaymentsSummary(
   establishmentId: string,
   query: PaymentsPeriodQuery = {},
 ): Promise<PaymentsSummary> {
-  return request<PaymentsSummary>(`${paymentsBase(establishmentId)}/summary`, {
-    params: { from: query.from, to: query.to },
+  const recaudo = await fetchPaymentsRecaudo(establishmentId, {
+    ...query,
+    includeSummary: true,
+    limit: 1,
   });
+  if (!recaudo.summary) {
+    throw new Error('La API no devolvió summary; usa includeSummary en recaudo.');
+  }
+  return recaudo.summary;
 }
 
 /**

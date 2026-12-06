@@ -54,12 +54,8 @@ describe('payments API', () => {
     vi.unstubAllGlobals();
   });
 
-  it('lista el ledger con filtros opcionales', async () => {
-    transport.setHandler(() => ({
-      status: 200,
-      data: { items: [], nextCursor: null, hasMore: false },
-    }));
-    await fetchPaymentsList('est-1', {
+  it('fetchPaymentsList delega a recaudo', async () => {
+    const page = await fetchPaymentsList('est-1', {
       from: '2026-11-01',
       to: '2026-11-28',
       status: 'confirmed',
@@ -67,7 +63,7 @@ describe('payments API', () => {
       spaceId: 'space-1',
     });
     const request = transport.requests.at(-1)!;
-    expect(request.url).toBe('/establishments/est-1/payments');
+    expect(request.url).toBe('/establishments/est-1/payments/recaudo');
     expect(request.params).toMatchObject({
       from: '2026-11-01',
       to: '2026-11-28',
@@ -75,14 +71,31 @@ describe('payments API', () => {
       paymentMethod: 'transfer',
       spaceId: 'space-1',
     });
+    expect(page.items).toHaveLength(1);
+    expect(page.hasMore).toBe(false);
   });
 
-  it('pide el resumen por rango', async () => {
-    transport.setHandler(() => ({ status: 200, data: { totalBookings: 0 } }));
-    await fetchPaymentsSummary('est-1', { from: '2026-11-01', to: '2026-11-28' });
+  it('fetchPaymentsSummary pide recaudo con includeSummary', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        ...recaudoPayload,
+        summary: { totalBookings: 3, from: '2026-11-01', to: '2026-11-28' },
+      },
+    }));
+    const summary = await fetchPaymentsSummary('est-1', {
+      from: '2026-11-01',
+      to: '2026-11-28',
+    });
     const request = transport.requests.at(-1)!;
-    expect(request.url).toBe('/establishments/est-1/payments/summary');
-    expect(request.params).toEqual({ from: '2026-11-01', to: '2026-11-28' });
+    expect(request.url).toBe('/establishments/est-1/payments/recaudo');
+    expect(request.params).toMatchObject({
+      from: '2026-11-01',
+      to: '2026-11-28',
+      includeSummary: 'true',
+      limit: '1',
+    });
+    expect(summary.totalBookings).toBe(3);
   });
 
   it('GET recaudo pasa por el cliente real y devuelve la respuesta', async () => {

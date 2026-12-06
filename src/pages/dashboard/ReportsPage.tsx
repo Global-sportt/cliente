@@ -1,4 +1,8 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  fetchAllRecaudoMovements,
+  paymentKeys,
+} from '../../api/payments';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiMessage } from '../../api/establishments';
@@ -31,8 +35,10 @@ import {
   downloadMovementsXlsx,
   filterMovements,
   movementRows,
+  movementRowsFromLedger,
   type MovementRow,
 } from '../../dashboard/exportMovements';
+import { monthStart } from '../../dashboard/venueTime';
 import { paginate } from '../../dashboard/pagination';
 import { formatCount, formatMinor, type ChartRange, type ChartPoint } from '../../dashboard/model';
 import { promoCodeUrlForClient } from '../../dashboard/promoCodeNavigation';
@@ -78,19 +84,48 @@ export function ReportsPage() {
     [customers],
   );
 
-  const movements = useMemo(
-    () =>
-      data.timeZone && data.bookings.data
-        ? movementRows(data.bookings.data, data.courts, customers, data.timeZone)
-        : [],
-    [data.timeZone, data.bookings.data, data.courts, customers],
-  );
+  const movementsPeriod = useMemo(() => {
+    if (!data.today || !data.timeZone) return null;
+    return { from: monthStart(data.today), to: data.today };
+  }, [data.today, data.timeZone]);
+
+  const ledgerMovementsQuery = useQuery({
+    queryKey: paymentKeys.recaudo(data.establishmentId ?? 'none', {
+      ...movementsPeriod,
+      limit: 100,
+    }),
+    queryFn: () =>
+      fetchAllRecaudoMovements(data.establishmentId!, movementsPeriod!),
+    enabled: Boolean(
+      data.establishmentId && movementsPeriod && canViewRecaudo,
+    ),
+  });
+
+  const movements = useMemo(() => {
+    if (!data.timeZone) return [];
+    if (canViewRecaudo && ledgerMovementsQuery.data) {
+      return movementRowsFromLedger(ledgerMovementsQuery.data, data.timeZone);
+    }
+    if (data.bookings.data) {
+      return movementRows(data.bookings.data, data.courts, customers, data.timeZone);
+    }
+    return [];
+  }, [
+    canViewRecaudo,
+    data.timeZone,
+    ledgerMovementsQuery.data,
+    data.bookings.data,
+    data.courts,
+    customers,
+  ]);
 
   const referencesReady =
     data.customers.isSuccess && !data.customers.isFetching && data.courtsStatus === 'ready';
-  // No exportar con una lista de reservas que viene de caché tras un refetch fallido.
-  const exportReady =
-    referencesReady && data.bookings.isSuccess && !data.bookings.isFetching;
+  const exportReady = canViewRecaudo
+    ? referencesReady &&
+      ledgerMovementsQuery.isSuccess &&
+      !ledgerMovementsQuery.isFetching
+    : referencesReady && data.bookings.isSuccess && !data.bookings.isFetching;
 
   const memberById = useMemo(
     () => new Map((data.memberships.data ?? []).map((member) => [member.userId, member])),
