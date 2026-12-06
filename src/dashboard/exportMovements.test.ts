@@ -1,7 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Booking, EstablishmentCustomer } from '../api/venue';
 import type { CourtItem } from './model';
-import { filterMovements, movementRows, recaudoSummary } from './exportMovements';
+import {
+  downloadMovementsXlsx,
+  downloadRecaudoXlsx,
+  filterMovements,
+  movementRows,
+  recaudoSummary,
+} from './exportMovements';
+
+const { writeXlsxFile, toFile } = vi.hoisted(() => {
+  const toFile = vi.fn().mockResolvedValue(undefined);
+  const writeXlsxFile = vi.fn((..._args: unknown[]) => ({ toFile, toBlob: vi.fn() }));
+  return { writeXlsxFile, toFile };
+});
+
+vi.mock('write-excel-file/browser', () => ({ default: writeXlsxFile }));
+
+beforeEach(() => {
+  writeXlsxFile.mockClear();
+  toFile.mockClear();
+});
 
 const courts = [
   {
@@ -147,5 +166,52 @@ describe('movementRows', () => {
   it('devuelve vacío si la fecha no tiene movimientos', () => {
     const rows = movementRows([booking({})], courts, customers, 'America/Bogota');
     expect(filterMovements(rows, { date: '2026-12-07' })).toEqual([]);
+  });
+
+  it('genera el Excel de movimientos con sus 9 columnas', async () => {
+    const rows = movementRows([booking({})], courts, customers, 'America/Bogota');
+
+    await downloadMovementsXlsx(rows, 'movimientos.xlsx');
+
+    expect(toFile).toHaveBeenCalledWith('movimientos.xlsx');
+    const options = writeXlsxFile.mock.calls.at(-1)?.[1] as { columns: unknown[] };
+    expect(options.columns).toHaveLength(9);
+  });
+
+  it('genera Recaudo con las hojas Movimientos y Resumen', async () => {
+    const rows = movementRows(
+      [booking({}), booking({ id: 'b-2', publicCode: 'MCK-2' })],
+      courts,
+      customers,
+      'America/Bogota',
+    );
+    const summary = recaudoSummary([booking({}), booking({ status: 'cancelled' })]);
+
+    await downloadRecaudoXlsx(rows, summary, 'recaudo-club-2026-12-01-2026-12-05.xlsx');
+
+    expect(toFile).toHaveBeenCalledWith('recaudo-club-2026-12-01-2026-12-05.xlsx');
+    const sheets = writeXlsxFile.mock.calls.at(-1)?.[0] as Array<{
+      sheet: string;
+      data: unknown[][];
+    }>;
+    expect(sheets.map((sheet) => sheet.sheet)).toEqual(['Movimientos', 'Resumen']);
+    expect(sheets[0]?.data[0]).toEqual([
+      'Fecha',
+      'Cancha',
+      'Horario',
+      'Cliente',
+      'Valor',
+      'Pago',
+      'Estado',
+    ]);
+    expect(sheets[0]?.data).toHaveLength(3);
+    expect(sheets[1]?.data.map((row) => row[0])).toEqual([
+      'Concepto',
+      'Total recaudado',
+      'Efectivo',
+      'Transferencia',
+      'Tarjeta',
+      'Canceladas',
+    ]);
   });
 });
