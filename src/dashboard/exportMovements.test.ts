@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PaymentLedgerEntry } from '../api/payments';
 import type { Booking, EstablishmentCustomer } from '../api/venue';
 import type { CourtItem } from './model';
 import {
@@ -44,6 +45,23 @@ const customers = [
     lastBookingAt: '2026-12-05T18:00:00.000Z',
   },
 ] as EstablishmentCustomer[];
+
+function ledgerEntry(
+  overrides: Partial<PaymentLedgerEntry> &
+    Pick<PaymentLedgerEntry, 'status' | 'paymentMethod' | 'totalMinor'>,
+): PaymentLedgerEntry {
+  return {
+    bookingId: 'b1',
+    publicCode: 'BK1',
+    espacio: { id: 's1', name: 'Cancha' },
+    jugador: { id: 'u1', displayName: 'Ana' },
+    startsAt: '2026-11-10T15:00:00.000Z',
+    endsAt: '2026-11-10T16:00:00.000Z',
+    currency: 'COP',
+    cancelledAt: null,
+    ...overrides,
+  };
+}
 
 function booking(overrides: Partial<Booking>): Booking {
   return {
@@ -100,6 +118,54 @@ describe('recaudoSummaryFromLedger', () => {
     expect(summary.revenueCount).toBe(1);
     expect(summary.cancelled).toBe(50);
     expect(summary.cancelledCount).toBe(1);
+  });
+
+  it('desglosa recaudo por método e ignora pending y expired', () => {
+    const summary = recaudoSummaryFromLedger([
+      ledgerEntry({
+        bookingId: 'cash-1',
+        status: 'confirmed',
+        paymentMethod: 'cash',
+        totalMinor: '10000',
+      }),
+      ledgerEntry({
+        bookingId: 'xfer-1',
+        status: 'completed',
+        paymentMethod: 'transfer',
+        totalMinor: '20000',
+      }),
+      ledgerEntry({
+        bookingId: 'card-1',
+        status: 'checked_in',
+        paymentMethod: 'card',
+        totalMinor: '30000',
+      }),
+      ledgerEntry({
+        bookingId: 'pend-1',
+        status: 'pending_payment',
+        paymentMethod: 'cash',
+        totalMinor: '999900',
+      }),
+      ledgerEntry({
+        bookingId: 'exp-1',
+        status: 'expired',
+        paymentMethod: 'transfer',
+        totalMinor: '888800',
+      }),
+    ]);
+
+    expect(summary).toMatchObject({
+      total: 600,
+      revenueCount: 3,
+      cash: 100,
+      cashCount: 1,
+      transfer: 200,
+      transferCount: 1,
+      card: 300,
+      cardCount: 1,
+      cancelled: 0,
+      cancelledCount: 0,
+    });
   });
 });
 

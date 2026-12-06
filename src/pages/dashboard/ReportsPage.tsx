@@ -54,6 +54,7 @@ export function ReportsPage() {
   const toast = useToast();
   const [exporting, setExporting] = useState(false);
   const [movementsView, setMovementsView] = useState<string | null>(null);
+  const [ledgerRequested, setLedgerRequested] = useState(false);
   const month = data.timeZone && data.today && data.bookings.data
     ? monthSummary(data.bookings.data, data.timeZone, data.today)
     : null;
@@ -97,14 +98,20 @@ export function ReportsPage() {
     queryFn: () =>
       fetchAllRecaudoMovements(data.establishmentId!, movementsPeriod!),
     enabled: Boolean(
-      data.establishmentId && movementsPeriod && canViewRecaudo,
+      data.establishmentId &&
+        movementsPeriod &&
+        canViewRecaudo &&
+        ledgerRequested,
     ),
   });
 
   const movements = useMemo(() => {
     if (!data.timeZone) return [];
-    if (canViewRecaudo && ledgerMovementsQuery.data) {
-      return movementRowsFromLedger(ledgerMovementsQuery.data, data.timeZone);
+    if (canViewRecaudo) {
+      if (ledgerMovementsQuery.data) {
+        return movementRowsFromLedger(ledgerMovementsQuery.data, data.timeZone);
+      }
+      return [];
     }
     if (data.bookings.data) {
       return movementRows(data.bookings.data, data.courts, customers, data.timeZone);
@@ -119,11 +126,20 @@ export function ReportsPage() {
     customers,
   ]);
 
+  const ledgerMovementsBusy =
+    canViewRecaudo && ledgerRequested && ledgerMovementsQuery.isPending;
+  const ledgerMovementsError =
+    canViewRecaudo && ledgerRequested && ledgerMovementsQuery.isError;
+
   const referencesReady =
     data.customers.isSuccess && !data.customers.isFetching && data.courtsStatus === 'ready';
   const exportReady = canViewRecaudo
     ? ledgerMovementsQuery.isSuccess && !ledgerMovementsQuery.isFetching
     : referencesReady && data.bookings.isSuccess && !data.bookings.isFetching;
+
+  function requestLedgerMovements(): void {
+    if (canViewRecaudo) setLedgerRequested(true);
+  }
 
   const memberById = useMemo(
     () => new Map((data.memberships.data ?? []).map((member) => [member.userId, member])),
@@ -138,7 +154,8 @@ export function ReportsPage() {
   }
 
   async function exportRows(rows: readonly MovementRow[], suffix = '') {
-    if (!rows.length || !exportReady) return;
+    if (!rows.length) return;
+    if (!canViewRecaudo && !exportReady) return;
     setExporting(true);
     try {
       await downloadMovementsXlsx(rows, `movimientos-${suffix || data.today || 'sede'}.xlsx`);
@@ -154,6 +171,36 @@ export function ReportsPage() {
     } finally {
       setExporting(false);
     }
+  }
+
+  async function exportLedgerMovements(suffix = '') {
+    if (!data.establishmentId || !movementsPeriod || !data.timeZone) return;
+    requestLedgerMovements();
+    try {
+      const ledger = await queryClient.fetchQuery({
+        queryKey: paymentKeys.recaudo(data.establishmentId, {
+          ...movementsPeriod,
+          limit: 100,
+        }),
+        queryFn: () =>
+          fetchAllRecaudoMovements(data.establishmentId!, movementsPeriod!),
+      });
+      const rows = movementRowsFromLedger(ledger, data.timeZone);
+      await exportRows(rows, suffix);
+    } catch (error) {
+      toast.error({
+        title: 'No se pudo exportar',
+        message: error instanceof Error ? error.message : 'Intenta de nuevo.',
+      });
+    }
+  }
+
+  async function handleExportMovements(suffix = '') {
+    if (canViewRecaudo) {
+      await exportLedgerMovements(suffix);
+      return;
+    }
+    await exportRows(movements, suffix);
   }
 
   const dayAction = useMutation({
@@ -216,20 +263,40 @@ export function ReportsPage() {
           <h2 id="export-title">Movimientos</h2>
           <p>Descarga las reservas con fecha, cancha, cliente, estado y valor en un archivo Excel.</p>
         </div>
+        {ledgerMovementsBusy && (
+          <p className="dash-empty" role="status">
+            Cargando movimientos del recaudo…
+          </p>
+        )}
+        {ledgerMovementsError && (
+          <p className="dash-empty">{apiMessage(ledgerMovementsQuery.error)}</p>
+        )}
         <div className="dash-export-actions">
           <button
             type="button"
             className="button button-ghost"
-            onClick={() => setMovementsView('all')}
-            disabled={!movements.length}
+            onClick={() => {
+              requestLedgerMovements();
+              setMovementsView('all');
+            }}
+            disabled={
+              canViewRecaudo
+                ? ledgerMovementsBusy
+                : !movements.length
+            }
           >
             Ver en pantalla
           </button>
           <button
             type="button"
             className="button button-primary"
-            onClick={() => void exportRows(movements)}
-            disabled={!movements.length || exporting || !exportReady}
+            onClick={() => void handleExportMovements()}
+            disabled={
+              exporting ||
+              (canViewRecaudo
+                ? ledgerMovementsBusy
+                : !movements.length || !exportReady)
+            }
           >
             <DownloadGlyph />
             {exporting ? 'Generando…' : 'Exportar Excel'}
@@ -266,7 +333,10 @@ export function ReportsPage() {
                     className="content-icon-btn"
                     aria-label={`Ver movimientos del ${item.date}`}
                     title="Ver movimientos"
-                    onClick={() => setMovementsView(item.date)}
+                    onClick={() => {
+                      requestLedgerMovements();
+                      setMovementsView(item.date);
+                    }}
                   >
                     <EyeGlyph />
                   </button>
@@ -316,7 +386,9 @@ export function ReportsPage() {
         rows={movements}
         initialDate={movementsView && movementsView !== 'all' ? movementsView : ''}
         closeTotalMinor={drillClose?.totalMinor ?? null}
-        referencesReady={exportReady}
+        referencesReady={
+          canViewRecaudo ? !ledgerMovementsBusy && exportReady : exportReady
+        }
         exporting={exporting}
         onClose={() => setMovementsView(null)}
         onExport={(rows, date) => void exportRows(rows, date)}
@@ -437,7 +509,11 @@ function MovementsDialog({
             </p>
           )}
           {filtered.length === 0 ? (
-            <p className="dash-empty">No hay movimientos con esos filtros.</p>
+            <p className="dash-empty">
+              {!referencesReady
+                ? 'Cargando movimientos del recaudo…'
+                : 'No hay movimientos con esos filtros.'}
+            </p>
           ) : (
             <div className="content-table-wrap movements-table">
               <table className="content-table">
