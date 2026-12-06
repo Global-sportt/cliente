@@ -105,6 +105,28 @@ describe('códigos', () => {
     expect(created.clientName).toBe('Carlos Pérez');
     expect(created.deliveredAt).toBeTruthy();
   });
+
+  it('conserva un cliente de API aunque no esté en MOCK_CLIENTS', () => {
+    const created = createPromoCode({
+      establishmentId: VENUE,
+      code: 'APIVIP',
+      discountType: 'percent',
+      discountValue: 15,
+      expiresAt: shiftDay(todayKey(), 10),
+      maxRedemptions: 5,
+      onePerUser: true,
+      association: 'client',
+      promotionId: '',
+      clientId: 'uuid-from-api',
+      clientName: 'Ana API',
+      clientEmail: 'ana@api.com',
+    });
+
+    expect(created.clientId).toBe('uuid-from-api');
+    expect(created.clientName).toBe('Ana API');
+    expect(created.clientEmail).toBe('ana@api.com');
+    expect(created.deliveredAt).toBeTruthy();
+  });
 });
 
 describe('reclamo', () => {

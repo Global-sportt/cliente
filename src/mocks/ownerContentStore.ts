@@ -501,14 +501,23 @@ export interface PromoCodeInput extends Omit<PromoCodeDraft, 'discountValue' | '
   discountValue: number;
   maxRedemptions: number;
   association: 'promotion' | 'client' | 'none';
+  /** Cliente de API u otro origen ajeno a MOCK_CLIENTS. */
+  clientName?: string;
+  clientEmail?: string;
 }
 
 export function createPromoCode(input: PromoCodeInput): PromoCode {
   load();
-  const client =
-    input.association === 'client'
-      ? MOCK_CLIENTS.find((item) => item.id === input.clientId) ?? null
+  const clientId =
+    input.association === 'client' ? input.clientId?.trim() || null : null;
+  const mockClient =
+    clientId !== null
+      ? MOCK_CLIENTS.find((item) => item.id === clientId) ?? null
       : null;
+  const clientName =
+    mockClient?.name ?? input.clientName?.trim() ?? null;
+  const clientEmail =
+    mockClient?.email ?? input.clientEmail?.trim() ?? null;
 
   const item: PromoCode = {
     id: `code:${crypto.randomUUID()}`,
@@ -521,13 +530,13 @@ export function createPromoCode(input: PromoCodeInput): PromoCode {
     onePerUser: input.onePerUser,
     promotionId:
       input.association === 'promotion' ? input.promotionId || null : null,
-    clientId: client?.id ?? null,
-    clientName: client?.name ?? null,
-    clientEmail: client?.email ?? null,
+    clientId,
+    clientName,
+    clientEmail,
     status: 'active',
     redeemedBy: [],
     // Demo: se marca como entregado, pero no se envía correo ni push real.
-    deliveredAt: client ? nowIso() : null,
+    deliveredAt: clientId ? nowIso() : null,
     createdAt: nowIso(),
   };
 

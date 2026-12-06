@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,32 +22,42 @@ vi.mock('../../dashboard/useVenueContext', () => ({
     today: '2026-12-05',
   }),
 }));
-vi.mock('../../api/customers', () => ({
-  customerKeys: { list: (id: string) => ['customers', id] as const },
-  fetchEstablishmentCustomers: vi.fn().mockResolvedValue([]),
-}));
+import { installTransport } from '../../api/testTransport';
+import { listPromoCodes, resetOwnerContent } from '../../mocks/ownerContentStore';
 
-import { resetOwnerContent } from '../../mocks/ownerContentStore';
+let transport: ReturnType<typeof installTransport>;
 import { CodigosPage } from './CodigosPage';
 import { NoticiasPage } from './NoticiasPage';
 import { PromocionesPage } from './PromocionesPage';
 
-function renderWithRouter(ui: ReactElement) {
+function renderWithRouter(
+  ui: ReactElement,
+  options?: { initialEntries?: string[] },
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={options?.initialEntries}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
 describe('pantallas de contenido del dueño', () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    transport?.restore();
+    cleanup();
+  });
 
   beforeEach(() => {
     resetOwnerContent();
     toast.success.mockReset();
     toast.error.mockReset();
+    transport = installTransport((config) => {
+      if (config.url?.includes('/customers')) {
+        return { status: 200, data: [] };
+      }
+      return { status: 200, data: null };
+    });
   });
 
   it('noticias lista la siembra y publica una nueva', async () => {
@@ -101,5 +111,48 @@ describe('pantallas de contenido del dueño', () => {
 
     expect(await screen.findByText('Selecciona la promoción.')).toBeTruthy();
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('preselecciona un cliente desde clientId y persiste sus datos al crear', async () => {
+    transport.setHandler((config) => {
+      if (config.url?.includes('/customers')) {
+        return {
+          status: 200,
+          data: [
+            {
+              id: 'api-client-99',
+              displayName: 'Ana API',
+              email: 'ana@api.com',
+              bookingsCount: 2,
+              lastBookingAt: '2026-12-01T10:00:00.000Z',
+            },
+          ],
+        };
+      }
+      return { status: 200, data: null };
+    });
+
+    renderWithRouter(<CodigosPage />, {
+      initialEntries: ['/?clientId=api-client-99'],
+    });
+
+    await screen.findByText('DIELUZ20');
+
+    const clientSelect = screen.getByLabelText(/Seleccionar cliente/i);
+    await waitFor(() => {
+      expect((clientSelect as HTMLSelectElement).value).toBe('api-client-99');
+    });
+
+    fireEvent.change(screen.getByLabelText(/Código promocional/), {
+      target: { value: 'APICLIENT' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear código promocional' }));
+
+    expect(await screen.findByText('APICLIENT')).toBeTruthy();
+    const created = listPromoCodes('est-1').find((code) => code.code === 'APICLIENT');
+    expect(created?.clientId).toBe('api-client-99');
+    expect(created?.clientName).toBe('Ana API');
+    expect(created?.clientEmail).toBe('ana@api.com');
+    expect(toast.success).toHaveBeenCalled();
   });
 });

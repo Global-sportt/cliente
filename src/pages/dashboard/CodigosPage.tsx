@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { customerKeys, fetchEstablishmentCustomers } from '../../api/customers';
 import { shouldRetry } from '../../api/client';
@@ -96,33 +96,46 @@ export function CodigosPage() {
           }));
 
     const clientId = searchParams.get('clientId')?.trim() ?? '';
-    const assignClient = navState?.assignClient;
-    if (
-      clientId &&
-      assignClient?.id === clientId &&
-      !base.some((item) => item.id === clientId)
-    ) {
-      return [...base, assignClient];
+    const assignClient = navState?.assignClient ?? null;
+    if (clientId && !base.some((item) => item.id === clientId)) {
+      const extra =
+        assignClient?.id === clientId
+          ? assignClient
+          : {
+              id: clientId,
+              name:
+                clientId.length > 12
+                  ? `Cliente ${clientId.slice(0, 8)}…`
+                  : `Cliente ${clientId}`,
+              email: '',
+            };
+      return [...base, extra];
     }
     return base;
   }, [customersQuery.data, navState?.assignClient, searchParams]);
 
   const [draft, setDraft] = useState<PromoCodeDraft>(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});
+  const appliedUrlClientIdRef = useRef<string | null>(null);
+  const userPickedClientRef = useRef(false);
 
   useEffect(() => {
     setDraft(emptyDraft());
     setErrors({});
+    appliedUrlClientIdRef.current = null;
+    userPickedClientRef.current = false;
   }, [data.establishmentId]);
 
   useEffect(() => {
     const clientId = searchParams.get('clientId')?.trim() ?? '';
-    if (!clientId) return;
+    if (!clientId || userPickedClientRef.current) return;
+    if (appliedUrlClientIdRef.current === clientId) return;
 
     const assignClient = navState?.assignClient ?? null;
     const preselected = resolvePreselectedClient(clientId, assignClient, clientOptions);
     if (!preselected) return;
 
+    appliedUrlClientIdRef.current = clientId;
     setDraft((current) => ({
       ...current,
       association: 'client',
@@ -162,6 +175,8 @@ export function CodigosPage() {
       association: draft.association,
       promotionId: draft.promotionId,
       clientId: draft.clientId,
+      clientName: client?.name,
+      clientEmail: client?.email,
     });
 
     toast.success({
@@ -454,7 +469,10 @@ export function CodigosPage() {
                       aria-describedby={
                         errors.clientId ? 'code-client-error' : undefined
                       }
-                      onChange={(event) => set('clientId', event.target.value)}
+                      onChange={(event) => {
+                        userPickedClientRef.current = true;
+                        set('clientId', event.target.value);
+                      }}
                     >
                       <option value="">Selecciona un cliente</option>
                       {clientOptions.map((client) => (

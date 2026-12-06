@@ -90,13 +90,24 @@ export function CollectionsPage() {
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
 
   const recaudo = useEstablishmentRecaudo(establishmentId, range);
-  const { view, from, to, rangeInvalid, establishmentQuery } = recaudo;
+  const {
+    view,
+    from,
+    to,
+    rangeInvalid,
+    establishmentQuery,
+    isInitialPending,
+    isRecaudoLoading,
+    isRecaudoFetching,
+  } = recaudo;
 
   const activeMemberships = access.memberships.filter(
     (membership) => membership.status === 'active',
   );
 
-  if (recaudo.isPending) {
+  const totalsPending = isRecaudoLoading;
+
+  if (isInitialPending) {
     return <FullPageLoader label="Cargando el recaudo…" />;
   }
 
@@ -208,41 +219,96 @@ export function CollectionsPage() {
           )}
         </section>
 
-        <section className="report-summary" aria-label="Totales por tipo de pago">
+        <section
+          className="report-summary"
+          aria-label="Totales por tipo de pago"
+          aria-busy={totalsPending || isRecaudoFetching || undefined}
+        >
+          {isRecaudoFetching && !totalsPending ? (
+            <p className="filter-warning">Actualizando totales…</p>
+          ) : null}
           <article className="report-card report-card-total">
             <p className="eyebrow">Total recaudado</p>
-            <strong>{formatMoney(view.collectedMinor, currency)}</strong>
-            <span>{view.collectedCount} reservas que suman</span>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(view.collectedMinor, currency)}
+            </strong>
+            <span>
+              {totalsPending
+                ? 'Calculando…'
+                : `${view.collectedCount} reservas que suman`}
+            </span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Efectivo</p>
-            <strong>{formatMoney(totals.cash.totalMinor, currency)}</strong>
-            <span>{totals.cash.count} reservas</span>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(totals.cash.totalMinor, currency)}
+            </strong>
+            <span>
+              {totalsPending ? '—' : `${totals.cash.count} reservas`}
+            </span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Transferencia</p>
-            <strong>{formatMoney(totals.transfer.totalMinor, currency)}</strong>
-            <span>{totals.transfer.count} reservas</span>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(totals.transfer.totalMinor, currency)}
+            </strong>
+            <span>
+              {totalsPending ? '—' : `${totals.transfer.count} reservas`}
+            </span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Tarjeta</p>
-            <strong>{formatMoney(totals.card.totalMinor, currency)}</strong>
-            <span>{totals.card.count} reservas</span>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(totals.card.totalMinor, currency)}
+            </strong>
+            <span>
+              {totalsPending ? '—' : `${totals.card.count} reservas`}
+            </span>
           </article>
           <article className="report-card report-card-muted">
             <p className="eyebrow">Canceladas</p>
-            <strong>{formatMoney(view.cancelledMinor, currency)}</strong>
-            <span>{view.cancelledCount} reservas no suman</span>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(view.cancelledMinor, currency)}
+            </strong>
+            <span>
+              {totalsPending
+                ? '—'
+                : `${view.cancelledCount} reservas no suman`}
+            </span>
           </article>
         </section>
 
-        <section className="panel" aria-labelledby="bookings-title">
+        <section
+          className="panel"
+          aria-labelledby="bookings-title"
+          aria-busy={totalsPending || isRecaudoFetching || undefined}
+        >
           <div className="panel-heading">
             <h2 id="bookings-title">Reservas del periodo</h2>
-            <span className="pill pill-muted">{view.movements.length}</span>
+            <span className="pill pill-muted">
+              {totalsPending ? '…' : view.movements.length}
+            </span>
           </div>
 
-          {view.movements.length === 0 ? (
+          {isRecaudoFetching && !totalsPending ? (
+            <p className="filter-warning">Actualizando listado…</p>
+          ) : null}
+
+          {totalsPending ? (
+            <div className="empty-state-inline">
+              <p>Cargando reservas del periodo…</p>
+            </div>
+          ) : view.movements.length === 0 ? (
             <div className="empty-state-inline">
               <p>No hay reservas en el rango seleccionado.</p>
               <Link
