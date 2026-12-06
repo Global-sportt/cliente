@@ -1,0 +1,354 @@
+/** @vitest-environment jsdom */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Booking, EstablishmentCustomer, PaymentMethod } from '../../api/venue';
+
+const api = vi.hoisted(() => ({
+  createTenantBooking: vi.fn(),
+  updateBookingStatus: vi.fn(),
+  fetchSpaceAvailability: vi.fn(),
+  data: {} as Record<string, unknown>,
+}));
+
+vi.mock('../../api/venue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/venue')>();
+  return {
+    ...actual,
+    createTenantBooking: api.createTenantBooking,
+    updateBookingStatus: api.updateBookingStatus,
+  };
+});
+
+vi.mock('../../api/establishments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/establishments')>();
+  return { ...actual, fetchSpaceAvailability: api.fetchSpaceAvailability };
+});
+
+vi.mock('../../dashboard/useVenueContext', () => ({
+  useVenueContext: () => ({ venues: [], establishmentId: 'est-1' }),
+}));
+
+vi.mock('../../dashboard/useVenueData', () => ({
+  useVenueData: () => api.data,
+}));
+
+import { ToastProvider } from '../../components/ToastProvider';
+import { ApiError } from '../../api/client';
+import { ReservationsPage } from './ReservationsPage';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+function booking(
+  index: number,
+  status: Booking['status'],
+  paymentMethod: PaymentMethod = 'cash',
+  playerId = 'player-1',
+): Booking {
+  const day = String(5 + (index % 2)).padStart(2, '0');
+  const hour = String(10 + index).padStart(2, '0');
+  return {
+    id: `bk-${index}`,
+    publicCode: `R-${index}`,
+    establishmentId: 'est-1',
+    spaceId: 'c1',
+    playerId,
+    createdByUserId: 'user-1',
+    startsAt: `2026-12-${day}T${hour}:00:00.000Z`,
+    endsAt: `2026-12-${day}T${hour}:30:00.000Z`,
+    status,
+    paymentMethod,
+    totalMinor: '4500000',
+    currency: 'COP',
+    expiresAt: null,
+    createdAt: '2026-12-01T12:00:00.000Z',
+    updatedAt: '2026-12-01T12:00:00.000Z',
+  };
+}
+
+const bookings: Booking[] = [
+  ...Array.from({ length: 8 }, (_, index) =>
+    booking(index + 1, index === 0 ? 'pending_payment' : 'confirmed', 'cash', index === 0 ? 'player-2' : 'player-1'),
+  ),
+  booking(9, 'completed', 'card'),
+  booking(10, 'no_show', 'transfer'),
+  booking(11, 'cancelled'),
+];
+
+const customers: EstablishmentCustomer[] = [
+  {
+    id: 'player-1',
+    displayName: 'Ana Pérez',
+    email: 'ana@mock.test',
+    phone: '+57 300 123 4567',
+    bookingsCount: 3,
+    lastBookingAt: '2026-12-05T12:00:00.000Z',
+  },
+];
+
+const slots = [
+  {
+    startsAt: '2026-12-05T15:00:00.000Z',
+    endsAt: '2026-12-05T16:00:00.000Z',
+    priceMinor: '4500000',
+    currency: 'COP',
+    available: true,
+  },
+  {
+    startsAt: '2026-12-05T16:00:00.000Z',
+    endsAt: '2026-12-05T17:00:00.000Z',
+    priceMinor: '4500000',
+    currency: 'COP',
+    available: true,
+  },
+  {
+    startsAt: '2026-12-05T17:00:00.000Z',
+    endsAt: '2026-12-05T18:00:00.000Z',
+    priceMinor: '4500000',
+    currency: 'COP',
+    available: false,
+  },
+];
+
+const readyQuery = <T,>(data: T) => ({
+  data,
+  isPending: false,
+  isError: false,
+  isSuccess: true,
+  error: null,
+});
+
+function baseData(overrides: Record<string, unknown> = {}) {
+  return {
+    establishmentId: 'est-1',
+    today: '2026-12-05',
+    timeZone: 'America/Bogota',
+    currency: 'COP',
+    venues: [{ id: 'est-1', name: 'Sede Norte' }],
+    venue: { id: 'est-1', name: 'Sede Norte' },
+    courts: [
+      {
+        id: 'c1',
+        establishmentId: 'est-1',
+        name: 'Cancha Norte',
+        status: 'active',
+        image: 'cancha.jpg',
+        sport: 'padel',
+      },
+    ],
+    courtsStatus: 'ready',
+    courtCount: 1,
+    bookings: readyQuery(bookings),
+    customers: readyQuery(customers),
+    memberships: readyQuery([]),
+    pendingEstablishments: false,
+    ...overrides,
+  };
+}
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/panel/est-1/reservas']}>
+        <ToastProvider>
+          <ReservationsPage />
+        </ToastProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function courtSelect() {
+  return screen.getAllByRole('combobox')[0];
+}
+
+function customerSelect() {
+  return screen.getAllByRole('combobox')[1];
+}
+
+function pickSlot() {
+  const container = document.querySelector('.dash-slots') as HTMLElement;
+  fireEvent.click(within(container).getAllByRole('button')[0]);
+}
+
+async function waitForSlots() {
+  await waitFor(() => {
+    const container = document.querySelector('.dash-slots');
+    expect(within(container as HTMLElement).getAllByRole('button')).toHaveLength(2);
+  });
+}
+
+describe('ReservationsPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
+    api.data = baseData();
+    api.fetchSpaceAvailability.mockResolvedValue({
+      date: '2026-12-05',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      spaceId: 'c1',
+      slots,
+    });
+    api.createTenantBooking.mockImplementation(
+      (_id: string, input: Record<string, unknown>) =>
+        Promise.resolve({
+          ...booking(99, input.paymentMethod === 'card' ? 'pending_payment' : 'confirmed', input.paymentMethod as PaymentMethod),
+          spaceId: input.spaceId as string,
+          playerId: input.playerId as string,
+          startsAt: input.startsAt as string,
+          endsAt: input.endsAt as string,
+        }),
+    );
+    api.updateBookingStatus.mockImplementation(
+      (_id: string, bookingId: string, status: Booking['status']) =>
+        Promise.resolve({
+          ...bookings.find((item) => item.id === bookingId)!,
+          status,
+        }),
+    );
+  });
+
+  it('pagina las reservas agendadas y omite las canceladas', () => {
+    renderPage();
+
+    expect(screen.getByText('1–8 de 10')).toBeTruthy();
+    expect(screen.getByText('Página 1 de 2')).toBeTruthy();
+    expect(screen.queryByText('R-11')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+
+    expect(screen.getByText('9–10 de 10')).toBeTruthy();
+    const pageList = document.querySelector('.dash-bookings-page') as HTMLElement;
+    expect(within(pageList).getAllByRole('button')).toHaveLength(2);
+    expect(within(pageList).getByText('R-9')).toBeTruthy();
+    expect(within(pageList).getByText('R-7')).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Siguiente' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('abre el detalle y cambia el estado de una reserva pendiente', async () => {
+    renderPage();
+
+    fireEvent.click(screen.getByText('R-1').closest('button')!);
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Cancha Norte' })).toBeTruthy();
+    expect(within(dialog).getByText('Pendiente de pago')).toBeTruthy();
+    expect(within(dialog).getByText('$ 45.000')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmada' }));
+
+    await waitFor(() =>
+      expect(api.updateBookingStatus).toHaveBeenCalledWith('est-1', 'bk-1', 'confirmed'),
+    );
+    expect(await screen.findByText('La reserva R-1 cambió de estado.')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByText('Confirmada')).toBeTruthy();
+  });
+
+  it('crea una reserva en efectivo con cancha, cliente y franja libre', async () => {
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitFor(() => expect(api.fetchSpaceAvailability).toHaveBeenCalled());
+    await waitForSlots();
+
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    pickSlot();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
+
+    const [establishmentId, input] = api.createTenantBooking.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(establishmentId).toBe('est-1');
+    expect(input).toMatchObject({
+      spaceId: 'c1',
+      playerId: 'player-1',
+      paymentMethod: 'cash',
+      startsAt: '2026-12-05T15:00:00.000Z',
+      endsAt: '2026-12-05T16:00:00.000Z',
+    });
+    expect(await screen.findByText('La reserva fue agendada correctamente.')).toBeTruthy();
+  });
+
+  it('avisa cuando faltan cancha, jugador o franja', async () => {
+    renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+    expect(await screen.findByText('Selecciona una cancha.')).toBeTruthy();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+    expect(await screen.findByText('Selecciona al menos una franja libre.')).toBeTruthy();
+
+    await waitForSlots();
+    pickSlot();
+    fireEvent.change(customerSelect(), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+    expect(
+      await screen.findByText('Selecciona un cliente o escribe la cédula del jugador.'),
+    ).toBeTruthy();
+    expect(api.createTenantBooking).not.toHaveBeenCalled();
+  });
+
+  it('con tarjeta muestra los enlaces de pago de la reserva creada', async () => {
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitFor(() => expect(api.fetchSpaceAvailability).toHaveBeenCalled());
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Tarjeta/ }));
+    pickSlot();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    const links = await screen.findByRole('dialog', { name: /Enlaces de pago/ });
+    expect(
+      within(links).getByText(/El servidor envió el enlace al correo del jugador/),
+    ).toBeTruthy();
+    expect(within(links).getByText('ana@mock.test')).toBeTruthy();
+    expect(within(links).getByText('R-99')).toBeTruthy();
+
+    fireEvent.click(within(links).getByRole('button', { name: 'Entendido' }));
+
+    expect(await screen.findByText('Detalle de la reserva · R-99')).toBeTruthy();
+    expect(
+      within(screen.getByRole('dialog')).getByText('Pendiente de pago'),
+    ).toBeTruthy();
+  });
+
+  it('muestra el estado vacío y el error de carga', () => {
+    api.data = baseData({ bookings: readyQuery([]) });
+    renderPage();
+
+    expect(screen.getByText('Todavía no hay reservas en esta sede.')).toBeTruthy();
+
+    cleanup();
+    api.data = baseData({
+      bookings: {
+        data: undefined,
+        isPending: false,
+        isError: true,
+        isSuccess: false,
+        error: new ApiError(400, {
+          status: 400,
+          code: 'BAD_REQUEST',
+          message: 'sin conexión',
+        }),
+      },
+    });
+    renderPage();
+
+    expect(screen.getByText('sin conexión')).toBeTruthy();
+  });
+});
