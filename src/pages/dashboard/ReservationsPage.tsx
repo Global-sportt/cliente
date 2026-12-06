@@ -37,6 +37,7 @@ import {
   removeBookingById,
   upsertBookings,
 } from '../../dashboard/bookingList';
+import { paginate } from '../../dashboard/pagination';
 import { toBookingView, type BookingView } from '../../dashboard/bookingView';
 import { formatMinor, type SportKind } from '../../dashboard/model';
 import { useVenueData } from '../../dashboard/useVenueData';
@@ -52,6 +53,7 @@ import {
 import { formatReminderCooldownLabel } from '../../lib/paymentReminderCooldown';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAGE_SIZE = 8;
 
 export function ReservationsPage() {
   const data = useVenueData();
@@ -67,6 +69,7 @@ export function ReservationsPage() {
   const [createdCardPlayerEmail, setCreatedCardPlayerEmail] = useState<string | null>(null);
   const [createdCardServerEmail, setCreatedCardServerEmail] = useState(true);
   const [selected, setSelected] = useState<BookingView | null>(null);
+  const [listPage, setListPage] = useState(1);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
   const flowMock = paymentFlowMockEnabled();
 
@@ -166,6 +169,12 @@ export function ReservationsPage() {
     data.memberships.data,
     timeZone,
   ]);
+
+  const pagedViews = paginate(views, listPage, PAGE_SIZE);
+
+  useEffect(() => {
+    setListPage(1);
+  }, [data.establishmentId]);
 
   const customers = data.customers.data ?? [];
 
@@ -434,7 +443,7 @@ export function ReservationsPage() {
             <p className="dash-empty">Todavía no hay reservas en esta sede.</p>
           )}
           <ul className="dash-bookings dash-bookings-page">
-            {views.map((reservation) => (
+            {pagedViews.items.map((reservation) => (
               <li key={reservation.id}>
                 <button
                   type="button"
@@ -457,6 +466,32 @@ export function ReservationsPage() {
               </li>
             ))}
           </ul>
+          {views.length > 0 && (
+            <div className="dash-pager">
+              <span>
+                {pagedViews.from}–{pagedViews.to} de {pagedViews.total}
+              </span>
+              <div className="dash-pager-actions">
+                <button
+                  type="button"
+                  onClick={() => setListPage(pagedViews.page - 1)}
+                  disabled={pagedViews.page <= 1}
+                >
+                  Anterior
+                </button>
+                <span>
+                  Página {pagedViews.page} de {pagedViews.pageCount}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setListPage(pagedViews.page + 1)}
+                  disabled={pagedViews.page >= pagedViews.pageCount}
+                >
+                  Siguiente
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         <section className="dash-card dash-create" aria-labelledby="create-title">
           <div className="dash-create-art" aria-hidden="true" />

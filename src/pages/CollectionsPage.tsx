@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -22,6 +22,16 @@ import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
 import { AppHeader } from '../components/AppHeader';
 import { FullPageLoader } from '../components/FullPageLoader';
+import { useToast } from '../components/ToastProvider';
+import { DownloadGlyph } from '../components/dashboard/content/ContentIcons';
+import {
+  downloadRecaudoXlsx,
+  movementRows,
+  recaudoSummary,
+} from '../dashboard/exportMovements';
+import { paginate } from '../dashboard/pagination';
+
+const PAGE_SIZE = 12;
 
 const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   cash: 'Efectivo',
@@ -152,11 +162,27 @@ function sumMinor(rows: Booking[]): bigint {
   return rows.reduce((total, booking) => total + BigInt(booking.totalMinor), 0n);
 }
 
+function slugify(value: string): string {
+  return (
+    value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'sede'
+  );
+}
+
 export function CollectionsPage() {
   const { establishmentId = '' } = useParams();
   const navigate = useNavigate();
   const access = useMemberships();
+  const toast = useToast();
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const [page, setPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
+  const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'all'>('all');
 
   const establishmentQuery = useQuery({
     queryKey: establishmentKeys.detail(establishmentId),
@@ -215,15 +241,61 @@ export function CollectionsPage() {
       );
   }, [bookingsQuery.data, from, to, range, timeZone]);
 
-  const revenueRows = filtered.filter((booking) =>
+  const visible = useMemo(
+    () =>
+      filtered.filter(
+        (booking) =>
+          (paymentFilter === 'all' || booking.paymentMethod === paymentFilter) &&
+          (statusFilter === 'all' || booking.status === statusFilter),
+      ),
+    [filtered, paymentFilter, statusFilter],
+  );
+
+  const revenueRows = visible.filter((booking) =>
     REVENUE_STATUSES.has(booking.status),
   );
-  const cancelledRows = filtered.filter(
+  const cancelledRows = visible.filter(
     (booking) => booking.status === 'cancelled',
   );
-  const methodTotals = sumByMethod(filtered);
+  const methodTotals = sumByMethod(visible);
   const totalMinor = sumMinor(revenueRows);
   const cancelledMinor = sumMinor(cancelledRows);
+  const paged = paginate(visible, page, PAGE_SIZE);
+
+  useEffect(() => {
+    setPage(1);
+  }, [from, to, establishmentId, paymentFilter, statusFilter]);
+
+  async function exportExcel() {
+    if (!visible.length) return;
+    setExporting(true);
+    try {
+      const rows = movementRows(
+        visible,
+        spacesQuery.data ?? [],
+        customersQuery.data ?? [],
+        timeZone,
+      );
+      const summary = recaudoSummary(visible);
+      const nombre = establishmentQuery.data?.name ?? 'sede';
+      await downloadRecaudoXlsx(
+        rows,
+        summary,
+        `recaudo-${slugify(nombre)}-${from}-${to}.xlsx`,
+      );
+      toast.success({
+        title: 'Excel listo',
+        message: `Se exportaron ${rows.length} reservas.`,
+      });
+    } catch (error) {
+      toast.error({
+        title: 'No se pudo exportar',
+        message: error instanceof Error ? error.message : 'Intenta de nuevo.',
+      });
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const activeMemberships = access.memberships.filter(
     (membership) => membership.status === 'active',
@@ -285,7 +357,7 @@ export function CollectionsPage() {
           <div className="session-badge">
             <span className="status-dot" aria-hidden="true" />
             <div>
-              <strong>{filtered.length} reservas</strong>
+              <strong>{visible.length} reservas</strong>
               <span>
                 {from} a {to}
               </span>
@@ -346,6 +418,38 @@ export function CollectionsPage() {
                 }
               />
             </label>
+            <label className="filter-field">
+              <span>Pago</span>
+              <select
+                value={paymentFilter}
+                onChange={(event) =>
+                  setPaymentFilter(event.target.value as PaymentMethod | 'all')
+                }
+              >
+                <option value="all">Todos</option>
+                {Object.entries(PAYMENT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="filter-field">
+              <span>Estado</span>
+              <select
+                value={statusFilter}
+                onChange={(event) =>
+                  setStatusFilter(event.target.value as BookingStatus | 'all')
+                }
+              >
+                <option value="all">Todos</option>
+                {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           {from > to && (
             <p className="filter-warning">
@@ -394,12 +498,23 @@ export function CollectionsPage() {
         <section className="panel" aria-labelledby="bookings-title">
           <div className="panel-heading">
             <h2 id="bookings-title">Reservas del periodo</h2>
-            <span className="pill pill-muted">{filtered.length}</span>
+            <div className="panel-heading-actions">
+              <span className="pill pill-muted">{visible.length}</span>
+              <button
+                type="button"
+                className="button button-primary button-compact"
+                onClick={() => void exportExcel()}
+                disabled={!visible.length || exporting}
+              >
+                <DownloadGlyph />
+                {exporting ? 'Generando…' : 'Exportar Excel'}
+              </button>
+            </div>
           </div>
 
-          {filtered.length === 0 ? (
+          {visible.length === 0 ? (
             <div className="empty-state-inline">
-              <p>No hay reservas en el rango seleccionado.</p>
+              <p>No hay reservas con los filtros seleccionados.</p>
               <Link
                 className="button button-ghost button-compact"
                 to={`/panel/${establishmentId}/espacios`}
@@ -424,7 +539,7 @@ export function CollectionsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((booking) => (
+                  {paged.items.map((booking) => (
                     <tr
                       key={booking.id}
                       className={
@@ -464,6 +579,35 @@ export function CollectionsPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {visible.length > 0 && (
+            <div className="report-pager">
+              <span>
+                {paged.from}–{paged.to} de {paged.total}
+              </span>
+              <div className="report-pager-actions">
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => setPage(paged.page - 1)}
+                  disabled={paged.page <= 1}
+                >
+                  Anterior
+                </button>
+                <span>
+                  Página {paged.page} de {paged.pageCount}
+                </span>
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => setPage(paged.page + 1)}
+                  disabled={paged.page >= paged.pageCount}
+                >
+                  Siguiente
+                </button>
+              </div>
             </div>
           )}
         </section>

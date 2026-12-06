@@ -68,3 +68,41 @@ export type LoginValues = z.infer<typeof loginSchema>;
 export type RegisterValues = z.infer<typeof registerSchema>;
 export type ForgotPasswordValues = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordValues = z.infer<typeof resetPasswordSchema>;
+
+const dateKeySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Elige una fecha válida.')
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    );
+  }, 'Elige una fecha válida.');
+
+const eventTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Escribe una hora válida.');
+
+export const ownerEventSchema = z
+  .object({
+    title: z
+      .string()
+      .trim()
+      .min(3, 'Escribe un título de 3 a 70 caracteres.')
+      .max(70, 'Escribe un título de 3 a 70 caracteres.'),
+    date: dateKeySchema,
+    spaceId: z.string(),
+    startsAt: eventTimeSchema,
+    endsAt: eventTimeSchema,
+    notes: z.string().trim().max(160, 'Máximo 160 caracteres.'),
+    kind: z.enum(['event', 'block']),
+  })
+  .refine((values) => values.endsAt > values.startsAt, {
+    path: ['endsAt'],
+    message: 'La hora de fin debe ser posterior al inicio.',
+  });
+
+export type OwnerEventValues = z.infer<typeof ownerEventSchema>;

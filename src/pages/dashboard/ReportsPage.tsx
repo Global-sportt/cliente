@@ -1,9 +1,27 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../api/establishments';
-import { closeDay, reopenDay } from '../../api/venue';
+import { closeDay, reopenDay, type BookingStatus, type PaymentMethod } from '../../api/venue';
+import { useToast } from '../../components/ToastProvider';
+import { ContentDialog } from '../../components/dashboard/content/ContentDialog';
+import { CloseGlyph, DownloadGlyph, EyeGlyph, TicketGlyph } from '../../components/dashboard/content/ContentIcons';
 import { ReservationChart } from '../../components/dashboard/ReservationChart';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
-import { chartFromBookings, monthSummary } from '../../dashboard/bookingView';
+import {
+  chartFromBookings,
+  monthSummary,
+  PAYMENT_METHOD_LABEL,
+  personName,
+  STATUS_LABEL,
+} from '../../dashboard/bookingView';
+import {
+  downloadMovementsXlsx,
+  filterMovements,
+  movementRows,
+  type MovementRow,
+} from '../../dashboard/exportMovements';
+import { paginate } from '../../dashboard/pagination';
 import { formatCount, formatMinor, type ChartRange, type ChartPoint } from '../../dashboard/model';
 import { useVenueData } from '../../dashboard/useVenueData';
 
@@ -11,7 +29,11 @@ const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90'
 
 export function ReportsPage() {
   const data = useVenueData();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const [exporting, setExporting] = useState(false);
+  const [movementsView, setMovementsView] = useState<string | null>(null);
   const month = data.timeZone && data.today && data.bookings.data
     ? monthSummary(data.bookings.data, data.timeZone, data.today)
     : null;
@@ -22,6 +44,70 @@ export function ReportsPage() {
   const closes = data.dayCloses.data ?? [];
   const todayClose = closes.find((item) => item.date === data.today);
   const closed = Boolean(todayClose && !todayClose.reopenedAt);
+  const drillClose =
+    movementsView && movementsView !== 'all'
+      ? closes.find((close) => close.date === movementsView)
+      : undefined;
+
+  const mvpCustomers = useMemo(
+    () =>
+      [...customers]
+        .sort(
+          (left, right) =>
+            right.bookingsCount - left.bookingsCount ||
+            (left.displayName ?? left.email).localeCompare(
+              right.displayName ?? right.email,
+              'es',
+            ),
+        )
+        .slice(0, 10),
+    [customers],
+  );
+
+  const movements = useMemo(
+    () =>
+      data.timeZone && data.bookings.data
+        ? movementRows(data.bookings.data, data.courts, customers, data.timeZone)
+        : [],
+    [data.timeZone, data.bookings.data, data.courts, customers],
+  );
+
+  const referencesReady =
+    data.customers.isSuccess && !data.customers.isFetching && data.courtsStatus === 'ready';
+  // No exportar con una lista de reservas que viene de caché tras un refetch fallido.
+  const exportReady =
+    referencesReady && data.bookings.isSuccess && !data.bookings.isFetching;
+
+  const memberById = useMemo(
+    () => new Map((data.memberships.data ?? []).map((member) => [member.userId, member])),
+    [data.memberships.data],
+  );
+
+  function closedByLabel(userId: string): string {
+    const member = memberById.get(userId);
+    return member
+      ? personName(member.user?.displayName, member.user?.email, 'Administrador')
+      : 'Administrador';
+  }
+
+  async function exportRows(rows: readonly MovementRow[], suffix = '') {
+    if (!rows.length || !exportReady) return;
+    setExporting(true);
+    try {
+      await downloadMovementsXlsx(rows, `movimientos-${suffix || data.today || 'sede'}.xlsx`);
+      toast.success({
+        title: 'Excel listo',
+        message: `Se descargaron ${rows.length} movimientos.`,
+      });
+    } catch (error) {
+      toast.error({
+        title: 'No se pudo exportar',
+        message: error instanceof Error ? error.message : 'Intenta de nuevo.',
+      });
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const dayAction = useMutation({
     mutationFn: () => {
@@ -75,6 +161,31 @@ export function ReportsPage() {
         pending={Boolean(data.establishmentId) && (data.bookings.isPending || data.detail.isPending)}
         error={data.bookings.isError ? apiMessage(data.bookings.error) : null}
       />
+      <section className="dash-card dash-export" aria-labelledby="export-title">
+        <div>
+          <h2 id="export-title">Movimientos</h2>
+          <p>Descarga las reservas con fecha, cancha, cliente, estado y valor en un archivo Excel.</p>
+        </div>
+        <div className="dash-export-actions">
+          <button
+            type="button"
+            className="button button-ghost"
+            onClick={() => setMovementsView('all')}
+            disabled={!movements.length}
+          >
+            Ver en pantalla
+          </button>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => void exportRows(movements)}
+            disabled={!movements.length || exporting || !exportReady}
+          >
+            <DownloadGlyph />
+            {exporting ? 'Generando…' : 'Exportar Excel'}
+          </button>
+        </div>
+      </section>
       <section className="dash-card dash-closes" aria-labelledby="closes-title">
         <div className="dash-card-head">
           <h2 id="closes-title">Cierres del mes</h2>
@@ -97,9 +208,23 @@ export function ReportsPage() {
           <ul className="dash-close-list">
             {closes.map((item) => (
               <li key={item.id}>
-                <strong>{item.date}</strong>
+                <span className="dash-close-date">
+                  <strong>{item.date}</strong>
+                  <small>{closedByLabel(item.closedByUserId)}</small>
+                </span>
                 <span>{formatMinor(item.totalMinor)}</span>
-                <em>{item.reopenedAt ? 'Reabierto' : 'Cerrado'}</em>
+                <div className="dash-close-actions">
+                  <em>{item.reopenedAt ? 'Reabierto' : 'Cerrado'}</em>
+                  <button
+                    type="button"
+                    className="content-icon-btn"
+                    aria-label={`Ver movimientos del ${item.date}`}
+                    title="Ver movimientos"
+                    onClick={() => setMovementsView(item.date)}
+                  >
+                    <EyeGlyph />
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -107,26 +232,243 @@ export function ReportsPage() {
       </section>
       <section className="dash-card" aria-labelledby="customers-title">
         <div className="dash-card-head">
-          <h2 id="customers-title">Clientes</h2>
+          <h2 id="customers-title">Tus clientes MVP</h2>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => navigate('/panel/codigos')}
+          >
+            <TicketGlyph />
+            Crear código promocional
+          </button>
         </div>
-        <p>La lista trae como máximo 100 clientes, ordenados por id. Cuenta todas sus reservas, no solo las activas.</p>
+        <p>Los 10 clientes con más reservas de la sede. Crea un código y compártelo con ellos.</p>
+        {data.customers.isPending && data.establishmentId && (
+          <p className="dash-empty">Cargando clientes…</p>
+        )}
         {data.customers.isError && <p className="dash-empty">{apiMessage(data.customers.error)}</p>}
         {data.customers.isSuccess && customers.length === 0 && (
           <p className="dash-empty">Todavía no hay clientes con reservas.</p>
         )}
-        {customers.length > 0 && (
-          <ul className="dash-close-list">
-            {customers.map((customer) => (
+        {mvpCustomers.length > 0 && (
+          <ul className="dash-close-list dash-mvp-list">
+            {mvpCustomers.map((customer, index) => (
               <li key={customer.id}>
+                <span className="dash-mvp-rank" aria-hidden="true">
+                  {index + 1}
+                </span>
                 <strong>{customer.displayName?.trim() || customer.email}</strong>
                 <span>{customer.email}</span>
-                <em>{formatCount(customer.bookingsCount)}</em>
+                <em>{formatCount(customer.bookingsCount)} reservas</em>
               </li>
             ))}
           </ul>
         )}
       </section>
+      <MovementsDialog
+        open={movementsView !== null}
+        rows={movements}
+        initialDate={movementsView && movementsView !== 'all' ? movementsView : ''}
+        closeTotalMinor={drillClose?.totalMinor ?? null}
+        referencesReady={exportReady}
+        exporting={exporting}
+        onClose={() => setMovementsView(null)}
+        onExport={(rows, date) => void exportRows(rows, date)}
+      />
     </section>
+  );
+}
+
+function MovementsDialog({
+  open,
+  rows,
+  initialDate,
+  closeTotalMinor,
+  referencesReady,
+  exporting,
+  onClose,
+  onExport,
+}: {
+  open: boolean;
+  rows: readonly MovementRow[];
+  initialDate: string;
+  closeTotalMinor: string | null;
+  referencesReady: boolean;
+  exporting: boolean;
+  onClose: () => void;
+  onExport: (rows: readonly MovementRow[], date: string) => void;
+}) {
+  const [date, setDate] = useState('');
+  const [payment, setPayment] = useState<PaymentMethod | 'all'>('all');
+  const [status, setStatus] = useState<BookingStatus | 'all'>('all');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    if (!open) return;
+    setDate(initialDate);
+    setPayment('all');
+    setStatus('all');
+    setPage(1);
+  }, [open, initialDate]);
+
+  const filtered = useMemo(
+    () => filterMovements(rows, { date, payment, status }),
+    [rows, date, payment, status],
+  );
+  const paged = paginate(filtered, page, 10);
+
+  useEffect(() => {
+    setPage(1);
+  }, [date, payment, status]);
+
+  const totalMinor = filtered.reduce(
+    (sum, row) => sum + Math.round(row.amount * 100),
+    0,
+  );
+  const totalLabel = formatMinor(totalMinor);
+  const dialogTitle = date ? `Movimientos del ${date}` : 'Movimientos de la sede';
+  const closeMismatch =
+    closeTotalMinor !== null &&
+    date === initialDate &&
+    Number(closeTotalMinor) !== totalMinor;
+
+  return (
+    <ContentDialog open={open} labelledBy="movements-title" onClose={onClose}>
+      <div className="content-detail">
+        <header className="content-detail-head">
+          <h2 id="movements-title">{dialogTitle}</h2>
+          <button type="button" className="content-icon-btn" aria-label="Cerrar" onClick={onClose}>
+            <CloseGlyph />
+          </button>
+        </header>
+        <div className="movements-body">
+          <div className="movements-filters">
+            <label className="filter-field">
+              <span>Fecha</span>
+              <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+            </label>
+            <label className="filter-field">
+              <span>Pago</span>
+              <select
+                value={payment}
+                onChange={(event) => setPayment(event.target.value as PaymentMethod | 'all')}
+              >
+                <option value="all">Todos</option>
+                {Object.entries(PAYMENT_METHOD_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="filter-field">
+              <span>Estado</span>
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.target.value as BookingStatus | 'all')}
+              >
+                <option value="all">Todos</option>
+                {Object.entries(STATUS_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="movements-summary">
+            <span>
+              {filtered.length} movimientos · {paged.from}–{paged.to} visibles
+            </span>
+            <strong>{totalLabel}</strong>
+          </div>
+          {closeMismatch && (
+            <p className="movements-warning" role="status">
+              El cierre de ese día registró {formatMinor(Number(closeTotalMinor))}; los movimientos
+              con los filtros actuales suman {totalLabel}. La diferencia puede deberse a los filtros
+              aplicados o a cambios posteriores al cierre, así que el archivo no es la foto del
+              cierre.
+            </p>
+          )}
+          {filtered.length === 0 ? (
+            <p className="dash-empty">No hay movimientos con esos filtros.</p>
+          ) : (
+            <div className="content-table-wrap movements-table">
+              <table className="content-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Fecha</th>
+                    <th scope="col">Hora</th>
+                    <th scope="col">Cancha</th>
+                    <th scope="col">Cliente</th>
+                    <th scope="col">Estado</th>
+                    <th scope="col">Pago</th>
+                    <th scope="col">Valor</th>
+                    <th scope="col">Código</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paged.items.map((row) => (
+                    <tr key={row.code}>
+                      <td>{row.date}</td>
+                      <td>{row.time}</td>
+                      <td>{row.court}</td>
+                      <td>{row.client}</td>
+                      <td>{row.status}</td>
+                      <td>{row.payment}</td>
+                      <td>{formatMinor(Math.round(row.amount * 100))}</td>
+                      <td>{row.code}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {filtered.length > 0 && (
+            <div className="report-pager">
+              <span>
+                {paged.from}–{paged.to} de {paged.total}
+              </span>
+              <div className="report-pager-actions">
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => setPage(paged.page - 1)}
+                  disabled={paged.page <= 1}
+                >
+                  Anterior
+                </button>
+                <span>
+                  Página {paged.page} de {paged.pageCount}
+                </span>
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => setPage(paged.page + 1)}
+                  disabled={paged.page >= paged.pageCount}
+                >
+                  Siguiente
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="content-actions">
+            <button type="button" className="button button-ghost" onClick={onClose}>
+              Cerrar
+            </button>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => onExport(filtered, date)}
+              disabled={!filtered.length || exporting || !referencesReady}
+            >
+              <DownloadGlyph />
+              {exporting ? 'Generando…' : 'Exportar Excel'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </ContentDialog>
   );
 }
 
