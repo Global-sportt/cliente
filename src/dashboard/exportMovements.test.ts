@@ -185,7 +185,7 @@ describe('movementRows', () => {
       'Daniela Restrepo',
       'Confirmada',
       'Efectivo',
-      { value: 90000, type: Number, format: '#,##0' },
+      { value: 90000, type: Number, format: '#,##0.00' },
       'COP',
       'MCK-000001',
     ]);
@@ -203,14 +203,19 @@ describe('movementRows', () => {
     expect(recaudoSummary([booking({ totalMinor: '10050' })]).total).toBe(100.5);
   });
 
-  it('genera Recaudo con las hojas Movimientos y Resumen', async () => {
-    const rows = movementRows(
-      [booking({}), booking({ id: 'b-2', publicCode: 'MCK-2' })],
-      courts,
-      customers,
-      'America/Bogota',
-    );
-    const summary = recaudoSummary([booking({}), booking({ status: 'cancelled' })]);
+  it.each([
+    { status: 'confirmed' as const, total: 180000, count: 2, cancelled: 0, cancelledCount: 0 },
+    { status: 'cancelled' as const, total: 90000, count: 1, cancelled: 90000, cancelledCount: 1 },
+  ])('genera Recaudo con las hojas Movimientos y Resumen ($status)', async ({
+    status,
+    total,
+    count,
+    cancelled,
+    cancelledCount,
+  }) => {
+    const source = [booking({}), booking({ id: 'b-2', publicCode: 'MCK-2', status })];
+    const rows = movementRows(source, courts, customers, 'America/Bogota');
+    const summary = recaudoSummary(source);
 
     await downloadRecaudoXlsx(rows, summary, 'recaudo-club-2026-12-01-2026-12-05.xlsx');
 
@@ -235,7 +240,7 @@ describe('movementRows', () => {
       'Cancha Fútbol 5',
       '18:30 – 19:30',
       'Daniela Restrepo',
-      { value: 90000, type: Number, format: '#,##0' },
+      { value: 90000, type: Number, format: '#,##0.00' },
       'Efectivo',
       'Confirmada',
     ]);
@@ -249,18 +254,18 @@ describe('movementRows', () => {
     ]);
     expect(sheets[1]?.data[1]).toEqual([
       'Total recaudado',
-      { value: 90000, type: Number, format: '#,##0' },
-      1,
+      { value: total, type: Number, format: '#,##0.00' },
+      count,
     ]);
     expect(sheets[1]?.data[2]).toEqual([
       'Efectivo',
-      { value: 90000, type: Number, format: '#,##0' },
-      1,
+      { value: total, type: Number, format: '#,##0.00' },
+      count,
     ]);
     expect(sheets[1]?.data[5]).toEqual([
       'Canceladas',
-      { value: 90000, type: Number, format: '#,##0' },
-      1,
+      { value: cancelled, type: Number, format: '#,##0.00' },
+      cancelledCount,
     ]);
   });
 });

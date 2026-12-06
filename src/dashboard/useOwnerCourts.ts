@@ -91,6 +91,7 @@ export function useOwnerCourts() {
       courts,
       courtCount: courts.length,
       courtsStatus: 'ready' as CourtsStatus,
+      spacesStatusByVenue: { [PREVIEW_ESTABLISHMENT_ID]: 'ready' as CourtsStatus },
       canManage: true,
       owner: true,
       staff: false,
@@ -102,6 +103,16 @@ export function useOwnerCourts() {
     };
   }
 
+  const spacesStatusByVenue: Record<string, CourtsStatus> = {};
+  managed.forEach((venue, index) => {
+    const query = spaceQueries[index];
+    spacesStatusByVenue[venue.id] = query?.isPending
+      ? 'loading'
+      : query?.isError
+        ? 'error'
+        : 'ready';
+  });
+
   const spacesPending = managed.length > 0 && spaceQueries.some((query) => query.isPending);
   const spacesError = spaceQueries.some((query) => query.isError);
   const pendingEstablishments = status === 'authenticated' && establishments.isPending;
@@ -111,17 +122,17 @@ export function useOwnerCourts() {
       ? 'error'
       : 'ready';
 
-  const courts = courtsStatus === 'ready'
-    ? managed.flatMap((venue, index) => {
-        const spaces = spaceQueries[index]?.data;
-        return spaces ? spaces.map((space) => toCourt(space, venue.id)) : [];
-      })
-    : [];
+  // Las canchas de una sede no dependen de que las demás hayan cargado bien.
+  const courts = managed.flatMap((venue, index) => {
+    const spaces = spaceQueries[index]?.data;
+    return spaces ? spaces.map((space) => toCourt(space, venue.id)) : [];
+  });
 
   return {
     courts,
     courtCount: courts.length,
     courtsStatus,
+    spacesStatusByVenue,
     canManage: managed.length > 0,
     owner: managed.some((venue) => venue.groups.includes('owner')),
     staff: managed.some((venue) => venue.groups.includes('staff')),

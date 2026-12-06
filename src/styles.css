@@ -3328,7 +3328,7 @@ h3 {
   color: var(--blue-deep);
 }
 
-.dash-calendar-grid span:empty {
+.dash-calendar-grid > span:empty {
   background: transparent;
 }
 
@@ -3731,6 +3731,16 @@ h3 {
 .movements-summary strong {
   color: var(--blue-deep);
   font-size: 18px;
+}
+
+.movements-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #f0d18a;
+  background: #fff8e5;
+  color: #8a5a00;
+  font-size: 13px;
 }
 
 .movements-filters {

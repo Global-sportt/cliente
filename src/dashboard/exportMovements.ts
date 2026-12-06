@@ -181,7 +181,7 @@ export async function downloadMovementsXlsx(
       cell: (row: MovementRow) => ({
         value: row.amount,
         type: Number,
-        format: '#,##0',
+        format: '#,##0.00',
       }),
     },
     { header: 'Moneda', width: 9, cell: (row: MovementRow) => row.currency },
@@ -208,7 +208,7 @@ export async function downloadRecaudoXlsx(
       row.court,
       row.schedule,
       row.client,
-      { value: row.amount, type: Number, format: '#,##0' },
+      { value: row.amount, type: Number, format: '#,##0.00' },
       row.payment,
       row.status,
     ]),
@@ -216,11 +216,11 @@ export async function downloadRecaudoXlsx(
 
   const resumen: SheetData = [
     ['Concepto', 'Monto', 'Reservas'],
-    ['Total recaudado', { value: summary.total, type: Number, format: '#,##0' }, summary.revenueCount],
-    ['Efectivo', { value: summary.cash, type: Number, format: '#,##0' }, summary.cashCount],
-    ['Transferencia', { value: summary.transfer, type: Number, format: '#,##0' }, summary.transferCount],
-    ['Tarjeta', { value: summary.card, type: Number, format: '#,##0' }, summary.cardCount],
-    ['Canceladas', { value: summary.cancelled, type: Number, format: '#,##0' }, summary.cancelledCount],
+    ['Total recaudado', { value: summary.total, type: Number, format: '#,##0.00' }, summary.revenueCount],
+    ['Efectivo', { value: summary.cash, type: Number, format: '#,##0.00' }, summary.cashCount],
+    ['Transferencia', { value: summary.transfer, type: Number, format: '#,##0.00' }, summary.transferCount],
+    ['Tarjeta', { value: summary.card, type: Number, format: '#,##0.00' }, summary.cardCount],
+    ['Canceladas', { value: summary.cancelled, type: Number, format: '#,##0.00' }, summary.cancelledCount],
   ];
 
   await writeXlsxFile([

@@ -1,19 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect } from 'react';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useForm } from 'react-hook-form';
 import { useToast } from '../ToastProvider';
 import { ContentDialog } from './content/ContentDialog';
 import { ContentField } from './content/ContentUi';
-import {
-  findEventConflict,
-  validateEventDraft,
-  type EventFieldErrors,
-  type OwnerEvent,
-  type OwnerEventDraft,
-  type OwnerEventKind,
-} from '../../mocks/ownerEvents';
+import { findEventConflict, type OwnerEvent } from '../../mocks/ownerEvents';
 import { createEvent } from '../../mocks/ownerEventsStore';
+import { ownerEventSchema, type OwnerEventValues } from '../../lib/schemas';
 
-const DEFAULT_DRAFT = (date: string): OwnerEventDraft => ({
-  spaceId: null,
+const DEFAULT_VALUES = (date: string): OwnerEventValues => ({
+  spaceId: '',
   title: '',
   date,
   startsAt: '08:00',
@@ -21,6 +17,8 @@ const DEFAULT_DRAFT = (date: string): OwnerEventDraft => ({
   notes: '',
   kind: 'event',
 });
+
+const ERROR_ORDER = ['title', 'date', 'startsAt', 'endsAt', 'notes'] as const;
 
 export function OwnerEventDialog({
   open,
@@ -38,38 +36,49 @@ export function OwnerEventDialog({
   onClose: () => void;
 }) {
   const toast = useToast();
-  const [draft, setDraft] = useState<OwnerEventDraft>(() => DEFAULT_DRAFT(defaultDate));
-  const [errors, setErrors] = useState<EventFieldErrors>({});
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    setFocus,
+    watch,
+    formState: { errors },
+  } = useForm<OwnerEventValues>({
+    resolver: zodResolver(ownerEventSchema),
+    defaultValues: DEFAULT_VALUES(defaultDate),
+  });
 
   useEffect(() => {
     if (!open) return;
-    setDraft(DEFAULT_DRAFT(defaultDate));
-    setErrors({});
-  }, [open, defaultDate]);
+    reset(DEFAULT_VALUES(defaultDate));
+  }, [open, defaultDate, reset]);
 
-  function update<K extends keyof OwnerEventDraft>(field: K, value: OwnerEventDraft[K]) {
-    setDraft((current) => ({ ...current, [field]: value }));
-  }
+  const notes = watch('notes') ?? '';
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const nextErrors = validateEventDraft(draft);
-    if (Object.keys(nextErrors).length > 0) {
-      setErrors(nextErrors);
-      return;
-    }
-    const conflict = findEventConflict(events, draft);
-    if (conflict) {
-      setErrors({ endsAt: `Coincide con «${conflict.title}». Elige otra franja.` });
-      return;
-    }
-    const created = createEvent({ ...draft, establishmentId });
-    toast.success({
-      title: 'Evento creado',
-      message: `${created.title} quedó en el calendario del ${created.date}.`,
-    });
-    onClose();
-  }
+  const submit = handleSubmit(
+    (values) => {
+      const spaceId = values.spaceId || null;
+      const conflict = findEventConflict(events, { ...values, spaceId });
+      if (conflict) {
+        setError('endsAt', {
+          message: `Coincide con «${conflict.title}». Elige otra franja.`,
+        });
+        setFocus('endsAt');
+        return;
+      }
+      const created = createEvent({ ...values, spaceId, establishmentId });
+      toast.success({
+        title: 'Evento creado',
+        message: `${created.title} quedó en el calendario del ${created.date}.`,
+      });
+      onClose();
+    },
+    (formErrors) => {
+      const first = ERROR_ORDER.find((field) => formErrors[field]);
+      if (first) setFocus(first);
+    },
+  );
 
   return (
     <ContentDialog open={open} labelledBy="event-dialog-title" onClose={onClose}>
@@ -81,31 +90,29 @@ export function OwnerEventDialog({
           </button>
         </header>
         <form className="content-form event-form" onSubmit={submit} noValidate>
-          <ContentField id="event-title" label="Título" required error={errors.title}>
+          <ContentField id="event-title" label="Título" required error={errors.title?.message}>
             <input
               id="event-title"
-              value={draft.title}
               maxLength={70}
               placeholder="Torneo, clínica, mantenimiento…"
-              onChange={(event) => update('title', event.target.value)}
+              aria-invalid={Boolean(errors.title) || undefined}
+              aria-describedby={errors.title ? 'event-title-error' : undefined}
+              {...register('title')}
             />
           </ContentField>
 
           <div className="content-field-row">
-            <ContentField id="event-date" label="Fecha" required error={errors.date}>
+            <ContentField id="event-date" label="Fecha" required error={errors.date?.message}>
               <input
                 id="event-date"
                 type="date"
-                value={draft.date}
-                onChange={(event) => update('date', event.target.value)}
+                aria-invalid={Boolean(errors.date) || undefined}
+                aria-describedby={errors.date ? 'event-date-error' : undefined}
+                {...register('date')}
               />
             </ContentField>
             <ContentField id="event-space" label="Cancha">
-              <select
-                id="event-space"
-                value={draft.spaceId ?? ''}
-                onChange={(event) => update('spaceId', event.target.value || null)}
-              >
+              <select id="event-space" {...register('spaceId')}>
                 <option value="">Toda la sede</option>
                 {spaces.map((space) => (
                   <option key={space.id} value={space.id}>
@@ -117,32 +124,30 @@ export function OwnerEventDialog({
           </div>
 
           <div className="content-field-row">
-            <ContentField id="event-start" label="Inicio" required error={errors.startsAt}>
+            <ContentField id="event-start" label="Inicio" required error={errors.startsAt?.message}>
               <input
                 id="event-start"
                 type="time"
                 step={900}
-                value={draft.startsAt}
-                onChange={(event) => update('startsAt', event.target.value)}
+                aria-invalid={Boolean(errors.startsAt) || undefined}
+                aria-describedby={errors.startsAt ? 'event-start-error' : undefined}
+                {...register('startsAt')}
               />
             </ContentField>
-            <ContentField id="event-end" label="Fin" required error={errors.endsAt}>
+            <ContentField id="event-end" label="Fin" required error={errors.endsAt?.message}>
               <input
                 id="event-end"
                 type="time"
                 step={900}
-                value={draft.endsAt}
-                onChange={(event) => update('endsAt', event.target.value)}
+                aria-invalid={Boolean(errors.endsAt) || undefined}
+                aria-describedby={errors.endsAt ? 'event-end-error' : undefined}
+                {...register('endsAt')}
               />
             </ContentField>
           </div>
 
           <ContentField id="event-kind" label="Tipo">
-            <select
-              id="event-kind"
-              value={draft.kind}
-              onChange={(event) => update('kind', event.target.value as OwnerEventKind)}
-            >
+            <select id="event-kind" {...register('kind')}>
               <option value="event">Evento</option>
               <option value="block">Bloqueo de cancha</option>
             </select>
@@ -151,16 +156,17 @@ export function OwnerEventDialog({
           <ContentField
             id="event-notes"
             label="Notas"
-            counter={`${draft.notes.length}/160`}
-            error={errors.notes}
+            counter={`${notes.length}/160`}
+            error={errors.notes?.message}
           >
             <textarea
               id="event-notes"
               rows={3}
               maxLength={160}
-              value={draft.notes}
               placeholder="Detalles para el equipo de la sede"
-              onChange={(event) => update('notes', event.target.value)}
+              aria-invalid={Boolean(errors.notes) || undefined}
+              aria-describedby={errors.notes ? 'event-notes-error' : undefined}
+              {...register('notes')}
             />
           </ContentField>
 

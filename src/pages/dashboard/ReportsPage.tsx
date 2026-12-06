@@ -44,6 +44,10 @@ export function ReportsPage() {
   const closes = data.dayCloses.data ?? [];
   const todayClose = closes.find((item) => item.date === data.today);
   const closed = Boolean(todayClose && !todayClose.reopenedAt);
+  const drillClose =
+    movementsView && movementsView !== 'all'
+      ? closes.find((close) => close.date === movementsView)
+      : undefined;
 
   const mvpCustomers = useMemo(
     () =>
@@ -68,6 +72,12 @@ export function ReportsPage() {
     [data.timeZone, data.bookings.data, data.courts, customers],
   );
 
+  const referencesReady =
+    data.customers.isSuccess && !data.customers.isFetching && data.courtsStatus === 'ready';
+  // No exportar con una lista de reservas que viene de caché tras un refetch fallido.
+  const exportReady =
+    referencesReady && data.bookings.isSuccess && !data.bookings.isFetching;
+
   const memberById = useMemo(
     () => new Map((data.memberships.data ?? []).map((member) => [member.userId, member])),
     [data.memberships.data],
@@ -81,7 +91,7 @@ export function ReportsPage() {
   }
 
   async function exportRows(rows: readonly MovementRow[], suffix = '') {
-    if (!rows.length) return;
+    if (!rows.length || !exportReady) return;
     setExporting(true);
     try {
       await downloadMovementsXlsx(rows, `movimientos-${suffix || data.today || 'sede'}.xlsx`);
@@ -169,7 +179,7 @@ export function ReportsPage() {
             type="button"
             className="button button-primary"
             onClick={() => void exportRows(movements)}
-            disabled={!movements.length || exporting}
+            disabled={!movements.length || exporting || !exportReady}
           >
             <DownloadGlyph />
             {exporting ? 'Generando…' : 'Exportar Excel'}
@@ -257,22 +267,13 @@ export function ReportsPage() {
       </section>
       <MovementsDialog
         open={movementsView !== null}
-        title={
-          movementsView && movementsView !== 'all'
-            ? `Movimientos del ${movementsView}`
-            : 'Movimientos de la sede'
-        }
         rows={movements}
         initialDate={movementsView && movementsView !== 'all' ? movementsView : ''}
-        currency={data.currency ?? 'COP'}
+        closeTotalMinor={drillClose?.totalMinor ?? null}
+        referencesReady={exportReady}
         exporting={exporting}
         onClose={() => setMovementsView(null)}
-        onExport={(rows) =>
-          void exportRows(
-            rows,
-            movementsView && movementsView !== 'all' ? movementsView : '',
-          )
-        }
+        onExport={(rows, date) => void exportRows(rows, date)}
       />
     </section>
   );
@@ -280,22 +281,22 @@ export function ReportsPage() {
 
 function MovementsDialog({
   open,
-  title,
   rows,
   initialDate,
-  currency,
+  closeTotalMinor,
+  referencesReady,
   exporting,
   onClose,
   onExport,
 }: {
   open: boolean;
-  title: string;
   rows: readonly MovementRow[];
   initialDate: string;
-  currency: string;
+  closeTotalMinor: string | null;
+  referencesReady: boolean;
   exporting: boolean;
   onClose: () => void;
-  onExport: (rows: readonly MovementRow[]) => void;
+  onExport: (rows: readonly MovementRow[], date: string) => void;
 }) {
   const [date, setDate] = useState('');
   const [payment, setPayment] = useState<PaymentMethod | 'all'>('all');
@@ -320,18 +321,22 @@ function MovementsDialog({
     setPage(1);
   }, [date, payment, status]);
 
-  const total = filtered.reduce((sum, row) => sum + row.amount, 0);
-  const totalLabel = new Intl.NumberFormat('es-CO', {
-    style: 'currency',
-    currency,
-    maximumFractionDigits: 0,
-  }).format(total);
+  const totalMinor = filtered.reduce(
+    (sum, row) => sum + Math.round(row.amount * 100),
+    0,
+  );
+  const totalLabel = formatMinor(totalMinor);
+  const dialogTitle = date ? `Movimientos del ${date}` : 'Movimientos de la sede';
+  const closeMismatch =
+    closeTotalMinor !== null &&
+    date === initialDate &&
+    Number(closeTotalMinor) !== totalMinor;
 
   return (
     <ContentDialog open={open} labelledBy="movements-title" onClose={onClose}>
       <div className="content-detail">
         <header className="content-detail-head">
-          <h2 id="movements-title">{title}</h2>
+          <h2 id="movements-title">{dialogTitle}</h2>
           <button type="button" className="content-icon-btn" aria-label="Cerrar" onClick={onClose}>
             <CloseGlyph />
           </button>
@@ -377,6 +382,14 @@ function MovementsDialog({
             </span>
             <strong>{totalLabel}</strong>
           </div>
+          {closeMismatch && (
+            <p className="movements-warning" role="status">
+              El cierre de ese día registró {formatMinor(Number(closeTotalMinor))}; los movimientos
+              con los filtros actuales suman {totalLabel}. La diferencia puede deberse a los filtros
+              aplicados o a cambios posteriores al cierre, así que el archivo no es la foto del
+              cierre.
+            </p>
+          )}
           {filtered.length === 0 ? (
             <p className="dash-empty">No hay movimientos con esos filtros.</p>
           ) : (
@@ -446,8 +459,8 @@ function MovementsDialog({
             <button
               type="button"
               className="button button-primary"
-              onClick={() => onExport(filtered)}
-              disabled={!filtered.length || exporting}
+              onClick={() => onExport(filtered, date)}
+              disabled={!filtered.length || exporting || !referencesReady}
             >
               <DownloadGlyph />
               {exporting ? 'Generando…' : 'Exportar Excel'}

@@ -9,7 +9,7 @@ import {
   venueKeys,
 } from '../api/venue';
 import { useActiveEstablishmentId } from './activeVenue';
-import { useOwnerCourts } from './useOwnerCourts';
+import { useOwnerCourts, type CourtsStatus } from './useOwnerCourts';
 import { dateInTimeZone, monthStart } from './venueTime';
 
 export { selectEstablishment } from './activeVenue';
@@ -69,6 +69,9 @@ export function useVenueData() {
   const courts = establishmentId
     ? owner.courts.filter((court) => court.establishmentId === establishmentId)
     : [];
+  const courtsStatus: CourtsStatus = establishmentId
+    ? (owner.spacesStatusByVenue[establishmentId] ?? 'loading')
+    : 'loading';
 
   return {
     ...owner,
@@ -76,6 +79,7 @@ export function useVenueData() {
     establishmentId,
     courts,
     courtCount: courts.length,
+    courtsStatus,
     detail,
     bookings,
     customers,
