@@ -181,6 +181,8 @@ export function CollectionsPage() {
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
+  const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'all'>('all');
 
   const establishmentQuery = useQuery({
     queryKey: establishmentKeys.detail(establishmentId),
@@ -239,32 +241,42 @@ export function CollectionsPage() {
       );
   }, [bookingsQuery.data, from, to, range, timeZone]);
 
-  const revenueRows = filtered.filter((booking) =>
+  const visible = useMemo(
+    () =>
+      filtered.filter(
+        (booking) =>
+          (paymentFilter === 'all' || booking.paymentMethod === paymentFilter) &&
+          (statusFilter === 'all' || booking.status === statusFilter),
+      ),
+    [filtered, paymentFilter, statusFilter],
+  );
+
+  const revenueRows = visible.filter((booking) =>
     REVENUE_STATUSES.has(booking.status),
   );
-  const cancelledRows = filtered.filter(
+  const cancelledRows = visible.filter(
     (booking) => booking.status === 'cancelled',
   );
-  const methodTotals = sumByMethod(filtered);
+  const methodTotals = sumByMethod(visible);
   const totalMinor = sumMinor(revenueRows);
   const cancelledMinor = sumMinor(cancelledRows);
-  const paged = paginate(filtered, page, PAGE_SIZE);
+  const paged = paginate(visible, page, PAGE_SIZE);
 
   useEffect(() => {
     setPage(1);
-  }, [from, to, establishmentId]);
+  }, [from, to, establishmentId, paymentFilter, statusFilter]);
 
   async function exportExcel() {
-    if (!filtered.length) return;
+    if (!visible.length) return;
     setExporting(true);
     try {
       const rows = movementRows(
-        filtered,
+        visible,
         spacesQuery.data ?? [],
         customersQuery.data ?? [],
         timeZone,
       );
-      const summary = recaudoSummary(filtered);
+      const summary = recaudoSummary(visible);
       const nombre = establishmentQuery.data?.name ?? 'sede';
       await downloadRecaudoXlsx(
         rows,
@@ -345,7 +357,7 @@ export function CollectionsPage() {
           <div className="session-badge">
             <span className="status-dot" aria-hidden="true" />
             <div>
-              <strong>{filtered.length} reservas</strong>
+              <strong>{visible.length} reservas</strong>
               <span>
                 {from} a {to}
               </span>
@@ -406,6 +418,38 @@ export function CollectionsPage() {
                 }
               />
             </label>
+            <label className="filter-field">
+              <span>Pago</span>
+              <select
+                value={paymentFilter}
+                onChange={(event) =>
+                  setPaymentFilter(event.target.value as PaymentMethod | 'all')
+                }
+              >
+                <option value="all">Todos</option>
+                {Object.entries(PAYMENT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="filter-field">
+              <span>Estado</span>
+              <select
+                value={statusFilter}
+                onChange={(event) =>
+                  setStatusFilter(event.target.value as BookingStatus | 'all')
+                }
+              >
+                <option value="all">Todos</option>
+                {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           {from > to && (
             <p className="filter-warning">
@@ -455,7 +499,7 @@ export function CollectionsPage() {
           <div className="panel-heading">
             <h2 id="bookings-title">Reservas del periodo</h2>
             <div className="panel-heading-actions">
-              <span className="pill pill-muted">{filtered.length}</span>
+              <span className="pill pill-muted">{visible.length}</span>
               <button
                 type="button"
                 className="button button-primary button-compact"
@@ -468,9 +512,9 @@ export function CollectionsPage() {
             </div>
           </div>
 
-          {filtered.length === 0 ? (
+          {visible.length === 0 ? (
             <div className="empty-state-inline">
-              <p>No hay reservas en el rango seleccionado.</p>
+              <p>No hay reservas con los filtros seleccionados.</p>
               <Link
                 className="button button-ghost button-compact"
                 to={`/panel/${establishmentId}/espacios`}
@@ -538,7 +582,7 @@ export function CollectionsPage() {
             </div>
           )}
 
-          {filtered.length > 0 && (
+          {visible.length > 0 && (
             <div className="report-pager">
               <span>
                 {paged.from}–{paged.to} de {paged.total}

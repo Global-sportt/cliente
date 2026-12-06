@@ -3733,6 +3733,16 @@ h3 {
   font-size: 18px;
 }
 
+.movements-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.movements-filters .filter-field {
+  flex: 1 1 150px;
+}
+
 .movements-table {
   max-height: 52vh;
   overflow: auto;

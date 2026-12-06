@@ -1,4 +1,4 @@
-import type { Booking } from '../api/venue';
+import type { Booking, BookingStatus, PaymentMethod } from '../api/venue';
 import type { SheetData } from 'write-excel-file/browser';
 import { PAYMENT_METHOD_LABEL, REVENUE_STATUSES, STATUS_LABEL, personName } from './bookingView';
 
@@ -15,6 +15,9 @@ export interface MovementRow {
   client: string;
   status: string;
   payment: string;
+  /** Códigos originales, para filtrar sin comparar textos traducidos. */
+  statusCode: BookingStatus;
+  paymentMethod: PaymentMethod;
   /** Unidades mayores (la API envía menores como string decimal). */
   amount: number;
   currency: string;
@@ -76,11 +79,33 @@ export function movementRows(
         client: personName(customer?.displayName, customer?.email, 'Jugador'),
         status: STATUS_LABEL[booking.status],
         payment: PAYMENT_METHOD_LABEL[booking.paymentMethod],
+        statusCode: booking.status,
+        paymentMethod: booking.paymentMethod,
         amount: Number(booking.totalMinor) / 100,
         currency: booking.currency,
         code: booking.publicCode,
       };
     });
+}
+
+export interface MovementFilters {
+  /** Día local (`YYYY-MM-DD`); vacío o ausente = todos. */
+  date?: string;
+  payment?: PaymentMethod | 'all';
+  status?: BookingStatus | 'all';
+}
+
+/** Filtro combinado (AND) de fecha, pago y estado. */
+export function filterMovements(
+  rows: readonly MovementRow[],
+  filters: MovementFilters,
+): MovementRow[] {
+  return rows.filter(
+    (row) =>
+      (!filters.date || row.date === filters.date) &&
+      (!filters.payment || filters.payment === 'all' || row.paymentMethod === filters.payment) &&
+      (!filters.status || filters.status === 'all' || row.statusCode === filters.status),
+  );
 }
 
 export interface RecaudoSummary {

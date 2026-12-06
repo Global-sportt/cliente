@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Booking, EstablishmentCustomer } from '../api/venue';
 import type { CourtItem } from './model';
-import { movementRows, recaudoSummary } from './exportMovements';
+import { filterMovements, movementRows, recaudoSummary } from './exportMovements';
 
 const courts = [
   {
@@ -96,5 +96,56 @@ describe('movementRows', () => {
 
     expect(movementRows(rows, courts, customers, 'America/Bogota')).toHaveLength(38);
     expect(recaudoSummary(rows).total).toBe(2_410_000);
+  });
+
+  it('filtra por fecha, pago y estado combinados', () => {
+    const rows = movementRows(
+      [
+        booking({
+          id: 'a',
+          publicCode: 'A',
+          startsAt: '2026-12-05T15:00:00.000Z',
+          paymentMethod: 'cash',
+          status: 'confirmed',
+        }),
+        booking({
+          id: 'b',
+          publicCode: 'B',
+          startsAt: '2026-12-05T16:00:00.000Z',
+          paymentMethod: 'cash',
+          status: 'cancelled',
+        }),
+        booking({
+          id: 'c',
+          publicCode: 'C',
+          startsAt: '2026-12-05T17:00:00.000Z',
+          paymentMethod: 'card',
+          status: 'confirmed',
+        }),
+        booking({
+          id: 'd',
+          publicCode: 'D',
+          startsAt: '2026-12-06T15:00:00.000Z',
+          paymentMethod: 'cash',
+          status: 'confirmed',
+        }),
+      ],
+      courts,
+      customers,
+      'America/Bogota',
+    );
+
+    expect(
+      filterMovements(rows, { date: '2026-12-05', payment: 'cash', status: 'confirmed' }).map(
+        (row) => row.code,
+      ),
+    ).toEqual(['A']);
+    expect(filterMovements(rows, { payment: 'card' }).map((row) => row.code)).toEqual(['C']);
+    expect(filterMovements(rows, { status: 'cancelled' }).map((row) => row.code)).toEqual(['B']);
+  });
+
+  it('devuelve vacío si la fecha no tiene movimientos', () => {
+    const rows = movementRows([booking({})], courts, customers, 'America/Bogota');
+    expect(filterMovements(rows, { date: '2026-12-07' })).toEqual([]);
   });
 });

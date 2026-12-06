@@ -1,19 +1,27 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../api/establishments';
-import { closeDay, reopenDay } from '../../api/venue';
+import { closeDay, reopenDay, type BookingStatus, type PaymentMethod } from '../../api/venue';
 import { useToast } from '../../components/ToastProvider';
 import { ContentDialog } from '../../components/dashboard/content/ContentDialog';
 import { CloseGlyph, DownloadGlyph, EyeGlyph, TicketGlyph } from '../../components/dashboard/content/ContentIcons';
 import { ReservationChart } from '../../components/dashboard/ReservationChart';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
-import { chartFromBookings, monthSummary, personName } from '../../dashboard/bookingView';
+import {
+  chartFromBookings,
+  monthSummary,
+  PAYMENT_METHOD_LABEL,
+  personName,
+  STATUS_LABEL,
+} from '../../dashboard/bookingView';
 import {
   downloadMovementsXlsx,
+  filterMovements,
   movementRows,
   type MovementRow,
 } from '../../dashboard/exportMovements';
+import { paginate } from '../../dashboard/pagination';
 import { formatCount, formatMinor, type ChartRange, type ChartPoint } from '../../dashboard/model';
 import { useVenueData } from '../../dashboard/useVenueData';
 
@@ -59,11 +67,6 @@ export function ReportsPage() {
         : [],
     [data.timeZone, data.bookings.data, data.courts, customers],
   );
-
-  const visibleMovements =
-    movementsView && movementsView !== 'all'
-      ? movements.filter((row) => row.date === movementsView)
-      : movements;
 
   const memberById = useMemo(
     () => new Map((data.memberships.data ?? []).map((member) => [member.userId, member])),
@@ -259,13 +262,14 @@ export function ReportsPage() {
             ? `Movimientos del ${movementsView}`
             : 'Movimientos de la sede'
         }
-        rows={visibleMovements}
+        rows={movements}
+        initialDate={movementsView && movementsView !== 'all' ? movementsView : ''}
         currency={data.currency ?? 'COP'}
         exporting={exporting}
         onClose={() => setMovementsView(null)}
-        onExport={() =>
+        onExport={(rows) =>
           void exportRows(
-            visibleMovements,
+            rows,
             movementsView && movementsView !== 'all' ? movementsView : '',
           )
         }
@@ -278,6 +282,7 @@ function MovementsDialog({
   open,
   title,
   rows,
+  initialDate,
   currency,
   exporting,
   onClose,
@@ -286,12 +291,36 @@ function MovementsDialog({
   open: boolean;
   title: string;
   rows: readonly MovementRow[];
+  initialDate: string;
   currency: string;
   exporting: boolean;
   onClose: () => void;
-  onExport: () => void;
+  onExport: (rows: readonly MovementRow[]) => void;
 }) {
-  const total = rows.reduce((sum, row) => sum + row.amount, 0);
+  const [date, setDate] = useState('');
+  const [payment, setPayment] = useState<PaymentMethod | 'all'>('all');
+  const [status, setStatus] = useState<BookingStatus | 'all'>('all');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    if (!open) return;
+    setDate(initialDate);
+    setPayment('all');
+    setStatus('all');
+    setPage(1);
+  }, [open, initialDate]);
+
+  const filtered = useMemo(
+    () => filterMovements(rows, { date, payment, status }),
+    [rows, date, payment, status],
+  );
+  const paged = paginate(filtered, page, 10);
+
+  useEffect(() => {
+    setPage(1);
+  }, [date, payment, status]);
+
+  const total = filtered.reduce((sum, row) => sum + row.amount, 0);
   const totalLabel = new Intl.NumberFormat('es-CO', {
     style: 'currency',
     currency,
@@ -308,12 +337,48 @@ function MovementsDialog({
           </button>
         </header>
         <div className="movements-body">
+          <div className="movements-filters">
+            <label className="filter-field">
+              <span>Fecha</span>
+              <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+            </label>
+            <label className="filter-field">
+              <span>Pago</span>
+              <select
+                value={payment}
+                onChange={(event) => setPayment(event.target.value as PaymentMethod | 'all')}
+              >
+                <option value="all">Todos</option>
+                {Object.entries(PAYMENT_METHOD_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="filter-field">
+              <span>Estado</span>
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.target.value as BookingStatus | 'all')}
+              >
+                <option value="all">Todos</option>
+                {Object.entries(STATUS_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <div className="movements-summary">
-            <span>{rows.length} movimientos</span>
+            <span>
+              {filtered.length} movimientos · {paged.from}–{paged.to} visibles
+            </span>
             <strong>{totalLabel}</strong>
           </div>
-          {rows.length === 0 ? (
-            <p className="dash-empty">No hay movimientos para esta selección.</p>
+          {filtered.length === 0 ? (
+            <p className="dash-empty">No hay movimientos con esos filtros.</p>
           ) : (
             <div className="content-table-wrap movements-table">
               <table className="content-table">
@@ -330,7 +395,7 @@ function MovementsDialog({
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row) => (
+                  {paged.items.map((row) => (
                     <tr key={row.code}>
                       <td>{row.date}</td>
                       <td>{row.time}</td>
@@ -346,6 +411,34 @@ function MovementsDialog({
               </table>
             </div>
           )}
+          {filtered.length > 0 && (
+            <div className="report-pager">
+              <span>
+                {paged.from}–{paged.to} de {paged.total}
+              </span>
+              <div className="report-pager-actions">
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => setPage(paged.page - 1)}
+                  disabled={paged.page <= 1}
+                >
+                  Anterior
+                </button>
+                <span>
+                  Página {paged.page} de {paged.pageCount}
+                </span>
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => setPage(paged.page + 1)}
+                  disabled={paged.page >= paged.pageCount}
+                >
+                  Siguiente
+                </button>
+              </div>
+            </div>
+          )}
           <div className="content-actions">
             <button type="button" className="button button-ghost" onClick={onClose}>
               Cerrar
@@ -353,8 +446,8 @@ function MovementsDialog({
             <button
               type="button"
               className="button button-primary"
-              onClick={onExport}
-              disabled={!rows.length || exporting}
+              onClick={() => onExport(filtered)}
+              disabled={!filtered.length || exporting}
             >
               <DownloadGlyph />
               {exporting ? 'Generando…' : 'Exportar Excel'}
