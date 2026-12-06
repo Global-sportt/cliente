@@ -68,6 +68,8 @@ export function ReportsPage() {
     [data.timeZone, data.bookings.data, data.courts, customers],
   );
 
+  const referencesReady = data.customers.isSuccess && data.courtsStatus === 'ready';
+
   const memberById = useMemo(
     () => new Map((data.memberships.data ?? []).map((member) => [member.userId, member])),
     [data.memberships.data],
@@ -81,7 +83,7 @@ export function ReportsPage() {
   }
 
   async function exportRows(rows: readonly MovementRow[], suffix = '') {
-    if (!rows.length) return;
+    if (!rows.length || !referencesReady) return;
     setExporting(true);
     try {
       await downloadMovementsXlsx(rows, `movimientos-${suffix || data.today || 'sede'}.xlsx`);
@@ -169,7 +171,7 @@ export function ReportsPage() {
             type="button"
             className="button button-primary"
             onClick={() => void exportRows(movements)}
-            disabled={!movements.length || exporting}
+            disabled={!movements.length || exporting || !referencesReady}
           >
             <DownloadGlyph />
             {exporting ? 'Generando…' : 'Exportar Excel'}
@@ -264,7 +266,7 @@ export function ReportsPage() {
         }
         rows={movements}
         initialDate={movementsView && movementsView !== 'all' ? movementsView : ''}
-        currency={data.currency ?? 'COP'}
+        referencesReady={referencesReady}
         exporting={exporting}
         onClose={() => setMovementsView(null)}
         onExport={(rows) =>
@@ -283,7 +285,7 @@ function MovementsDialog({
   title,
   rows,
   initialDate,
-  currency,
+  referencesReady,
   exporting,
   onClose,
   onExport,
@@ -292,7 +294,7 @@ function MovementsDialog({
   title: string;
   rows: readonly MovementRow[];
   initialDate: string;
-  currency: string;
+  referencesReady: boolean;
   exporting: boolean;
   onClose: () => void;
   onExport: (rows: readonly MovementRow[]) => void;
@@ -320,12 +322,11 @@ function MovementsDialog({
     setPage(1);
   }, [date, payment, status]);
 
-  const total = filtered.reduce((sum, row) => sum + row.amount, 0);
-  const totalLabel = new Intl.NumberFormat('es-CO', {
-    style: 'currency',
-    currency,
-    maximumFractionDigits: 0,
-  }).format(total);
+  const totalMinor = filtered.reduce(
+    (sum, row) => sum + Math.round(row.amount * 100),
+    0,
+  );
+  const totalLabel = formatMinor(totalMinor);
 
   return (
     <ContentDialog open={open} labelledBy="movements-title" onClose={onClose}>
@@ -447,7 +448,7 @@ function MovementsDialog({
               type="button"
               className="button button-primary"
               onClick={() => onExport(filtered)}
-              disabled={!filtered.length || exporting}
+              disabled={!filtered.length || exporting || !referencesReady}
             >
               <DownloadGlyph />
               {exporting ? 'Generando…' : 'Exportar Excel'}
