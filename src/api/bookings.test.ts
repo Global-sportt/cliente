@@ -10,12 +10,22 @@ vi.mock('./client', () => ({
 
 import {
   fetchEstablishmentBookings,
+  normalizePaginatedBookings,
   updateBookingStatus,
 } from './bookings';
 
 describe('bookings API', () => {
   beforeEach(() => {
     request.mockReset();
+  });
+
+  it('normaliza un array legacy como una sola página', () => {
+    const row = { id: 'b1' } as never;
+    expect(normalizePaginatedBookings([row])).toEqual({
+      items: [row],
+      nextCursor: null,
+      hasMore: false,
+    });
   });
 
   it('lista reservas con params', async () => {

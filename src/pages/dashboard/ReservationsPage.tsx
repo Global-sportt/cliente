@@ -75,6 +75,7 @@ export function ReservationsPage() {
   const [selected, setSelected] = useState<BookingView | null>(null);
   const [listPage, setListPage] = useState(1);
   const [listCursorsByPage, setListCursorsByPage] = useState<(string | null)[]>([null]);
+  const [mockListRevision, setMockListRevision] = useState(0);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
   const flowMock = paymentFlowMockEnabled();
   const activeListCursor = listCursorsByPage[listPage - 1] ?? undefined;
@@ -129,7 +130,12 @@ export function ReservationsPage() {
       }),
     enabled: Boolean(data.establishmentId) && !flowMock,
     retry: shouldRetry,
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => {
+      const previousEstablishmentId = previousQuery?.queryKey[1];
+      const currentEstablishmentId = data.establishmentId ?? 'none';
+      if (previousEstablishmentId !== currentEstablishmentId) return undefined;
+      return previous;
+    },
   });
 
   useEffect(() => {
@@ -145,7 +151,7 @@ export function ReservationsPage() {
 
   const mockBookingsForList = useMemo(
     () => bookingsForOperationsPanel(mockTenantBookings(tenantId)),
-    [tenantId],
+    [tenantId, mockListRevision],
   );
 
   const mockPaged = useMemo(
@@ -220,7 +226,16 @@ export function ReservationsPage() {
   useEffect(() => {
     setListPage(1);
     setListCursorsByPage([null]);
+    setSelected(null);
   }, [data.establishmentId]);
+
+  const pageOnlyCancelled =
+    !flowMock &&
+    bookingsPageQuery.isSuccess &&
+    (bookingsPageQuery.data?.items.length ?? 0) > 0 &&
+    views.length === 0;
+
+  const showListPager = views.length > 0 || listHasMore || listPage > 1;
 
   const rangeStart = views.length ? (listPage - 1) * PAGE_SIZE + 1 : 0;
   const rangeEnd = (listPage - 1) * PAGE_SIZE + views.length;
@@ -295,6 +310,7 @@ export function ReservationsPage() {
           venueKeys.bookings(data.establishmentId),
           (current) => upsertBookings(current ?? [], result.bookings),
         );
+        setMockListRevision((revision) => revision + 1);
       }
       const bookedPlayer =
         result.bookings[0]?.playerId ??
@@ -409,6 +425,9 @@ export function ReservationsPage() {
     },
     onSuccess: async (booking) => {
       if (!data.establishmentId || !data.timeZone) return;
+      if (flowMock) {
+        setMockListRevision((revision) => revision + 1);
+      }
       if (booking.status === 'cancelled') {
         queryClient.setQueryData<Booking[]>(venueKeys.bookings(data.establishmentId), (current) =>
           removeBookingById(current ?? [], booking.id),
@@ -515,7 +534,14 @@ export function ReservationsPage() {
           {bookingsPageQuery.isError && !flowMock && (
             <p className="dash-empty">{apiMessage(bookingsPageQuery.error)}</p>
           )}
-          {views.length === 0 && (bookingsPageQuery.isSuccess || flowMock) && (
+          {pageOnlyCancelled && (
+            <p className="dash-empty">
+              Esta página solo tiene reservas canceladas. Avanza con Siguiente para ver el resto.
+            </p>
+          )}
+          {views.length === 0 &&
+            !pageOnlyCancelled &&
+            (bookingsPageQuery.isSuccess || flowMock) && (
             <p className="dash-empty">Todavía no hay reservas en esta sede.</p>
           )}
           <ul className="dash-bookings dash-bookings-page">
@@ -542,7 +568,7 @@ export function ReservationsPage() {
               </li>
             ))}
           </ul>
-          {views.length > 0 && (
+          {showListPager && (
             <div className="dash-pager">
               <span>
                 Mostrando {rangeStart}–{rangeEnd}

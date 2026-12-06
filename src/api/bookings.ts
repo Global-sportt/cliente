@@ -72,11 +72,27 @@ export const fetchEstablishmentBooking = (
 export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
   request<Booking>(`/me/bookings/${encodeURIComponent(bookingId)}`);
 
-export function fetchEstablishmentBookings(
+/** Acepta la respuesta paginada nueva o un array legacy (rollout/rollback de API). */
+export function normalizePaginatedBookings(data: unknown): PaginatedBookings {
+  if (Array.isArray(data)) {
+    return { items: data, nextCursor: null, hasMore: false };
+  }
+  if (data && typeof data === 'object' && 'items' in data) {
+    const page = data as PaginatedBookings;
+    return {
+      items: Array.isArray(page.items) ? page.items : [],
+      nextCursor: page.nextCursor ?? null,
+      hasMore: Boolean(page.hasMore),
+    };
+  }
+  return { items: [], nextCursor: null, hasMore: false };
+}
+
+export async function fetchEstablishmentBookings(
   establishmentId: string,
   query: BookingListQuery = {},
 ): Promise<PaginatedBookings> {
-  return request<PaginatedBookings>(
+  const raw = await request<unknown>(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings`,
     {
       params: {
@@ -89,6 +105,34 @@ export function fetchEstablishmentBookings(
       },
     },
   );
+  return normalizePaginatedBookings(raw);
+}
+
+/** Busca una reserva recorriendo páginas hasta encontrarla (o agotar el cursor). */
+export async function findEstablishmentBookingInList(
+  establishmentId: string,
+  bookingId: string,
+  query: Omit<BookingListQuery, 'cursor' | 'limit'> = {},
+): Promise<Booking | undefined> {
+  let cursor: string | undefined;
+  const seenCursors = new Set<string | undefined>();
+
+  for (;;) {
+    if (seenCursors.has(cursor)) break;
+    seenCursors.add(cursor);
+
+    const page = await fetchEstablishmentBookings(establishmentId, {
+      ...query,
+      cursor,
+      limit: BOOKINGS_LIST_MAX_LIMIT,
+    });
+    const found = page.items.find((item) => item.id === bookingId);
+    if (found) return found;
+    if (!page.hasMore || !page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+
+  return undefined;
 }
 
 /** Recorre cursor hasta traer todas las páginas (reportes, dashboard). */

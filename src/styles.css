@@ -3833,6 +3833,7 @@ h3 {
 .dash-shift-close-stage.is-closed .dash-shift-close-sun {
   opacity: 0;
   transform: translateY(10px);
+  animation: none;
 }
 
 .dash-shift-close-stage.is-closed .dash-shift-close-moon {

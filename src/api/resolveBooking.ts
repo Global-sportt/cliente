@@ -1,7 +1,7 @@
 import { ApiError } from './client';
 import {
   fetchEstablishmentBooking,
-  fetchAllEstablishmentBookings,
+  findEstablishmentBookingInList,
   fetchMyBooking,
   type Booking,
 } from './bookings';
@@ -25,8 +25,7 @@ export const resolveEstablishmentBooking = async (
     return await fetchEstablishmentBooking(establishmentId, bookingId);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
-      const list = await fetchAllEstablishmentBookings(establishmentId);
-      const found = list.find((item) => item.id === bookingId);
+      const found = await findEstablishmentBookingInList(establishmentId, bookingId);
       if (found) return found;
     }
     throw error;
