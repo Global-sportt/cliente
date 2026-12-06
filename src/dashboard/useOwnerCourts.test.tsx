@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTransport } from '../api/testTransport';
 
@@ -68,7 +68,7 @@ describe('useOwnerCourts', () => {
     transport.restore();
   });
 
-  it('en vista previa devuelve la sede y la cancha demo sin llamar a la API', () => {
+  it('en vista previa devuelve la sede y la cancha demo sin llamar a la API', async () => {
     useAuth.mockReturnValue({ status: 'authenticated' });
     routesPreviewOpen.mockReturnValue(true);
 
@@ -77,10 +77,13 @@ describe('useOwnerCourts', () => {
     expect(result.current.canManage).toBe(true);
     expect(result.current.courts).toHaveLength(1);
     expect(result.current.venues[0].name).toBe('Sede (vista previa)');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(transport.requests).toHaveLength(0);
   });
 
-  it('sin sesión no consulta sedes ni habilita el panel', () => {
+  it('sin sesión no consulta sedes ni habilita el panel', async () => {
     useAuth.mockReturnValue({ status: 'anonymous' });
     routesPreviewOpen.mockReturnValue(false);
 
@@ -88,6 +91,9 @@ describe('useOwnerCourts', () => {
 
     expect(result.current.canManage).toBe(false);
     expect(result.current.courts).toEqual([]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(transport.requests).toHaveLength(0);
   });
 
