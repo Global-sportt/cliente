@@ -504,7 +504,7 @@ export function CollectionsPage() {
                 type="button"
                 className="button button-primary button-compact"
                 onClick={() => void exportExcel()}
-                disabled={!filtered.length || exporting}
+                disabled={!visible.length || exporting}
               >
                 <DownloadGlyph />
                 {exporting ? 'Generando…' : 'Exportar Excel'}
