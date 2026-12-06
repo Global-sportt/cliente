@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './client';
 import {
   buildRecaudoView,
+  fetchAllRecaudoMovements,
   fetchPaymentsList,
   fetchPaymentsRecaudo,
   fetchPaymentsSummary,
@@ -159,6 +160,50 @@ describe('payments API', () => {
       '/auth/csrf',
       '/auth/refresh',
     ]);
+  });
+
+  it('fetchAllRecaudoMovements recorre cursores', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        ...recaudoPayload,
+        movements: recaudoPayload.movements,
+        hasMore: false,
+        nextCursor: null,
+      },
+    }));
+
+    let calls = 0;
+    transport.setHandler(() => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          status: 200,
+          data: {
+            ...recaudoPayload,
+            movements: [recaudoPayload.movements[0]],
+            hasMore: true,
+            nextCursor: 'page-2',
+          },
+        };
+      }
+      return {
+        status: 200,
+        data: {
+          ...recaudoPayload,
+          movements: [{ ...recaudoPayload.movements[0], bookingId: 'b2' }],
+          hasMore: false,
+          nextCursor: null,
+        },
+      };
+    });
+
+    const rows = await fetchAllRecaudoMovements('est-1', {
+      from: '2026-11-01',
+      to: '2026-11-28',
+    });
+    expect(rows).toHaveLength(2);
+    expect(transport.requests).toHaveLength(2);
   });
 
   it('arma la vista de recaudo a partir de la respuesta', () => {

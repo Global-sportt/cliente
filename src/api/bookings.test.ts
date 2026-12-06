@@ -9,7 +9,9 @@ vi.mock('./client', () => ({
 }));
 
 import {
+  fetchAllEstablishmentBookings,
   fetchEstablishmentBookings,
+  findEstablishmentBookingInList,
   normalizePaginatedBookings,
   updateBookingStatus,
 } from './bookings';
@@ -26,6 +28,41 @@ describe('bookings API', () => {
       nextCursor: null,
       hasMore: false,
     });
+  });
+
+  it('encuentra una reserva recorriendo páginas', async () => {
+    request
+      .mockResolvedValueOnce({
+        items: [{ id: 'other' }],
+        nextCursor: 'page-2',
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 'target', publicCode: 'BK-T' }],
+        nextCursor: null,
+        hasMore: false,
+      });
+
+    const found = await findEstablishmentBookingInList('est-1', 'target');
+    expect(found?.id).toBe('target');
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('fetchAllEstablishmentBookings agrega todas las páginas', async () => {
+    request
+      .mockResolvedValueOnce({
+        items: [{ id: 'a' }],
+        nextCursor: 'c2',
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 'b' }],
+        nextCursor: null,
+        hasMore: false,
+      });
+
+    const rows = await fetchAllEstablishmentBookings('est-1');
+    expect(rows.map((row) => row.id)).toEqual(['a', 'b']);
   });
 
   it('lista reservas con params', async () => {

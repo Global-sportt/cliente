@@ -6,6 +6,7 @@ import {
   downloadRecaudoXlsx,
   filterMovements,
   movementRows,
+  movementRowsFromLedger,
   recaudoSummary,
 } from './exportMovements';
 
@@ -63,6 +64,37 @@ function booking(overrides: Partial<Booking>): Booking {
     ...overrides,
   } as Booking;
 }
+
+describe('movementRowsFromLedger', () => {
+  it('mapea una fila del ledger con hora local', () => {
+    const [row] = movementRowsFromLedger(
+      [
+        {
+          bookingId: 'b1',
+          publicCode: 'BK1',
+          espacio: { id: 's1', name: 'Cancha Norte' },
+          jugador: { id: 'u1', displayName: 'Ana' },
+          startsAt: '2026-12-05T23:30:00.000Z',
+          endsAt: '2026-12-06T00:30:00.000Z',
+          status: 'confirmed',
+          paymentMethod: 'transfer',
+          totalMinor: '5000000',
+          currency: 'COP',
+          cancelledAt: null,
+        },
+      ],
+      'America/Bogota',
+    );
+    expect(row).toMatchObject({
+      date: '2026-12-05',
+      court: 'Cancha Norte',
+      client: 'Ana',
+      payment: 'Transferencia',
+      amount: 50000,
+      code: 'BK1',
+    });
+  });
+});
 
 describe('movementRows', () => {
   it('convierte a fecha y hora locales de la sede', () => {
