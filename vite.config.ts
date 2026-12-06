@@ -18,9 +18,10 @@ export default defineConfig({
         'src/vite-env.d.ts',
         'src/**/*.css',
       ],
-      // Ratchet: el umbral vive en Vitest/CI, no en Sonar (cuyo gate es de
-      // organización y solo mide código nuevo). Nunca se baja: cada mejora
-      // sube estos números y el baseline versionado de `coverage-baseline.json`.
+      // Ratchet: el umbral vive en Vitest (y falla dentro del step existente
+      // `npm run coverage:sonar`). Sonar solo gatea código nuevo; su gate es de
+      // organización y no se versiona en el repo. Cada mejora sube estos
+      // números; nunca se bajan.
       thresholds: {
         global: {
           statements: 87,

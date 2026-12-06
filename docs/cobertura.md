@@ -12,7 +12,7 @@ No hay workflow de CI nuevo. `npm run coverage:sonar` corre dentro del job que
 ya existe (`.github/workflows/sonarcloud.yml`): Vitest aplica los umbrales y
 falla el step si no se cumplen. Sonar **no** tiene condición de cobertura
 global; su quality gate es de organización y no se versiona en el repo. Poner
-una condición global ahora (con el baseline histórico de ~42.8%) bloquearía
+una condición global ahora (con la cobertura histórica de ~42.8%) bloquearía
 todos los PRs. Cuando la cobertura global llegue a 80%, se agrega esa condición
 en Sonar a nivel de organización, sin tocar el CI.
 
