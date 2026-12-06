@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
@@ -10,14 +10,25 @@ import {
   type Booking,
   type BookingStatus,
 } from '../../api/venue';
+import { OwnerEventDialog } from '../../components/dashboard/OwnerEventDialog';
+import { PlusGlyph, TrashGlyph } from '../../components/dashboard/content/ContentIcons';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { personName, STATUS_LABEL, type BookingView } from '../../dashboard/bookingView';
 import { formatMinor } from '../../dashboard/model';
 import { removeBookingById } from '../../dashboard/bookingList';
+import { useOwnerEvents } from '../../dashboard/useOwnerEvents';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { formatMonthTitle, formatSchedule, monthStart, shiftDate } from '../../dashboard/venueTime';
+import {
+  EVENT_KIND_LABEL,
+  eventRange,
+  eventsForSpace,
+  eventsOnDate,
+  globalEvents,
+  type OwnerEvent,
+} from '../../mocks/ownerEvents';
 
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
@@ -28,8 +39,11 @@ export function CalendarPage() {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [visibleMonth, setVisibleMonth] = useState<string | null>(null);
   const [selected, setSelected] = useState<BookingView | null>(null);
+  const [eventOpen, setEventOpen] = useState(false);
   const day = selectedDay ?? data.today;
   const monthAnchor = visibleMonth ?? data.today;
+
+  const ownerEvents = useOwnerEvents(data.establishmentId, data.today);
 
   const agenda = useQuery({
     queryKey: venueKeys.agenda(data.establishmentId ?? 'none', day ?? ''),
@@ -70,6 +84,24 @@ export function CalendarPage() {
   });
 
   const cells = monthAnchor ? monthCells(monthAnchor) : [];
+  const eventDays = useMemo(
+    () => new Set(ownerEvents.events.map((event) => event.date)),
+    [ownerEvents.events],
+  );
+  const dayEvents = useMemo(
+    () => (day ? eventsOnDate(ownerEvents.events, day) : []),
+    [ownerEvents.events, day],
+  );
+  const globalDayEvents = globalEvents(dayEvents);
+  const courtDayEvents = dayEvents.filter((event) => event.spaceId !== null);
+
+  function removeEvent(event: OwnerEvent) {
+    ownerEvents.removeEvent(event.id);
+    toast.success({
+      title: 'Evento eliminado',
+      message: `${event.title} salió del calendario.`,
+    });
+  }
 
   return (
     <section className="dash-page">
@@ -77,11 +109,23 @@ export function CalendarPage() {
         <div>
           <h2>Calendario</h2>
           <p>
-            {monthAnchor ? formatMonthTitle(monthAnchor) : 'Calendario de la sede'}. La agenda pide un día local
-            YYYY-MM-DD.
+            {monthAnchor ? formatMonthTitle(monthAnchor) : 'Calendario de la sede'}. Organiza el horario con
+            reservas y eventos.{' '}
+            <span className="dash-demo-note">Los eventos se guardan solo en este navegador.</span>
           </p>
         </div>
-        <VenueSwitch />
+        <div className="dash-page-actions">
+          <button
+            type="button"
+            className="button button-primary button-compact"
+            onClick={() => setEventOpen(true)}
+            disabled={!data.establishmentId}
+          >
+            <PlusGlyph />
+            Nuevo evento
+          </button>
+          <VenueSwitch />
+        </div>
       </header>
       <div className="dash-card dash-calendar">
         <div className="dash-calendar-nav">
@@ -118,7 +162,10 @@ export function CalendarPage() {
                 ].filter(Boolean).join(' ') || undefined}
                 onClick={() => setSelectedDay(cell)}
               >
-                {Number(cell.slice(8))}
+                <span>{Number(cell.slice(8))}</span>
+                {eventDays.has(cell) ? (
+                  <span className="dash-calendar-dot" aria-label="Tiene eventos" />
+                ) : null}
               </button>
             ) : (
               <span key={`empty-${index}`} />
@@ -133,15 +180,32 @@ export function CalendarPage() {
         {agenda.data && (
           <>
             <p className="dash-agenda-total">
-              {agenda.data.totals.bookings} reservas · {formatMinor(agenda.data.totals.revenueMinor)} en ingresos del día
+              {agenda.data.totals.bookings} reservas · {dayEvents.length} eventos ·{' '}
+              {formatMinor(agenda.data.totals.revenueMinor)} en ingresos del día
             </p>
-            {agenda.data.spaces.map((space) => (
-              <article key={space.id} className="dash-card">
-                <h3>{space.name}</h3>
-                {space.bookings.length === 0 && <p className="dash-empty">Sin reservas.</p>}
+          </>
+        )}
+        {!agenda.data && dayEvents.length > 0 && (
+          <p className="dash-agenda-total">{dayEvents.length} eventos</p>
+        )}
+        {globalDayEvents.length > 0 && (
+          <article className="dash-card">
+            <h3>Toda la sede</h3>
+            <EventList events={globalDayEvents} onRemove={removeEvent} />
+          </article>
+        )}
+        {agenda.data?.spaces.map((space) => {
+          const spaceEvents = eventsForSpace(dayEvents, space.id);
+          return (
+            <article key={space.id} className="dash-card">
+              <h3>{space.name}</h3>
+              {space.bookings.length === 0 && spaceEvents.length === 0 && (
+                <p className="dash-empty">Sin reservas ni eventos.</p>
+              )}
+              {space.bookings.length > 0 && (
                 <ul className="dash-bookings">
                   {space.bookings.map((booking) => {
-                    const view = agendaView(booking, agenda.data.timezone, data);
+                    const view = agendaView(booking, agenda.data!.timezone, data);
                     return (
                       <li key={booking.id}>
                         <button type="button" className="dash-booking" onClick={() => setSelected(view)}>
@@ -157,9 +221,16 @@ export function CalendarPage() {
                     );
                   })}
                 </ul>
-              </article>
-            ))}
-          </>
+              )}
+              {spaceEvents.length > 0 && <EventList events={spaceEvents} onRemove={removeEvent} />}
+            </article>
+          );
+        })}
+        {!agenda.data && courtDayEvents.length > 0 && (
+          <article className="dash-card">
+            <h3>Eventos por cancha</h3>
+            <EventList events={courtDayEvents} onRemove={removeEvent} />
+          </article>
         )}
       </section>
       <ReservationDetail
@@ -172,7 +243,50 @@ export function CalendarPage() {
         }
         statusPending={statusChange.isPending}
       />
+      {eventOpen && data.establishmentId && (
+        <OwnerEventDialog
+          open={eventOpen}
+          establishmentId={data.establishmentId}
+          spaces={data.courts.map((court) => ({ id: court.id, name: court.name }))}
+          defaultDate={day ?? data.today ?? ''}
+          events={ownerEvents.events}
+          onClose={() => setEventOpen(false)}
+        />
+      )}
     </section>
+  );
+}
+
+function EventList({
+  events,
+  onRemove,
+}: {
+  events: readonly OwnerEvent[];
+  onRemove: (event: OwnerEvent) => void;
+}) {
+  return (
+    <ul className="dash-events">
+      {events.map((event) => (
+        <li key={event.id} className={`dash-event is-${event.kind}`}>
+          <span className="dash-event-dot" aria-hidden="true" />
+          <span className="dash-event-body">
+            <strong>{event.title}</strong>
+            <small>{eventRange(event)}</small>
+            {event.notes ? <small className="dash-event-notes">{event.notes}</small> : null}
+          </span>
+          <em className={`dash-event-kind is-${event.kind}`}>{EVENT_KIND_LABEL[event.kind]}</em>
+          <button
+            type="button"
+            className="content-icon-btn"
+            aria-label={`Eliminar ${event.title}`}
+            title="Eliminar evento"
+            onClick={() => onRemove(event)}
+          >
+            <TrashGlyph />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

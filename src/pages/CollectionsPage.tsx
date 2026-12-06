@@ -1,11 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { BookingStatus, PaymentMethod } from '../api/bookings';
+import type { PaymentLedgerEntry } from '../api/payments';
 import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
 import { AppHeader } from '../components/AppHeader';
 import { FullPageLoader } from '../components/FullPageLoader';
+import { useToast } from '../components/ToastProvider';
+import { DownloadGlyph } from '../components/dashboard/content/ContentIcons';
+import { PAYMENT_METHOD_LABEL, STATUS_LABEL } from '../dashboard/bookingView';
+import {
+  downloadRecaudoXlsx,
+  type MovementRow,
+  type RecaudoSummary,
+} from '../dashboard/exportMovements';
+import { paginate } from '../dashboard/pagination';
 import { useEstablishmentRecaudo } from './useEstablishmentRecaudo';
+
+const PAGE_SIZE = 12;
 
 const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   cash: 'Efectivo',
@@ -83,13 +95,96 @@ function formatTime(instant: string, timeZone: string): string {
   }
 }
 
+function slugify(value: string): string {
+  return (
+    value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'sede'
+  );
+}
+
+function ledgerMovementRows(
+  movements: readonly PaymentLedgerEntry[],
+  timeZone: string,
+): MovementRow[] {
+  const dateFormat = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const timeFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  return movements.map((movement) => {
+    const startsAt = new Date(movement.startsAt);
+    const endsAt = new Date(movement.endsAt);
+    const time = timeFormat.format(startsAt);
+    const endTime = timeFormat.format(endsAt);
+    return {
+      date: dateFormat.format(startsAt),
+      time,
+      endTime,
+      schedule: `${time} – ${endTime}`,
+      court: movement.espacio.name,
+      client:
+        movement.jugador.displayName?.trim() || 'Cliente del establecimiento',
+      status: STATUS_LABEL[movement.status],
+      payment: PAYMENT_METHOD_LABEL[movement.paymentMethod],
+      statusCode: movement.status,
+      paymentMethod: movement.paymentMethod,
+      amount: Number(movement.totalMinor) / 100,
+      currency: movement.currency,
+      code: movement.publicCode,
+    };
+  });
+}
+
+function recaudoSummaryFromView(
+  view: ReturnType<typeof useEstablishmentRecaudo>['view'],
+): RecaudoSummary {
+  const totals = view.totalsByPaymentMethod;
+  return {
+    total: Number(view.collectedMinor) / 100,
+    revenueCount: view.collectedCount,
+    cash: Number(totals.cash.totalMinor) / 100,
+    cashCount: totals.cash.count,
+    transfer: Number(totals.transfer.totalMinor) / 100,
+    transferCount: totals.transfer.count,
+    card: Number(totals.card.totalMinor) / 100,
+    cardCount: totals.card.count,
+    cancelled: Number(view.cancelledMinor) / 100,
+    cancelledCount: view.cancelledCount,
+  };
+}
+
 export function CollectionsPage() {
   const { establishmentId = '' } = useParams();
   const navigate = useNavigate();
   const access = useMemberships();
+  const toast = useToast();
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const [page, setPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
+  const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'all'>('all');
 
-  const recaudo = useEstablishmentRecaudo(establishmentId, range);
+  const listFilters = useMemo(
+    () => ({
+      paymentMethod: paymentFilter === 'all' ? undefined : paymentFilter,
+      status: statusFilter === 'all' ? undefined : statusFilter,
+    }),
+    [paymentFilter, statusFilter],
+  );
+
+  const recaudo = useEstablishmentRecaudo(establishmentId, range, listFilters);
   const {
     view,
     from,
@@ -106,6 +201,38 @@ export function CollectionsPage() {
   );
 
   const totalsPending = isRecaudoLoading;
+  const tableRows = totalsPending ? [] : view.movements;
+  const paged = paginate(tableRows, page, PAGE_SIZE);
+
+  useEffect(() => {
+    setPage(1);
+  }, [from, to, establishmentId, paymentFilter, statusFilter]);
+
+  async function exportExcel() {
+    if (totalsPending || !tableRows.length) return;
+    setExporting(true);
+    try {
+      const rows = ledgerMovementRows(tableRows, view.timezone);
+      const summary = recaudoSummaryFromView(view);
+      const nombre = establishmentQuery.data?.name ?? 'sede';
+      await downloadRecaudoXlsx(
+        rows,
+        summary,
+        `recaudo-${slugify(nombre)}-${view.periodFrom}-${view.periodTo}.xlsx`,
+      );
+      toast.success({
+        title: 'Excel listo',
+        message: `Se exportaron ${rows.length} reservas.`,
+      });
+    } catch (error) {
+      toast.error({
+        title: 'No se pudo exportar',
+        message: error instanceof Error ? error.message : 'Intenta de nuevo.',
+      });
+    } finally {
+      setExporting(false);
+    }
+  }
 
   if (isInitialPending) {
     return <FullPageLoader label="Cargando el recaudo…" />;
@@ -150,7 +277,9 @@ export function CollectionsPage() {
           <div className="session-badge">
             <span className="status-dot" aria-hidden="true" />
             <div>
-              <strong>{view.movements.length} reservas</strong>
+              <strong>
+                {totalsPending ? '…' : `${tableRows.length} reservas`}
+              </strong>
               <span>
                 {view.periodFrom} a {view.periodTo}
               </span>
@@ -210,6 +339,38 @@ export function CollectionsPage() {
                   setRange({ from, to: event.target.value })
                 }
               />
+            </label>
+            <label className="filter-field">
+              <span>Pago</span>
+              <select
+                value={paymentFilter}
+                onChange={(event) =>
+                  setPaymentFilter(event.target.value as PaymentMethod | 'all')
+                }
+              >
+                <option value="all">Todos</option>
+                {Object.entries(PAYMENT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="filter-field">
+              <span>Estado</span>
+              <select
+                value={statusFilter}
+                onChange={(event) =>
+                  setStatusFilter(event.target.value as BookingStatus | 'all')
+                }
+              >
+                <option value="all">Todos</option>
+                {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
           {rangeInvalid && (
@@ -295,9 +456,20 @@ export function CollectionsPage() {
         >
           <div className="panel-heading">
             <h2 id="bookings-title">Reservas del periodo</h2>
-            <span className="pill pill-muted">
-              {totalsPending ? '…' : view.movements.length}
-            </span>
+            <div className="panel-heading-actions">
+              <span className="pill pill-muted">
+                {totalsPending ? '…' : tableRows.length}
+              </span>
+              <button
+                type="button"
+                className="button button-primary button-compact"
+                onClick={() => void exportExcel()}
+                disabled={totalsPending || !tableRows.length || exporting}
+              >
+                <DownloadGlyph />
+                {exporting ? 'Generando…' : 'Exportar Excel'}
+              </button>
+            </div>
           </div>
 
           {isRecaudoFetching && !totalsPending ? (
@@ -308,9 +480,9 @@ export function CollectionsPage() {
             <div className="empty-state-inline">
               <p>Cargando reservas del periodo…</p>
             </div>
-          ) : view.movements.length === 0 ? (
+          ) : tableRows.length === 0 ? (
             <div className="empty-state-inline">
-              <p>No hay reservas en el rango seleccionado.</p>
+              <p>No hay reservas con los filtros seleccionados.</p>
               <Link
                 className="button button-ghost button-compact"
                 to={`/panel/${establishmentId}/espacios`}
@@ -335,7 +507,7 @@ export function CollectionsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {view.movements.map((movement) => (
+                  {paged.items.map((movement) => (
                     <tr
                       key={movement.bookingId}
                       className={
@@ -375,6 +547,35 @@ export function CollectionsPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {!totalsPending && tableRows.length > 0 && (
+            <div className="report-pager">
+              <span>
+                {paged.from}–{paged.to} de {paged.total}
+              </span>
+              <div className="report-pager-actions">
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => setPage(paged.page - 1)}
+                  disabled={paged.page <= 1}
+                >
+                  Anterior
+                </button>
+                <span>
+                  Página {paged.page} de {paged.pageCount}
+                </span>
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => setPage(paged.page + 1)}
+                  disabled={paged.page >= paged.pageCount}
+                >
+                  Siguiente
+                </button>
+              </div>
             </div>
           )}
         </section>
