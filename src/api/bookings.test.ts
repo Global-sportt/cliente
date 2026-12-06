@@ -19,10 +19,12 @@ describe('bookings API', () => {
   });
 
   it('lista reservas con params', async () => {
-    request.mockResolvedValue([]);
+    request.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
     await fetchEstablishmentBookings('est-1', {
       status: 'confirmed',
       date: '2026-01-01',
+      limit: 8,
+      cursor: 'abc',
     });
     expect(request).toHaveBeenCalledWith(
       '/establishments/est-1/bookings',
@@ -30,6 +32,8 @@ describe('bookings API', () => {
         params: expect.objectContaining({
           status: 'confirmed',
           date: '2026-01-01',
+          limit: 8,
+          cursor: 'abc',
         }),
       }),
     );

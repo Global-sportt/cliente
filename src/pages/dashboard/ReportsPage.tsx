@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { apiMessage } from '../../api/establishments';
 import {
   closeDay,
@@ -12,7 +12,12 @@ import {
 import { usePermissions } from '../../auth/usePermissions';
 import { useToast } from '../../components/ToastProvider';
 import { ContentDialog } from '../../components/dashboard/content/ContentDialog';
-import { CloseGlyph, DownloadGlyph, EyeGlyph, TicketGlyph } from '../../components/dashboard/content/ContentIcons';
+import { CloseGlyph, DownloadGlyph, EyeGlyph } from '../../components/dashboard/content/ContentIcons';
+import {
+  MvpSectionHeader,
+  ReportRecaudoCue,
+  ShiftCloseHero,
+} from '../../components/dashboard/reports/ReportVisuals';
 import { ReservationChart } from '../../components/dashboard/ReservationChart';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import {
@@ -39,7 +44,6 @@ export function ReportsPage() {
   const data = useVenueData();
   const permissions = usePermissions(data.establishmentId ?? undefined);
   const canViewRecaudo = permissions.requirePermission('report:read', { scope: 'tenant' });
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
   const [exporting, setExporting] = useState(false);
@@ -142,11 +146,7 @@ export function ReportsPage() {
             operación.
           </p>
           {data.establishmentId && canViewRecaudo ? (
-            <p className="dash-page-links">
-              <Link className="button button-ghost button-compact" to={`/panel/${data.establishmentId}/recaudo`}>
-                Ir a recaudo del establecimiento
-              </Link>
-            </p>
+            <ReportRecaudoCue establishmentId={data.establishmentId} />
           ) : null}
         </div>
         <VenueSwitch />
@@ -204,17 +204,13 @@ export function ReportsPage() {
         </div>
       </section>
       <section className="dash-card dash-closes" aria-labelledby="closes-title">
-        <div className="dash-card-head">
-          <h2 id="closes-title">Cierres del mes</h2>
-          <button
-            type="button"
-            disabled={!data.today || !data.establishmentId || dayAction.isPending || data.dayCloses.isError}
-            onClick={() => dayAction.mutate()}
-          >
-            {dayAction.isPending ? 'Guardando…' : closed ? 'Reabrir hoy' : 'Cerrar hoy'}
-          </button>
-        </div>
-        <p>El cierre usa la fecha local de la sede, en formato YYYY-MM-DD.</p>
+        <ShiftCloseHero
+          today={data.today}
+          closed={closed}
+          pending={dayAction.isPending}
+          disabled={!data.today || !data.establishmentId || data.dayCloses.isError}
+          onToggle={() => dayAction.mutate()}
+        />
         {data.dayCloses.isPending && data.establishmentId && <p className="dash-empty">Cargando cierres…</p>}
         {data.dayCloses.isError && <p className="dash-empty">{apiMessage(data.dayCloses.error)}</p>}
         {dayAction.isError && <p className="dash-form-error">{apiMessage(dayAction.error)}</p>}
@@ -247,19 +243,12 @@ export function ReportsPage() {
           </ul>
         )}
       </section>
-      <section className="dash-card" aria-labelledby="customers-title">
-        <div className="dash-card-head">
-          <h2 id="customers-title">Tus clientes MVP</h2>
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={() => navigate('/panel/codigos')}
-          >
-            <TicketGlyph />
-            Crear código promocional
-          </button>
-        </div>
-        <p>Los 10 clientes con más reservas de la sede. Crea un código y compártelo con ellos.</p>
+      <section className="dash-card dash-mvp-card" aria-labelledby="customers-title">
+        <MvpSectionHeader />
+        <p>
+          Los 10 clientes con más reservas de la sede. Usa <Link to="/panel/codigos">códigos promocionales</Link> y
+          compártelos con ellos.
+        </p>
         {data.customers.isPending && data.establishmentId && (
           <p className="dash-empty">Cargando clientes…</p>
         )}

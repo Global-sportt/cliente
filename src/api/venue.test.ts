@@ -54,6 +54,7 @@ describe('venue API', () => {
   });
 
   it('GET bookings con query en params', async () => {
+    request.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
     await fetchTenantBookings('est-1', { playerId: 'p1' });
     expect(request).toHaveBeenCalledWith(
       '/establishments/est-1/bookings',
@@ -65,7 +66,7 @@ describe('venue API', () => {
     paymentFlowMockEnabled.mockReturnValue(true);
     const remote = [sampleBooking()];
     const mockOnly = [{ ...sampleBooking(), id: 'bk-mock' }];
-    request.mockResolvedValue(remote);
+    request.mockResolvedValue({ items: remote, nextCursor: null, hasMore: false });
     mockTenantBookings.mockReturnValue(mockOnly);
     const rows = await fetchTenantBookings('est-1');
     expect(mockTenantBookings).toHaveBeenCalledWith('est-1');
@@ -74,7 +75,7 @@ describe('venue API', () => {
 
   it('fetchTenantBookings filtra también las filas mock', async () => {
     paymentFlowMockEnabled.mockReturnValue(true);
-    request.mockResolvedValue([]);
+    request.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
     mockTenantBookings.mockReturnValue([
       {
         ...sampleBooking(),

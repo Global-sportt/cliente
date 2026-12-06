@@ -38,11 +38,25 @@ export interface BookingListQuery {
   playerId?: string;
   /** Local calendar day (`YYYY-MM-DD`) in the establishment timezone. */
   date?: string;
+  limit?: number;
+  cursor?: string;
 }
+
+export interface PaginatedBookings {
+  items: Booking[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+const BOOKINGS_LIST_MAX_LIMIT = 100;
 
 export const bookingKeys = {
   list: (establishmentId: string, query: BookingListQuery = {}) =>
     ['bookings', establishmentId, query] as const,
+  listPage: (
+    establishmentId: string,
+    page: { cursor?: string | null; limit: number },
+  ) => ['bookings', establishmentId, 'page', page] as const,
   detail: (bookingId: string, establishmentId?: string | null) =>
     ['booking', bookingId, establishmentId ?? null] as const,
 };
@@ -61,8 +75,8 @@ export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
 export function fetchEstablishmentBookings(
   establishmentId: string,
   query: BookingListQuery = {},
-): Promise<Booking[]> {
-  return request<Booking[]>(
+): Promise<PaginatedBookings> {
+  return request<PaginatedBookings>(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings`,
     {
       params: {
@@ -70,9 +84,31 @@ export function fetchEstablishmentBookings(
         spaceId: query.spaceId,
         playerId: query.playerId,
         date: query.date,
+        limit: query.limit,
+        cursor: query.cursor,
       },
     },
   );
+}
+
+/** Recorre cursor hasta traer todas las páginas (reportes, dashboard). */
+export async function fetchAllEstablishmentBookings(
+  establishmentId: string,
+  query: Omit<BookingListQuery, 'cursor' | 'limit'> = {},
+): Promise<Booking[]> {
+  const items: Booking[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await fetchEstablishmentBookings(establishmentId, {
+      ...query,
+      cursor,
+      limit: BOOKINGS_LIST_MAX_LIMIT,
+    });
+    items.push(...page.items);
+    if (!page.hasMore || !page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  return items;
 }
 
 export function updateBookingStatus(
