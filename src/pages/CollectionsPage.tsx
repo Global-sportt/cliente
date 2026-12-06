@@ -1,27 +1,11 @@
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import {
-  bookingKeys,
-  fetchEstablishmentBookings,
-  type Booking,
-  type BookingStatus,
-  type PaymentMethod,
-} from '../api/bookings';
-import { shouldRetry } from '../api/client';
-import {
-  customerKeys,
-  fetchEstablishmentCustomers,
-} from '../api/customers';
-import {
-  establishmentKeys,
-  fetchEstablishment,
-  fetchSpaces,
-} from '../api/establishments';
+import type { BookingStatus, PaymentMethod } from '../api/bookings';
 import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
 import { AppHeader } from '../components/AppHeader';
 import { FullPageLoader } from '../components/FullPageLoader';
+import { useEstablishmentRecaudo } from './useEstablishmentRecaudo';
 
 const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   cash: 'Efectivo',
@@ -55,14 +39,6 @@ const STATUS_BADGES: Record<BookingStatus, string> = {
   no_show: 'badge-warn',
 };
 
-/** Estados que representan dinero efectivamente recaudado. */
-const REVENUE_STATUSES: ReadonlySet<BookingStatus> = new Set([
-  'confirmed',
-  'checked_in',
-  'completed',
-  'no_show',
-]);
-
 function formatMoney(minor: bigint | string, currency: string): string {
   let amount = 0;
   try {
@@ -79,34 +55,6 @@ function formatMoney(minor: bigint | string, currency: string): string {
   } catch {
     return `${amount.toLocaleString('es-CO')} ${currency}`;
   }
-}
-
-function localDateKey(instant: string, timeZone: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date(instant));
-    const pick = (type: string) =>
-      parts.find((part) => part.type === type)?.value;
-    const year = pick('year');
-    const month = pick('month');
-    const day = pick('day');
-    if (year && month && day) return `${year}-${month}-${day}`;
-  } catch {
-    // Zona horaria no soportada: cae al día UTC.
-  }
-  return instant.slice(0, 10);
-}
-
-function todayInTimeZone(timeZone: string): string {
-  return localDateKey(new Date().toISOString(), timeZone);
-}
-
-function monthStartInTimeZone(timeZone: string): string {
-  return `${todayInTimeZone(timeZone).slice(0, 7)}-01`;
 }
 
 function formatDay(instant: string, timeZone: string): string {
@@ -135,131 +83,34 @@ function formatTime(instant: string, timeZone: string): string {
   }
 }
 
-function sumByMethod(rows: Booking[]): Record<PaymentMethod, bigint> {
-  const totals: Record<PaymentMethod, bigint> = {
-    cash: 0n,
-    transfer: 0n,
-    card: 0n,
-  };
-  for (const booking of rows) {
-    if (!REVENUE_STATUSES.has(booking.status)) continue;
-    totals[booking.paymentMethod] += BigInt(booking.totalMinor);
-  }
-  return totals;
-}
-
-function sumMinor(rows: Booking[]): bigint {
-  return rows.reduce((total, booking) => total + BigInt(booking.totalMinor), 0n);
-}
-
 export function CollectionsPage() {
   const { establishmentId = '' } = useParams();
   const navigate = useNavigate();
   const access = useMemberships();
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
 
-  const establishmentQuery = useQuery({
-    queryKey: establishmentKeys.detail(establishmentId),
-    queryFn: () => fetchEstablishment(establishmentId),
-    enabled: Boolean(establishmentId),
-    retry: shouldRetry,
-  });
-  const spacesQuery = useQuery({
-    queryKey: establishmentKeys.spaces(establishmentId),
-    queryFn: () => fetchSpaces(establishmentId),
-    enabled: Boolean(establishmentId),
-    retry: shouldRetry,
-  });
-  const customersQuery = useQuery({
-    queryKey: customerKeys.list(establishmentId),
-    queryFn: () => fetchEstablishmentCustomers(establishmentId),
-    enabled: Boolean(establishmentId),
-    retry: shouldRetry,
-  });
-  const bookingsQuery = useQuery({
-    queryKey: bookingKeys.list(establishmentId),
-    queryFn: () => fetchEstablishmentBookings(establishmentId),
-    enabled: Boolean(establishmentId),
-    retry: shouldRetry,
-  });
-
-  const timeZone = establishmentQuery.data?.timezone ?? 'America/Bogota';
-  const currency = establishmentQuery.data?.currency ?? 'COP';
-  const from = range?.from ?? monthStartInTimeZone(timeZone);
-  const to = range?.to ?? todayInTimeZone(timeZone);
-
-  const spaceNames = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const space of spacesQuery.data ?? []) names.set(space.id, space.name);
-    return names;
-  }, [spacesQuery.data]);
-
-  const customerNames = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const customer of customersQuery.data ?? []) {
-      names.set(customer.id, customer.displayName ?? customer.email);
-    }
-    return names;
-  }, [customersQuery.data]);
-
-  const filtered = useMemo(() => {
-    const rows = bookingsQuery.data ?? [];
-    return rows
-      .filter((booking) => {
-        const key = localDateKey(booking.startsAt, timeZone);
-        return key >= from && key <= to;
-      })
-      .sort(
-        (a, b) =>
-          new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime(),
-      );
-  }, [bookingsQuery.data, from, to, range, timeZone]);
-
-  const revenueRows = filtered.filter((booking) =>
-    REVENUE_STATUSES.has(booking.status),
-  );
-  const cancelledRows = filtered.filter(
-    (booking) => booking.status === 'cancelled',
-  );
-  const methodTotals = sumByMethod(filtered);
-  const totalMinor = sumMinor(revenueRows);
-  const cancelledMinor = sumMinor(cancelledRows);
+  const recaudo = useEstablishmentRecaudo(establishmentId, range);
+  const { view, from, to, rangeInvalid, establishmentQuery } = recaudo;
 
   const activeMemberships = access.memberships.filter(
     (membership) => membership.status === 'active',
   );
 
-  if (
-    establishmentQuery.isPending ||
-    spacesQuery.isPending ||
-    customersQuery.isPending ||
-    bookingsQuery.isPending
-  ) {
+  if (recaudo.isPending) {
     return <FullPageLoader label="Cargando el recaudo…" />;
   }
 
-  const error =
-    establishmentQuery.error ??
-    spacesQuery.error ??
-    customersQuery.error ??
-    bookingsQuery.error;
-
-  if (error) {
+  if (recaudo.error) {
     return (
       <div className="app-shell">
         <AppHeader />
         <main className="app-main">
-          <Alert error={error} />
+          <Alert error={recaudo.error} />
           <div className="inline-actions">
             <button
               className="button button-ghost button-compact"
               type="button"
-              onClick={() => {
-                void establishmentQuery.refetch();
-                void spacesQuery.refetch();
-                void customersQuery.refetch();
-                void bookingsQuery.refetch();
-              }}
+              onClick={() => void recaudo.refetch()}
             >
               Reintentar
             </button>
@@ -268,6 +119,9 @@ export function CollectionsPage() {
       </div>
     );
   }
+
+  const totals = view.totalsByPaymentMethod;
+  const currency = view.currency;
 
   return (
     <div className="app-shell">
@@ -285,9 +139,9 @@ export function CollectionsPage() {
           <div className="session-badge">
             <span className="status-dot" aria-hidden="true" />
             <div>
-              <strong>{filtered.length} reservas</strong>
+              <strong>{view.movements.length} reservas</strong>
               <span>
-                {from} a {to}
+                {view.periodFrom} a {view.periodTo}
               </span>
             </div>
           </div>
@@ -347,7 +201,7 @@ export function CollectionsPage() {
               />
             </label>
           </div>
-          {from > to && (
+          {rangeInvalid && (
             <p className="filter-warning">
               La fecha inicial no puede ser posterior a la final.
             </p>
@@ -357,47 +211,38 @@ export function CollectionsPage() {
         <section className="report-summary" aria-label="Totales por tipo de pago">
           <article className="report-card report-card-total">
             <p className="eyebrow">Total recaudado</p>
-            <strong>{formatMoney(totalMinor, currency)}</strong>
-            <span>{revenueRows.length} reservas que suman</span>
+            <strong>{formatMoney(view.collectedMinor, currency)}</strong>
+            <span>{view.collectedCount} reservas que suman</span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Efectivo</p>
-            <strong>{formatMoney(methodTotals.cash, currency)}</strong>
-            <span>
-              {revenueRows.filter((b) => b.paymentMethod === 'cash').length}{' '}
-              reservas
-            </span>
+            <strong>{formatMoney(totals.cash.totalMinor, currency)}</strong>
+            <span>{totals.cash.count} reservas</span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Transferencia</p>
-            <strong>{formatMoney(methodTotals.transfer, currency)}</strong>
-            <span>
-              {revenueRows.filter((b) => b.paymentMethod === 'transfer').length}{' '}
-              reservas
-            </span>
+            <strong>{formatMoney(totals.transfer.totalMinor, currency)}</strong>
+            <span>{totals.transfer.count} reservas</span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Tarjeta</p>
-            <strong>{formatMoney(methodTotals.card, currency)}</strong>
-            <span>
-              {revenueRows.filter((b) => b.paymentMethod === 'card').length}{' '}
-              reservas
-            </span>
+            <strong>{formatMoney(totals.card.totalMinor, currency)}</strong>
+            <span>{totals.card.count} reservas</span>
           </article>
           <article className="report-card report-card-muted">
             <p className="eyebrow">Canceladas</p>
-            <strong>{formatMoney(cancelledMinor, currency)}</strong>
-            <span>{cancelledRows.length} reservas no suman</span>
+            <strong>{formatMoney(view.cancelledMinor, currency)}</strong>
+            <span>{view.cancelledCount} reservas no suman</span>
           </article>
         </section>
 
         <section className="panel" aria-labelledby="bookings-title">
           <div className="panel-heading">
             <h2 id="bookings-title">Reservas del periodo</h2>
-            <span className="pill pill-muted">{filtered.length}</span>
+            <span className="pill pill-muted">{view.movements.length}</span>
           </div>
 
-          {filtered.length === 0 ? (
+          {view.movements.length === 0 ? (
             <div className="empty-state-inline">
               <p>No hay reservas en el rango seleccionado.</p>
               <Link
@@ -424,40 +269,40 @@ export function CollectionsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((booking) => (
+                  {view.movements.map((movement) => (
                     <tr
-                      key={booking.id}
+                      key={movement.bookingId}
                       className={
-                        booking.status === 'cancelled'
+                        movement.status === 'cancelled'
                           ? 'report-row-cancelled'
                           : undefined
                       }
                     >
-                      <td>{formatDay(booking.startsAt, timeZone)}</td>
-                      <td>{spaceNames.get(booking.spaceId) ?? 'Cancha'}</td>
+                      <td>{formatDay(movement.startsAt, view.timezone)}</td>
+                      <td>{movement.espacio.name}</td>
                       <td>
-                        {formatTime(booking.startsAt, timeZone)} –{' '}
-                        {formatTime(booking.endsAt, timeZone)}
+                        {formatTime(movement.startsAt, view.timezone)} –{' '}
+                        {formatTime(movement.endsAt, view.timezone)}
                       </td>
                       <td>
-                        {customerNames.get(booking.playerId) ??
+                        {movement.jugador.displayName?.trim() ||
                           'Cliente del establecimiento'}
                       </td>
                       <td className="report-money">
-                        {formatMoney(booking.totalMinor, booking.currency)}
+                        {formatMoney(movement.totalMinor, movement.currency)}
                       </td>
                       <td>
                         <span
-                          className={`badge ${PAYMENT_BADGES[booking.paymentMethod]}`}
+                          className={`badge ${PAYMENT_BADGES[movement.paymentMethod]}`}
                         >
-                          {PAYMENT_LABELS[booking.paymentMethod]}
+                          {PAYMENT_LABELS[movement.paymentMethod]}
                         </span>
                       </td>
                       <td>
                         <span
-                          className={`badge ${STATUS_BADGES[booking.status]}`}
+                          className={`badge ${STATUS_BADGES[movement.status]}`}
                         >
-                          {STATUS_LABELS[booking.status]}
+                          {STATUS_LABELS[movement.status]}
                         </span>
                       </td>
                     </tr>

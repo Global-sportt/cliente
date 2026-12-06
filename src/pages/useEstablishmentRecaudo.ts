@@ -1,0 +1,72 @@
+import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { shouldRetry } from '../api/client';
+import { establishmentKeys, fetchEstablishment } from '../api/establishments';
+import {
+  buildRecaudoView,
+  fetchPaymentsRecaudo,
+  paymentKeys,
+  type ListPaymentsQuery,
+} from '../api/payments';
+import { dateInTimeZone, monthStart } from '../dashboard/venueTime';
+
+export function useEstablishmentRecaudo(
+  establishmentId: string,
+  range: { from: string; to: string } | null,
+  filters: Omit<ListPaymentsQuery, 'from' | 'to'> = {},
+) {
+  const establishmentQuery = useQuery({
+    queryKey: establishmentKeys.detail(establishmentId),
+    queryFn: () => fetchEstablishment(establishmentId),
+    enabled: Boolean(establishmentId),
+    retry: shouldRetry,
+  });
+
+  const establishmentTimeZone =
+    establishmentQuery.data?.timezone ?? 'America/Bogota';
+  const defaultFrom = monthStart(dateInTimeZone(establishmentTimeZone));
+  const defaultTo = dateInTimeZone(establishmentTimeZone);
+
+  const from = range?.from ?? defaultFrom;
+  const to = range?.to ?? defaultTo;
+  const rangeInvalid = from > to;
+
+  const periodQuery: ListPaymentsQuery = { from, to, ...filters };
+
+  const recaudoQuery = useQuery({
+    queryKey: paymentKeys.recaudo(establishmentId, periodQuery),
+    queryFn: () => fetchPaymentsRecaudo(establishmentId, periodQuery),
+    enabled: Boolean(establishmentId) && !rangeInvalid,
+    retry: shouldRetry,
+  });
+
+  const view = useMemo(
+    () =>
+      buildRecaudoView(recaudoQuery.data, {
+        from,
+        to,
+        timezone: establishmentTimeZone,
+        currency: establishmentQuery.data?.currency ?? 'COP',
+      }),
+    [recaudoQuery.data, from, to, establishmentTimeZone, establishmentQuery.data?.currency],
+  );
+
+  const isPending =
+    Boolean(establishmentId) &&
+    (establishmentQuery.isPending || (!rangeInvalid && recaudoQuery.isPending));
+
+  return {
+    establishmentQuery,
+    recaudoQuery,
+    view,
+    from,
+    to,
+    rangeInvalid,
+    isPending,
+    error: establishmentQuery.error ?? recaudoQuery.error,
+    refetch: async () => {
+      await establishmentQuery.refetch();
+      await recaudoQuery.refetch();
+    },
+  };
+}
