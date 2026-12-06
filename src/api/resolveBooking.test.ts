@@ -43,7 +43,10 @@ describe('resolveBooking', () => {
   it('resolveEstablishmentBooking usa listado tras 404', async () => {
     transport.setHandler((config) => {
       if (config.url === '/establishments/est-1/bookings') {
-        return { status: 200, data: [booking] };
+        return {
+          status: 200,
+          data: { items: [booking], nextCursor: null, hasMore: false },
+        };
       }
       return { status: 404, data: { status: 404, code: 'NOT_FOUND', message: 'nf' } };
     });
@@ -76,7 +79,12 @@ describe('resolveBooking', () => {
   it('resolveBookingForPayment cae en /me tras 404 de sede', async () => {
     transport.setHandler((config) => {
       if (config.url === '/me/bookings/b1') return { status: 200, data: booking };
-      if (config.url === '/establishments/est-1/bookings') return { status: 200, data: [] };
+      if (config.url === '/establishments/est-1/bookings') {
+        return {
+          status: 200,
+          data: { items: [], nextCursor: null, hasMore: false },
+        };
+      }
       return { status: 404, data: { status: 404, code: 'NOT_FOUND', message: 'nf' } };
     });
 

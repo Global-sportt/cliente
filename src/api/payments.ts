@@ -1,3 +1,4 @@
+import { assertPaginatedContinuation } from './paginatedList';
 import { request } from './client';
 import type { BookingStatus, PaymentMethod } from './bookings';
 
@@ -17,7 +18,7 @@ export interface PaymentsStatusGroup {
   total: PaymentMethodTotal;
 }
 
-/** Fila del ledger de pagos (`GET .../payments` y `movements` en recaudo). */
+/** Fila del ledger de pagos (`movements` en `GET .../payments/recaudo`). */
 export interface PaymentLedgerEntry {
   bookingId: string;
   publicCode: string;
@@ -41,6 +42,16 @@ export interface ListPaymentsQuery extends PaymentsPeriodQuery {
   status?: BookingStatus;
   paymentMethod?: PaymentMethod;
   spaceId?: string;
+  limit?: number;
+  cursor?: string;
+  /** Pide el objeto `summary` en la respuesta de recaudo (sustituye GET .../summary). */
+  includeSummary?: boolean;
+}
+
+export interface PaginatedPaymentLedger {
+  items: PaymentLedgerEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
 }
 
 export interface PaymentsRecaudoResponse {
@@ -49,7 +60,11 @@ export interface PaymentsRecaudoResponse {
   timezone: string;
   currency: string;
   totalsByPaymentMethod: PaymentMethodTotals;
+  cancelledInRange: PaymentMethodTotal;
   movements: PaymentLedgerEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  summary?: PaymentsSummary;
 }
 
 export interface PaymentsSummary {
@@ -82,30 +97,47 @@ function paymentsQueryParams(
     status: query.status,
     paymentMethod: query.paymentMethod,
     spaceId: query.spaceId,
+    limit: query.limit != null ? String(query.limit) : undefined,
+    cursor: query.cursor,
+    includeSummary: query.includeSummary ? 'true' : undefined,
   };
 }
 
 const paymentsBase = (establishmentId: string) =>
   `/establishments/${encodeURIComponent(establishmentId)}/payments`;
 
-/** Listado del ledger (`get_establishment_payment_movements`, solo filas). */
-export function fetchPaymentsList(
+/**
+ * @deprecated Preferir {@link fetchPaymentsRecaudo}. Alias de `GET .../payments`.
+ */
+export async function fetchPaymentsList(
   establishmentId: string,
   query: ListPaymentsQuery = {},
-): Promise<PaymentLedgerEntry[]> {
-  return request<PaymentLedgerEntry[]>(paymentsBase(establishmentId), {
-    params: paymentsQueryParams(query),
-  });
+): Promise<PaginatedPaymentLedger> {
+  const recaudo = await fetchPaymentsRecaudo(establishmentId, query);
+  return {
+    items: recaudo.movements,
+    nextCursor: recaudo.nextCursor,
+    hasMore: recaudo.hasMore,
+  };
 }
 
-/** Resumen por estado y método en el rango local. */
-export function fetchPaymentsSummary(
+/**
+ * @deprecated Preferir `fetchPaymentsRecaudo(..., { includeSummary: true })`.
+ * Resumen por estado y método en el rango local.
+ */
+export async function fetchPaymentsSummary(
   establishmentId: string,
   query: PaymentsPeriodQuery = {},
 ): Promise<PaymentsSummary> {
-  return request<PaymentsSummary>(`${paymentsBase(establishmentId)}/summary`, {
-    params: { from: query.from, to: query.to },
+  const recaudo = await fetchPaymentsRecaudo(establishmentId, {
+    ...query,
+    includeSummary: true,
+    limit: 1,
   });
+  if (!recaudo.summary) {
+    throw new Error('La API no devolvió summary; usa includeSummary en recaudo.');
+  }
+  return recaudo.summary;
 }
 
 /**
@@ -119,6 +151,33 @@ export function fetchPaymentsRecaudo(
   return request<PaymentsRecaudoResponse>(`${paymentsBase(establishmentId)}/recaudo`, {
     params: paymentsQueryParams(query),
   });
+}
+
+/** Recorre todas las páginas de movimientos del recaudo (mismo rango y filtros). */
+export async function fetchAllRecaudoMovements(
+  establishmentId: string,
+  query: ListPaymentsQuery,
+  options?: { pageSize?: number },
+): Promise<PaymentLedgerEntry[]> {
+  const pageSize = options?.pageSize ?? 100;
+  const collected: PaymentLedgerEntry[] = [];
+  let cursor: string | undefined;
+  let first = true;
+
+  while (first || cursor) {
+    first = false;
+    const page = await fetchPaymentsRecaudo(establishmentId, {
+      ...query,
+      limit: pageSize,
+      cursor,
+    });
+    collected.push(...page.movements);
+    assertPaginatedContinuation(page);
+    if (!page.hasMore || !page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+
+  return collected;
 }
 
 const PAYMENT_METHODS: PaymentMethod[] = ['cash', 'transfer', 'card'];
@@ -179,8 +238,14 @@ export function buildRecaudoView(
   fallback: { from: string; to: string; timezone: string; currency: string },
 ): RecaudoViewModel {
   const totals = data?.totalsByPaymentMethod ?? emptyPaymentMethodTotals();
-  const movements = sortMovementsNewestFirst(data?.movements ?? []);
-  const cancelledCount = movements.filter((row) => row.status === 'cancelled').length;
+  const movements = data?.movements ?? [];
+  const cancelledFromApi = data?.cancelledInRange;
+  const cancelledCount =
+    cancelledFromApi?.count ??
+    movements.filter((row) => row.status === 'cancelled').length;
+  const cancelledMinor = cancelledFromApi?.totalMinor
+    ? BigInt(cancelledFromApi.totalMinor)
+    : sumCancelledMinor(movements);
 
   return {
     periodFrom: data?.from ?? fallback.from,
@@ -191,7 +256,7 @@ export function buildRecaudoView(
     collectedMinor: sumCollectedMinor(totals),
     collectedCount: sumCollectedCount(totals),
     cancelledCount,
-    cancelledMinor: sumCancelledMinor(movements),
+    cancelledMinor,
     movements,
   };
 }

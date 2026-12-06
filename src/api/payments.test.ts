@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './client';
 import {
   buildRecaudoView,
+  fetchAllRecaudoMovements,
   fetchPaymentsList,
   fetchPaymentsRecaudo,
   fetchPaymentsSummary,
@@ -20,6 +21,9 @@ const recaudoPayload = {
     transfer: { count: 1, totalMinor: '25000' },
     card: { count: 0, totalMinor: '0' },
   },
+  cancelledInRange: { count: 0, totalMinor: '0' },
+  nextCursor: null,
+  hasMore: false,
   movements: [
     {
       bookingId: 'b1',
@@ -51,9 +55,8 @@ describe('payments API', () => {
     vi.unstubAllGlobals();
   });
 
-  it('lista el ledger con filtros opcionales', async () => {
-    transport.setHandler(() => ({ status: 200, data: [] }));
-    await fetchPaymentsList('est-1', {
+  it('fetchPaymentsList delega a recaudo', async () => {
+    const page = await fetchPaymentsList('est-1', {
       from: '2026-11-01',
       to: '2026-11-28',
       status: 'confirmed',
@@ -61,22 +64,39 @@ describe('payments API', () => {
       spaceId: 'space-1',
     });
     const request = transport.requests.at(-1)!;
-    expect(request.url).toBe('/establishments/est-1/payments');
-    expect(request.params).toEqual({
+    expect(request.url).toBe('/establishments/est-1/payments/recaudo');
+    expect(request.params).toMatchObject({
       from: '2026-11-01',
       to: '2026-11-28',
       status: 'confirmed',
       paymentMethod: 'transfer',
       spaceId: 'space-1',
     });
+    expect(page.items).toHaveLength(1);
+    expect(page.hasMore).toBe(false);
   });
 
-  it('pide el resumen por rango', async () => {
-    transport.setHandler(() => ({ status: 200, data: { totalBookings: 0 } }));
-    await fetchPaymentsSummary('est-1', { from: '2026-11-01', to: '2026-11-28' });
+  it('fetchPaymentsSummary pide recaudo con includeSummary', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        ...recaudoPayload,
+        summary: { totalBookings: 3, from: '2026-11-01', to: '2026-11-28' },
+      },
+    }));
+    const summary = await fetchPaymentsSummary('est-1', {
+      from: '2026-11-01',
+      to: '2026-11-28',
+    });
     const request = transport.requests.at(-1)!;
-    expect(request.url).toBe('/establishments/est-1/payments/summary');
-    expect(request.params).toEqual({ from: '2026-11-01', to: '2026-11-28' });
+    expect(request.url).toBe('/establishments/est-1/payments/recaudo');
+    expect(request.params).toMatchObject({
+      from: '2026-11-01',
+      to: '2026-11-28',
+      includeSummary: 'true',
+      limit: '1',
+    });
+    expect(summary.totalBookings).toBe(3);
   });
 
   it('GET recaudo pasa por el cliente real y devuelve la respuesta', async () => {
@@ -140,6 +160,66 @@ describe('payments API', () => {
       '/auth/csrf',
       '/auth/refresh',
     ]);
+  });
+
+  it('fetchAllRecaudoMovements falla si hasMore no trae cursor', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        ...recaudoPayload,
+        hasMore: true,
+        nextCursor: null,
+        movements: recaudoPayload.movements,
+      },
+    }));
+
+    await expect(
+      fetchAllRecaudoMovements('est-1', { from: '2026-11-01', to: '2026-11-28' }),
+    ).rejects.toThrow(/cursor/);
+  });
+
+  it('fetchAllRecaudoMovements recorre cursores', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        ...recaudoPayload,
+        movements: recaudoPayload.movements,
+        hasMore: false,
+        nextCursor: null,
+      },
+    }));
+
+    let calls = 0;
+    transport.setHandler(() => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          status: 200,
+          data: {
+            ...recaudoPayload,
+            movements: [recaudoPayload.movements[0]],
+            hasMore: true,
+            nextCursor: 'page-2',
+          },
+        };
+      }
+      return {
+        status: 200,
+        data: {
+          ...recaudoPayload,
+          movements: [{ ...recaudoPayload.movements[0], bookingId: 'b2' }],
+          hasMore: false,
+          nextCursor: null,
+        },
+      };
+    });
+
+    const rows = await fetchAllRecaudoMovements('est-1', {
+      from: '2026-11-01',
+      to: '2026-11-28',
+    });
+    expect(rows).toHaveLength(2);
+    expect(transport.requests).toHaveLength(2);
   });
 
   it('arma la vista de recaudo a partir de la respuesta', () => {

@@ -10,10 +10,16 @@ import {
 } from '../api/payments';
 import { dateInTimeZone, monthStart } from '../dashboard/venueTime';
 
+export interface RecaudoPagination {
+  limit: number;
+  cursor?: string;
+}
+
 export function useEstablishmentRecaudo(
   establishmentId: string,
   range: { from: string; to: string } | null,
-  filters: Omit<ListPaymentsQuery, 'from' | 'to'> = {},
+  filters: Omit<ListPaymentsQuery, 'from' | 'to' | 'limit' | 'cursor'> = {},
+  pagination?: RecaudoPagination,
 ) {
   const establishmentQuery = useQuery({
     queryKey: establishmentKeys.detail(establishmentId),
@@ -31,7 +37,13 @@ export function useEstablishmentRecaudo(
   const to = range?.to ?? defaultTo;
   const rangeInvalid = from > to;
 
-  const periodQuery: ListPaymentsQuery = { from, to, ...filters };
+  const periodQuery: ListPaymentsQuery = {
+    from,
+    to,
+    ...filters,
+    limit: pagination?.limit,
+    cursor: pagination?.cursor,
+  };
 
   const recaudoQuery = useQuery({
     queryKey: paymentKeys.recaudo(establishmentId, periodQuery),
@@ -42,6 +54,17 @@ export function useEstablishmentRecaudo(
       if (!previous || !previousQuery) return undefined;
       const prevEstablishmentId = previousQuery.queryKey[2];
       if (prevEstablishmentId !== establishmentId) return undefined;
+      const prevQuery = previousQuery.queryKey[3] as ListPaymentsQuery;
+      if (
+        prevQuery.from !== periodQuery.from ||
+        prevQuery.to !== periodQuery.to ||
+        prevQuery.status !== periodQuery.status ||
+        prevQuery.paymentMethod !== periodQuery.paymentMethod ||
+        prevQuery.spaceId !== periodQuery.spaceId
+      ) {
+        return undefined;
+      }
+      if (prevQuery.cursor !== periodQuery.cursor) return undefined;
       return previous;
     },
   });
@@ -81,6 +104,7 @@ export function useEstablishmentRecaudo(
     establishmentQuery,
     recaudoQuery,
     view,
+    periodQuery,
     from,
     to,
     rangeInvalid,

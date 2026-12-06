@@ -1,3 +1,4 @@
+import { assertPaginatedContinuation } from './paginatedList';
 import { request } from './client';
 
 export type BookingStatus =
@@ -38,11 +39,25 @@ export interface BookingListQuery {
   playerId?: string;
   /** Local calendar day (`YYYY-MM-DD`) in the establishment timezone. */
   date?: string;
+  limit?: number;
+  cursor?: string;
 }
+
+export interface PaginatedBookings {
+  items: Booking[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+const BOOKINGS_LIST_MAX_LIMIT = 100;
 
 export const bookingKeys = {
   list: (establishmentId: string, query: BookingListQuery = {}) =>
     ['bookings', establishmentId, query] as const,
+  listPage: (
+    establishmentId: string,
+    page: { cursor?: string | null; limit: number },
+  ) => ['bookings', establishmentId, 'page', page] as const,
   detail: (bookingId: string, establishmentId?: string | null) =>
     ['booking', bookingId, establishmentId ?? null] as const,
 };
@@ -58,11 +73,27 @@ export const fetchEstablishmentBooking = (
 export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
   request<Booking>(`/me/bookings/${encodeURIComponent(bookingId)}`);
 
-export function fetchEstablishmentBookings(
+/** Acepta la respuesta paginada nueva o un array legacy (rollout/rollback de API). */
+export function normalizePaginatedBookings(data: unknown): PaginatedBookings {
+  if (Array.isArray(data)) {
+    return { items: data, nextCursor: null, hasMore: false };
+  }
+  if (data && typeof data === 'object' && 'items' in data) {
+    const page = data as PaginatedBookings;
+    return {
+      items: Array.isArray(page.items) ? page.items : [],
+      nextCursor: page.nextCursor ?? null,
+      hasMore: Boolean(page.hasMore),
+    };
+  }
+  return { items: [], nextCursor: null, hasMore: false };
+}
+
+export async function fetchEstablishmentBookings(
   establishmentId: string,
   query: BookingListQuery = {},
-): Promise<Booking[]> {
-  return request<Booking[]>(
+): Promise<PaginatedBookings> {
+  const raw = await request<unknown>(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings`,
     {
       params: {
@@ -70,9 +101,61 @@ export function fetchEstablishmentBookings(
         spaceId: query.spaceId,
         playerId: query.playerId,
         date: query.date,
+        limit: query.limit,
+        cursor: query.cursor,
       },
     },
   );
+  return normalizePaginatedBookings(raw);
+}
+
+/** Busca una reserva recorriendo páginas hasta encontrarla (o agotar el cursor). */
+export async function findEstablishmentBookingInList(
+  establishmentId: string,
+  bookingId: string,
+  query: Omit<BookingListQuery, 'cursor' | 'limit'> = {},
+): Promise<Booking | undefined> {
+  let cursor: string | undefined;
+  const seenCursors = new Set<string | undefined>();
+
+  for (;;) {
+    if (seenCursors.has(cursor)) break;
+    seenCursors.add(cursor);
+
+    const page = await fetchEstablishmentBookings(establishmentId, {
+      ...query,
+      cursor,
+      limit: BOOKINGS_LIST_MAX_LIMIT,
+    });
+    const found = page.items.find((item) => item.id === bookingId);
+    if (found) return found;
+    assertPaginatedContinuation(page);
+    if (!page.hasMore || !page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+
+  return undefined;
+}
+
+/** Recorre cursor hasta traer todas las páginas (reportes, dashboard). */
+export async function fetchAllEstablishmentBookings(
+  establishmentId: string,
+  query: Omit<BookingListQuery, 'cursor' | 'limit'> = {},
+): Promise<Booking[]> {
+  const items: Booking[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await fetchEstablishmentBookings(establishmentId, {
+      ...query,
+      cursor,
+      limit: BOOKINGS_LIST_MAX_LIMIT,
+    });
+    items.push(...page.items);
+    assertPaginatedContinuation(page);
+    if (!page.hasMore || !page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  return items;
 }
 
 export function updateBookingStatus(
