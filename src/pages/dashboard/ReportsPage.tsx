@@ -385,8 +385,9 @@ function MovementsDialog({
           {closeMismatch && (
             <p className="movements-warning" role="status">
               El cierre de ese día registró {formatMinor(Number(closeTotalMinor))}; los movimientos
-              actuales suman {totalLabel}. La reserva cambió después del cierre, así que el archivo
-              no es la foto del cierre.
+              con los filtros actuales suman {totalLabel}. La diferencia puede deberse a los filtros
+              aplicados o a cambios posteriores al cierre, así que el archivo no es la foto del
+              cierre.
             </p>
           )}
           {filtered.length === 0 ? (
