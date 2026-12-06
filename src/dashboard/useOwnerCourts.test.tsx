@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { renderHook } from '@testing-library/react';
+import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../api/client';
 
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 const { routesPreviewOpen } = vi.hoisted(() => ({ routesPreviewOpen: vi.fn() }));
@@ -58,5 +59,46 @@ describe('useOwnerCourts', () => {
     expect(result.current.canManage).toBe(false);
     expect(result.current.courts).toEqual([]);
     expect(fetchMyEstablishments).not.toHaveBeenCalled();
+  });
+
+  it('conserva las canchas de una sede aunque falle otra', async () => {
+    useAuth.mockReturnValue({ status: 'authenticated' });
+    routesPreviewOpen.mockReturnValue(false);
+    fetchMyEstablishments.mockResolvedValue([
+      { id: 'est-ok', name: 'Sede OK', slug: 'ok', status: 'active', groups: ['owner'] },
+      { id: 'est-bad', name: 'Sede rota', slug: 'rota', status: 'active', groups: ['owner'] },
+    ]);
+    fetchSpaces.mockImplementation((id: string) =>
+      id === 'est-bad'
+        ? Promise.reject(
+            new ApiError(403, {
+              status: 403,
+              code: 'FORBIDDEN',
+              message: 'Sin acceso',
+            }),
+          )
+        : Promise.resolve([
+            {
+              id: 'court-1',
+              name: 'Cancha 1',
+              slug: 'cancha-1',
+              sport: 'futbol',
+              slotMinutes: 60,
+              bufferMinutes: 0,
+              basePriceMinor: '90000',
+              status: 'active',
+              createdAt: '2026-01-01T00:00:00.000Z',
+              updatedAt: '2026-01-01T00:00:00.000Z',
+              operatingHours: [],
+            },
+          ]),
+    );
+
+    const { result } = renderHook(() => useOwnerCourts(), { wrapper });
+
+    await waitFor(() => expect(result.current.spacesStatusByVenue['est-ok']).toBe('ready'));
+    expect(result.current.spacesStatusByVenue['est-bad']).toBe('error');
+    expect(result.current.courtsStatus).toBe('error');
+    expect(result.current.courts.map((court) => court.establishmentId)).toEqual(['est-ok']);
   });
 });
