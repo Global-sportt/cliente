@@ -179,13 +179,9 @@ describe('movementRows', () => {
   });
 
   it('genera Recaudo con las hojas Movimientos y Resumen', async () => {
-    const rows = movementRows(
-      [booking({}), booking({ id: 'b-2', publicCode: 'MCK-2' })],
-      courts,
-      customers,
-      'America/Bogota',
-    );
-    const summary = recaudoSummary([booking({}), booking({ status: 'cancelled' })]);
+    const source = [booking({}), booking({ id: 'b-2', publicCode: 'MCK-2' })];
+    const rows = movementRows(source, courts, customers, 'America/Bogota');
+    const summary = recaudoSummary(source);
 
     await downloadRecaudoXlsx(rows, summary, 'recaudo-club-2026-12-01-2026-12-05.xlsx');
 
@@ -205,13 +201,25 @@ describe('movementRows', () => {
       'Estado',
     ]);
     expect(sheets[0]?.data).toHaveLength(3);
-    expect(sheets[1]?.data.map((row) => row[0])).toEqual([
-      'Concepto',
+    expect(sheets[0]?.data[1]?.[4]).toEqual({
+      value: 90000,
+      type: Number,
+      format: '#,##0.00',
+    });
+    expect(sheets[1]?.data[1]).toEqual([
       'Total recaudado',
+      { value: 180000, type: Number, format: '#,##0.00' },
+      2,
+    ]);
+    expect(sheets[1]?.data[2]).toEqual([
       'Efectivo',
-      'Transferencia',
-      'Tarjeta',
+      { value: 180000, type: Number, format: '#,##0.00' },
+      2,
+    ]);
+    expect(sheets[1]?.data[5]).toEqual([
       'Canceladas',
+      { value: 0, type: Number, format: '#,##0.00' },
+      0,
     ]);
   });
 });
