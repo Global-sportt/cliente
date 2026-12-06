@@ -194,6 +194,7 @@ export function CollectionsPage() {
     isInitialPending,
     isRecaudoLoading,
     isRecaudoFetching,
+    isRecaudoPlaceholder,
   } = recaudo;
 
   const activeMemberships = access.memberships.filter(
@@ -209,7 +210,7 @@ export function CollectionsPage() {
   }, [from, to, establishmentId, paymentFilter, statusFilter]);
 
   async function exportExcel() {
-    if (totalsPending || !tableRows.length) return;
+    if (totalsPending || isRecaudoPlaceholder || !tableRows.length) return;
     setExporting(true);
     try {
       const rows = ledgerMovementRows(tableRows, view.timezone);
@@ -464,7 +465,12 @@ export function CollectionsPage() {
                 type="button"
                 className="button button-primary button-compact"
                 onClick={() => void exportExcel()}
-                disabled={totalsPending || !tableRows.length || exporting}
+                disabled={
+                  totalsPending ||
+                  isRecaudoPlaceholder ||
+                  !tableRows.length ||
+                  exporting
+                }
               >
                 <DownloadGlyph />
                 {exporting ? 'Generando…' : 'Exportar Excel'}

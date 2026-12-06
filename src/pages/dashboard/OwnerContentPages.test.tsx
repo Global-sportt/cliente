@@ -138,9 +138,10 @@ describe('pantallas de contenido del dueño', () => {
 
     await screen.findByText('DIELUZ20');
 
-    const clientSelect = screen.getByLabelText(/Seleccionar cliente/i);
     await waitFor(() => {
-      expect((clientSelect as HTMLSelectElement).value).toBe('api-client-99');
+      expect(
+        screen.getByRole('option', { name: 'Ana API · ana@api.com' }),
+      ).toBeTruthy();
     });
 
     fireEvent.change(screen.getByLabelText(/Código promocional/), {

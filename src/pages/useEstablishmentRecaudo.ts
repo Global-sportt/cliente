@@ -38,7 +38,12 @@ export function useEstablishmentRecaudo(
     queryFn: () => fetchPaymentsRecaudo(establishmentId, periodQuery),
     enabled: Boolean(establishmentId) && !rangeInvalid,
     retry: shouldRetry,
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => {
+      if (!previous || !previousQuery) return undefined;
+      const prevEstablishmentId = previousQuery.queryKey[2];
+      if (prevEstablishmentId !== establishmentId) return undefined;
+      return previous;
+    },
   });
 
   const view = useMemo(
@@ -67,6 +72,11 @@ export function useEstablishmentRecaudo(
     recaudoQuery.isFetching &&
     recaudoQuery.data !== undefined;
 
+  const isRecaudoPlaceholder =
+    Boolean(establishmentId) &&
+    !rangeInvalid &&
+    recaudoQuery.isPlaceholderData;
+
   return {
     establishmentQuery,
     recaudoQuery,
@@ -77,6 +87,7 @@ export function useEstablishmentRecaudo(
     isInitialPending,
     isRecaudoLoading,
     isRecaudoFetching,
+    isRecaudoPlaceholder,
     error: establishmentQuery.error ?? recaudoQuery.error,
     refetch: async () => {
       await establishmentQuery.refetch();

@@ -47,6 +47,7 @@ import {
   type PromoCode,
   type PromoCodeDraft,
 } from '../../mocks/ownerContent';
+import { usesRemoteApi } from '../../lib/apiMode';
 import { createPromoCode, setPromoCodeStatus } from '../../mocks/ownerContentStore';
 
 function emptyDraft(): PromoCodeDraft {
@@ -79,6 +80,10 @@ export function CodigosPage() {
     retry: shouldRetry,
   });
 
+  const customersLoading =
+    Boolean(data.establishmentId) &&
+    (customersQuery.isPending || customersQuery.isFetching);
+
   const clientOptions = useMemo(() => {
     const fromApi =
       customersQuery.data?.map((customer) => ({
@@ -86,14 +91,23 @@ export function CodigosPage() {
         name: customer.displayName?.trim() || customer.email,
         email: customer.email,
       })) ?? [];
+
+    if (customersLoading) {
+      return fromApi;
+    }
+
+    const demoClientsAllowed =
+      customersQuery.isSuccess && !usesRemoteApi() && fromApi.length === 0;
     const base =
       fromApi.length > 0
         ? fromApi
-        : MOCK_CLIENTS.map((client) => ({
-            id: client.id,
-            name: client.name,
-            email: client.email,
-          }));
+        : demoClientsAllowed
+          ? MOCK_CLIENTS.map((client) => ({
+              id: client.id,
+              name: client.name,
+              email: client.email,
+            }))
+          : [];
 
     const clientId = searchParams.get('clientId')?.trim() ?? '';
     const assignClient = navState?.assignClient ?? null;
@@ -112,7 +126,13 @@ export function CodigosPage() {
       return [...base, extra];
     }
     return base;
-  }, [customersQuery.data, navState?.assignClient, searchParams]);
+  }, [
+    customersQuery.data,
+    customersQuery.isSuccess,
+    customersLoading,
+    navState?.assignClient,
+    searchParams,
+  ]);
 
   const [draft, setDraft] = useState<PromoCodeDraft>(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -128,7 +148,7 @@ export function CodigosPage() {
 
   useEffect(() => {
     const clientId = searchParams.get('clientId')?.trim() ?? '';
-    if (!clientId || userPickedClientRef.current) return;
+    if (!clientId || userPickedClientRef.current || customersLoading) return;
     if (appliedUrlClientIdRef.current === clientId) return;
 
     const assignClient = navState?.assignClient ?? null;
@@ -143,7 +163,24 @@ export function CodigosPage() {
       promotionId: '',
     }));
     setErrors({});
-  }, [searchParams, navState?.assignClient, clientOptions]);
+  }, [searchParams, navState?.assignClient, clientOptions, customersLoading]);
+
+  useEffect(() => {
+    if (draft.association !== 'client' || !draft.clientId || customersLoading) return;
+    if (!customersQuery.isSuccess) return;
+    if (clientOptions.some((item) => item.id === draft.clientId)) return;
+    setDraft((current) => ({ ...current, clientId: '' }));
+    setErrors((current) => ({
+      ...current,
+      clientId: 'Selecciona un cliente de la lista actual.',
+    }));
+  }, [
+    clientOptions,
+    customersLoading,
+    customersQuery.isSuccess,
+    draft.association,
+    draft.clientId,
+  ]);
 
   const set = <K extends keyof PromoCodeDraft>(key: K, value: PromoCodeDraft[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
@@ -465,6 +502,7 @@ export function CodigosPage() {
                     <select
                       id="code-client"
                       value={draft.clientId}
+                      disabled={customersLoading}
                       aria-invalid={Boolean(errors.clientId) || undefined}
                       aria-describedby={
                         errors.clientId ? 'code-client-error' : undefined
@@ -474,7 +512,11 @@ export function CodigosPage() {
                         set('clientId', event.target.value);
                       }}
                     >
-                      <option value="">Selecciona un cliente</option>
+                      <option value="">
+                        {customersLoading
+                          ? 'Cargando clientes…'
+                          : 'Selecciona un cliente'}
+                      </option>
                       {clientOptions.map((client) => (
                         <option key={client.id} value={client.id}>
                           {client.name} · {client.email}
