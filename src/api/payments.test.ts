@@ -20,6 +20,9 @@ const recaudoPayload = {
     transfer: { count: 1, totalMinor: '25000' },
     card: { count: 0, totalMinor: '0' },
   },
+  cancelledInRange: { count: 0, totalMinor: '0' },
+  nextCursor: null,
+  hasMore: false,
   movements: [
     {
       bookingId: 'b1',
@@ -52,7 +55,10 @@ describe('payments API', () => {
   });
 
   it('lista el ledger con filtros opcionales', async () => {
-    transport.setHandler(() => ({ status: 200, data: [] }));
+    transport.setHandler(() => ({
+      status: 200,
+      data: { items: [], nextCursor: null, hasMore: false },
+    }));
     await fetchPaymentsList('est-1', {
       from: '2026-11-01',
       to: '2026-11-28',
@@ -62,7 +68,7 @@ describe('payments API', () => {
     });
     const request = transport.requests.at(-1)!;
     expect(request.url).toBe('/establishments/est-1/payments');
-    expect(request.params).toEqual({
+    expect(request.params).toMatchObject({
       from: '2026-11-01',
       to: '2026-11-28',
       status: 'confirmed',
