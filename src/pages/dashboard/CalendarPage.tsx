@@ -109,7 +109,8 @@ export function CalendarPage() {
           <h2>Calendario</h2>
           <p>
             {monthAnchor ? formatMonthTitle(monthAnchor) : 'Calendario de la sede'}. Organiza el horario con
-            reservas y eventos.
+            reservas y eventos.{' '}
+            <span className="dash-demo-note">Los eventos se guardan solo en este navegador.</span>
           </p>
         </div>
         <div className="dash-page-actions">
@@ -181,47 +182,54 @@ export function CalendarPage() {
               {agenda.data.totals.bookings} reservas · {dayEvents.length} eventos ·{' '}
               {formatMinor(agenda.data.totals.revenueMinor)} en ingresos del día
             </p>
-            {globalDayEvents.length > 0 && (
-              <article className="dash-card">
-                <h3>Toda la sede</h3>
-                <EventList events={globalDayEvents} onRemove={removeEvent} />
-              </article>
-            )}
-            {agenda.data.spaces.map((space) => {
-              const spaceEvents = eventsForSpace(dayEvents, space.id);
-              return (
-                <article key={space.id} className="dash-card">
-                  <h3>{space.name}</h3>
-                  {space.bookings.length === 0 && spaceEvents.length === 0 && (
-                    <p className="dash-empty">Sin reservas ni eventos.</p>
-                  )}
-                  {space.bookings.length > 0 && (
-                    <ul className="dash-bookings">
-                      {space.bookings.map((booking) => {
-                        const view = agendaView(booking, agenda.data.timezone, data);
-                        return (
-                          <li key={booking.id}>
-                            <button type="button" className="dash-booking" onClick={() => setSelected(view)}>
-                              <span>
-                                <strong>{view.client}</strong>
-                                <small>{view.when}</small>
-                              </span>
-                              <em className={booking.status === 'confirmed' ? 'is-ok' : 'is-pending'}>
-                                {view.statusLabel}
-                              </em>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                  {spaceEvents.length > 0 && (
-                    <EventList events={spaceEvents} onRemove={removeEvent} />
-                  )}
-                </article>
-              );
-            })}
           </>
+        )}
+        {!agenda.data && dayEvents.length > 0 && (
+          <p className="dash-agenda-total">{dayEvents.length} eventos</p>
+        )}
+        {globalDayEvents.length > 0 && (
+          <article className="dash-card">
+            <h3>Toda la sede</h3>
+            <EventList events={globalDayEvents} onRemove={removeEvent} />
+          </article>
+        )}
+        {agenda.data?.spaces.map((space) => {
+          const spaceEvents = eventsForSpace(dayEvents, space.id);
+          return (
+            <article key={space.id} className="dash-card">
+              <h3>{space.name}</h3>
+              {space.bookings.length === 0 && spaceEvents.length === 0 && (
+                <p className="dash-empty">Sin reservas ni eventos.</p>
+              )}
+              {space.bookings.length > 0 && (
+                <ul className="dash-bookings">
+                  {space.bookings.map((booking) => {
+                    const view = agendaView(booking, agenda.data!.timezone, data);
+                    return (
+                      <li key={booking.id}>
+                        <button type="button" className="dash-booking" onClick={() => setSelected(view)}>
+                          <span>
+                            <strong>{view.client}</strong>
+                            <small>{view.when}</small>
+                          </span>
+                          <em className={booking.status === 'confirmed' ? 'is-ok' : 'is-pending'}>
+                            {view.statusLabel}
+                          </em>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {spaceEvents.length > 0 && <EventList events={spaceEvents} onRemove={removeEvent} />}
+            </article>
+          );
+        })}
+        {!agenda.data && dayEvents.length > 0 && (
+          <article className="dash-card">
+            <h3>Eventos del día</h3>
+            <EventList events={dayEvents} onRemove={removeEvent} />
+          </article>
         )}
       </section>
       <ReservationDetail

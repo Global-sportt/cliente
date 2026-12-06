@@ -3328,7 +3328,7 @@ h3 {
   color: var(--blue-deep);
 }
 
-.dash-calendar-grid span:empty {
+.dash-calendar-grid > span:empty {
   background: transparent;
 }
 
