@@ -93,6 +93,7 @@ export function CalendarPage() {
     [ownerEvents.events, day],
   );
   const globalDayEvents = globalEvents(dayEvents);
+  const courtDayEvents = dayEvents.filter((event) => event.spaceId !== null);
 
   function removeEvent(event: OwnerEvent) {
     ownerEvents.removeEvent(event.id);
@@ -225,10 +226,10 @@ export function CalendarPage() {
             </article>
           );
         })}
-        {!agenda.data && dayEvents.length > 0 && (
+        {!agenda.data && courtDayEvents.length > 0 && (
           <article className="dash-card">
-            <h3>Eventos del día</h3>
-            <EventList events={dayEvents} onRemove={removeEvent} />
+            <h3>Eventos por cancha</h3>
+            <EventList events={courtDayEvents} onRemove={removeEvent} />
           </article>
         )}
       </section>
