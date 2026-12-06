@@ -1,5 +1,8 @@
 /** @vitest-environment jsdom */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -19,11 +22,24 @@ vi.mock('../../dashboard/useVenueContext', () => ({
     today: '2026-12-05',
   }),
 }));
+vi.mock('../../api/customers', () => ({
+  customerKeys: { list: (id: string) => ['customers', id] as const },
+  fetchEstablishmentCustomers: vi.fn().mockResolvedValue([]),
+}));
 
 import { resetOwnerContent } from '../../mocks/ownerContentStore';
 import { CodigosPage } from './CodigosPage';
 import { NoticiasPage } from './NoticiasPage';
 import { PromocionesPage } from './PromocionesPage';
+
+function renderWithRouter(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
 
 describe('pantallas de contenido del dueño', () => {
   afterEach(cleanup);
@@ -35,7 +51,7 @@ describe('pantallas de contenido del dueño', () => {
   });
 
   it('noticias lista la siembra y publica una nueva', async () => {
-    render(<NoticiasPage />);
+    renderWithRouter(<NoticiasPage />);
 
     expect(await screen.findByText('¡Nuevas canchas disponibles!')).toBeTruthy();
 
@@ -55,7 +71,7 @@ describe('pantallas de contenido del dueño', () => {
   });
 
   it('noticias valida antes de publicar', async () => {
-    render(<NoticiasPage />);
+    renderWithRouter(<NoticiasPage />);
     await screen.findByText('¡Nuevas canchas disponibles!');
 
     fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
@@ -66,14 +82,14 @@ describe('pantallas de contenido del dueño', () => {
   });
 
   it('promociones pinta el listado', async () => {
-    render(<PromocionesPage />);
+    renderWithRouter(<PromocionesPage />);
 
     expect(await screen.findByText('20% de descuento en canchas')).toBeTruthy();
     expect(screen.getByText('Combo Deportivo')).toBeTruthy();
   });
 
   it('códigos pinta la siembra, genera y exige la promoción', async () => {
-    render(<CodigosPage />);
+    renderWithRouter(<CodigosPage />);
 
     expect(await screen.findByText('DIELUZ20')).toBeTruthy();
 

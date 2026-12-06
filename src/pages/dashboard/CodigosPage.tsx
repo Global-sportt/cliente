@@ -1,4 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { customerKeys, fetchEstablishmentCustomers } from '../../api/customers';
+import { shouldRetry } from '../../api/client';
+import type { PromoCodeAssignClient, PromoCodeNavigationState } from '../../dashboard/promoCodeNavigation';
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import {
@@ -63,6 +68,44 @@ export function CodigosPage() {
   const content = useOwnerContent(data.establishmentId);
   const toast = useToast();
   const today = data.today ?? todayKey();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navState = (location.state ?? null) as PromoCodeNavigationState | null;
+
+  const customersQuery = useQuery({
+    queryKey: customerKeys.list(data.establishmentId ?? 'none'),
+    queryFn: () => fetchEstablishmentCustomers(data.establishmentId!, 100),
+    enabled: Boolean(data.establishmentId),
+    retry: shouldRetry,
+  });
+
+  const clientOptions = useMemo(() => {
+    const fromApi =
+      customersQuery.data?.map((customer) => ({
+        id: customer.id,
+        name: customer.displayName?.trim() || customer.email,
+        email: customer.email,
+      })) ?? [];
+    const base =
+      fromApi.length > 0
+        ? fromApi
+        : MOCK_CLIENTS.map((client) => ({
+            id: client.id,
+            name: client.name,
+            email: client.email,
+          }));
+
+    const clientId = searchParams.get('clientId')?.trim() ?? '';
+    const assignClient = navState?.assignClient;
+    if (
+      clientId &&
+      assignClient?.id === clientId &&
+      !base.some((item) => item.id === clientId)
+    ) {
+      return [...base, assignClient];
+    }
+    return base;
+  }, [customersQuery.data, navState?.assignClient, searchParams]);
 
   const [draft, setDraft] = useState<PromoCodeDraft>(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -71,6 +114,23 @@ export function CodigosPage() {
     setDraft(emptyDraft());
     setErrors({});
   }, [data.establishmentId]);
+
+  useEffect(() => {
+    const clientId = searchParams.get('clientId')?.trim() ?? '';
+    if (!clientId) return;
+
+    const assignClient = navState?.assignClient ?? null;
+    const preselected = resolvePreselectedClient(clientId, assignClient, clientOptions);
+    if (!preselected) return;
+
+    setDraft((current) => ({
+      ...current,
+      association: 'client',
+      clientId: preselected.id,
+      promotionId: '',
+    }));
+    setErrors({});
+  }, [searchParams, navState?.assignClient, clientOptions]);
 
   const set = <K extends keyof PromoCodeDraft>(key: K, value: PromoCodeDraft[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
@@ -85,7 +145,7 @@ export function CodigosPage() {
 
     const client =
       draft.association === 'client'
-        ? MOCK_CLIENTS.find((item) => item.id === draft.clientId) ?? null
+        ? clientOptions.find((item) => item.id === draft.clientId) ?? null
         : null;
 
     const created = createPromoCode({
@@ -397,7 +457,7 @@ export function CodigosPage() {
                       onChange={(event) => set('clientId', event.target.value)}
                     >
                       <option value="">Selecciona un cliente</option>
-                      {MOCK_CLIENTS.map((client) => (
+                      {clientOptions.map((client) => (
                         <option key={client.id} value={client.id}>
                           {client.name} · {client.email}
                         </option>
@@ -585,4 +645,18 @@ export function CodigosPage() {
       ) : null}
     </section>
   );
+}
+
+function resolvePreselectedClient(
+  clientId: string,
+  assignClient: PromoCodeAssignClient | null,
+  options: Array<{ id: string; name: string; email: string }>,
+): PromoCodeAssignClient | null {
+  if (clientId) {
+    const known = options.find((item) => item.id === clientId);
+    if (known) return known;
+    if (assignClient?.id === clientId) return assignClient;
+    return { id: clientId, name: clientId, email: '' };
+  }
+  return null;
 }
