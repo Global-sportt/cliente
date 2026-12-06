@@ -24,8 +24,8 @@ export function useOwnerEvents(establishmentId: string | null, today: string | n
   );
 
   useEffect(() => {
-    if (!establishmentId) return;
-    ensureOwnerEvents(establishmentId, today ?? new Date().toISOString().slice(0, 10));
+    if (!establishmentId || !today) return;
+    ensureOwnerEvents(establishmentId, today);
   }, [establishmentId, today]);
 
   return useMemo(
