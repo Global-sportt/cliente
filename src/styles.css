@@ -3663,6 +3663,10 @@ h3 {
   font-size: 13px;
 }
 
+.dash-page-links {
+  margin: 10px 0 0;
+}
+
 .dash-export {
   display: flex;
   flex-wrap: wrap;
@@ -3759,7 +3763,8 @@ h3 {
 }
 
 .dash-mvp-list li {
-  grid-template-columns: 26px minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  grid-template-columns: 26px minmax(0, 1.2fr) minmax(0, 1fr) auto auto;
+  gap: 10px;
 }
 
 .dash-mvp-rank {
@@ -3904,6 +3909,12 @@ h3 {
 
 .event-form {
   padding: 18px 20px 20px;
+}
+
+@media (max-width: 720px) {
+  .dash-mvp-list li {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 1100px) {

@@ -1,8 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../api/establishments';
-import { closeDay, reopenDay, type BookingStatus, type PaymentMethod } from '../../api/venue';
+import {
+  closeDay,
+  reopenDay,
+  type BookingStatus,
+  type EstablishmentCustomer,
+  type PaymentMethod,
+} from '../../api/venue';
+import { usePermissions } from '../../auth/usePermissions';
 import { useToast } from '../../components/ToastProvider';
 import { ContentDialog } from '../../components/dashboard/content/ContentDialog';
 import { CloseGlyph, DownloadGlyph, EyeGlyph, TicketGlyph } from '../../components/dashboard/content/ContentIcons';
@@ -23,12 +30,15 @@ import {
 } from '../../dashboard/exportMovements';
 import { paginate } from '../../dashboard/pagination';
 import { formatCount, formatMinor, type ChartRange, type ChartPoint } from '../../dashboard/model';
+import { promoCodeUrlForClient } from '../../dashboard/promoCodeNavigation';
 import { useVenueData } from '../../dashboard/useVenueData';
 
 const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
 
 export function ReportsPage() {
   const data = useVenueData();
+  const permissions = usePermissions(data.establishmentId ?? undefined);
+  const canViewRecaudo = permissions.requirePermission('report:read', { scope: 'tenant' });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -131,6 +141,13 @@ export function ReportsPage() {
             Los ingresos suman reservas confirmadas, en cancha, completadas y no asistió. El cierre del día es otra
             operación.
           </p>
+          {data.establishmentId && canViewRecaudo ? (
+            <p className="dash-page-links">
+              <Link className="button button-ghost button-compact" to={`/panel/${data.establishmentId}/recaudo`}>
+                Ir a recaudo del establecimiento
+              </Link>
+            </p>
+          ) : null}
         </div>
         <VenueSwitch />
       </header>
@@ -260,6 +277,13 @@ export function ReportsPage() {
                 <strong>{customer.displayName?.trim() || customer.email}</strong>
                 <span>{customer.email}</span>
                 <em>{formatCount(customer.bookingsCount)} reservas</em>
+                <Link
+                  className="button button-ghost button-compact"
+                  to={promoCodeUrlForClient(customer.id)}
+                  state={{ assignClient: assignClientFromCustomer(customer) }}
+                >
+                  Regalar código
+                </Link>
               </li>
             ))}
           </ul>
@@ -470,6 +494,18 @@ function MovementsDialog({
       </div>
     </ContentDialog>
   );
+}
+
+function customerLabel(customer: EstablishmentCustomer): string {
+  return customer.displayName?.trim() || customer.email;
+}
+
+function assignClientFromCustomer(customer: EstablishmentCustomer) {
+  return {
+    id: customer.id,
+    name: customerLabel(customer),
+    email: customer.email,
+  };
 }
 
 function figure(establishmentId: string | null, pending: boolean, failed: boolean, value: string): string {

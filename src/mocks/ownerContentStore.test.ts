@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { shiftDay, todayKey } from './ownerContent';
 import {
   createNews,
@@ -104,6 +104,31 @@ describe('códigos', () => {
 
     expect(created.clientName).toBe('Carlos Pérez');
     expect(created.deliveredAt).toBeTruthy();
+  });
+
+  it('conserva un cliente de API aunque no esté en MOCK_CLIENTS', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-06T17:00:00.000Z'));
+    const created = createPromoCode({
+      establishmentId: VENUE,
+      code: 'APIVIP',
+      discountType: 'percent',
+      discountValue: 15,
+      expiresAt: shiftDay(todayKey(), 10),
+      maxRedemptions: 5,
+      onePerUser: true,
+      association: 'client',
+      promotionId: '',
+      clientId: 'uuid-from-api',
+      clientName: 'Ana API',
+      clientEmail: 'ana@api.com',
+    });
+
+    expect(created.clientId).toBe('uuid-from-api');
+    expect(created.clientName).toBe('Ana API');
+    expect(created.clientEmail).toBe('ana@api.com');
+    expect(created.deliveredAt).toBe('2026-12-06T17:00:00.000Z');
+    vi.useRealTimers();
   });
 });
 
