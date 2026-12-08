@@ -7,6 +7,7 @@ import {
 import { routesPreviewOpen } from '../auth/routePreview';
 import { useMemberships } from '../auth/useMemberships';
 import { FullPageLoader } from '../components/FullPageLoader';
+import { MembershipsLoadError } from '../components/MembershipsLoadError';
 import { HomePage } from './HomePage';
 import { PresentationPage } from './PresentationPage';
 
@@ -20,7 +21,7 @@ export function RootPage() {
 }
 
 function AuthenticatedHome() {
-  const { memberships, isLoading } = useMemberships();
+  const { memberships, isLoading, error, refetch } = useMemberships();
 
   if (routesPreviewOpen()) {
     return <HomePage />;
@@ -28,6 +29,10 @@ function AuthenticatedHome() {
 
   if (isLoading) {
     return <FullPageLoader label="Cargando tu cuenta…" />;
+  }
+
+  if (error) {
+    return <MembershipsLoadError onRetry={() => void refetch()} />;
   }
 
   if (needsEstablishmentOnboarding(memberships)) {

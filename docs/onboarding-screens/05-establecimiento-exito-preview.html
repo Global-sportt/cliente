@@ -2,35 +2,57 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <link rel="stylesheet" href="../../dist/assets/index-BdngL_To.css" />
+    <title>Vista previa — establecimiento creado</title>
     <style>
-      body { margin: 0; background: #031326; }
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #031326;
+        color: #e8f1ff;
+      }
+      main {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 2rem;
+      }
+      .card {
+        width: min(980px, 94%);
+        background: #0a2340;
+        border-radius: 16px;
+        padding: 2rem;
+      }
+      .success-icon {
+        font-size: 2rem;
+        color: #5dd39e;
+      }
+      a.button {
+        display: inline-block;
+        margin-top: 1rem;
+        padding: 0.75rem 1.25rem;
+        background: #2f7cf6;
+        color: #fff;
+        text-decoration: none;
+        border-radius: 8px;
+      }
     </style>
   </head>
   <body>
-    <main class="register-user-main" style="min-height: 100vh">
-      <div class="register-user-card" style="width: min(980px, 94%)">
-        <div class="register-user-form-pane">
-          <header class="register-user-card-head">
-            <img class="register-user-card-logo" src="../../dist/assets/logo-DsjnZEUP.png" alt="" />
-            <div class="register-user-card-head-copy">
-              <h1>Crea tu establecimiento</h1>
-              <p>Tu sede ya está lista en la plataforma</p>
-            </div>
-          </header>
-          <div class="register-user-success">
-            <span class="success-icon" aria-hidden="true">✓</span>
-            <h2>Establecimiento creado</h2>
-            <p>
-              <strong>Cancha Norte</strong> quedó registrado con su cancha principal. Ya puedes
-              configurar horarios, reservas y contenido desde el panel.
-            </p>
-            <div class="register-user-success-actions">
-              <a class="button button-primary register-user-submit" href="#">Ir al panel</a>
-            </div>
-          </div>
+    <main>
+      <div class="card">
+        <header>
+          <p><strong>Global Sport</strong></p>
+          <h1>Crea tu establecimiento</h1>
+          <p>Tu sede ya está lista en la plataforma</p>
+        </header>
+        <div>
+          <span class="success-icon" aria-hidden="true">✓</span>
+          <h2>Establecimiento creado</h2>
+          <p>
+            <strong>Cancha Norte</strong> quedó registrado con su cancha principal.
+          </p>
+          <a class="button" href="#">Ir al panel</a>
         </div>
-        <aside class="register-user-aside" style="min-height: 380px"></aside>
       </div>
     </main>
   </body>

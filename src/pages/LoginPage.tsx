@@ -1,10 +1,8 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
-import { fetchMyEstablishments } from '../api/establishments';
-import { resolveLoginRedirect } from '../auth/managedEstablishments';
 import { PostAuthRedirect } from '../auth/PostAuthRedirect';
 import { useAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
@@ -27,8 +25,6 @@ function rememberedEmail(): string {
 
 export function LoginPage() {
   const { status, login } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
   const [problem, setProblem] = useState<unknown>(null);
   const [showPassword, setShowPassword] = useState(false);
   const storedEmail = rememberedEmail();
@@ -56,9 +52,6 @@ export function LoginPage() {
     }
     try {
       await login(values.email, values.password);
-      const from = (location.state as { from?: string } | null)?.from;
-      const memberships = await fetchMyEstablishments();
-      navigate(resolveLoginRedirect(memberships, from), { replace: true });
     } catch (error) {
       setProblem(
         error instanceof ApiError

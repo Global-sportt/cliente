@@ -15,15 +15,36 @@ export function managedEstablishments(memberships: MyEstablishment[]): MyEstabli
   return memberships.filter(isActiveManagerMembership);
 }
 
+export function hasActiveVenueMembership(memberships: MyEstablishment[]): boolean {
+  return memberships.some((membership) => membership.status === 'active');
+}
+
+/** Cuenta nueva sin ninguna membresía activa en una sede. */
 export function needsEstablishmentOnboarding(memberships: MyEstablishment[]): boolean {
-  return managedEstablishments(memberships).length === 0;
+  return !hasActiveVenueMembership(memberships);
+}
+
+function defaultAuthenticatedPath(memberships: MyEstablishment[]): string {
+  return managedEstablishments(memberships).length > 0 ? '/panel' : '/';
 }
 
 /** Destino por defecto tras iniciar sesión. */
 export function postLoginPath(memberships: MyEstablishment[]): string {
   return needsEstablishmentOnboarding(memberships)
     ? CREATE_ESTABLISHMENT_PATH
-    : '/panel';
+    : defaultAuthenticatedPath(memberships);
+}
+
+/**
+ * Si el usuario ya no debe ver el formulario de sede (p. ej. solo jugador), devuelve la ruta.
+ */
+export function registerEstablishmentSkipRedirect(
+  memberships: MyEstablishment[],
+): string | null {
+  if (needsEstablishmentOnboarding(memberships)) {
+    return null;
+  }
+  return defaultAuthenticatedPath(memberships);
 }
 
 /**
@@ -36,13 +57,21 @@ export function resolveLoginRedirect(
   if (needsEstablishmentOnboarding(memberships)) {
     return CREATE_ESTABLISHMENT_PATH;
   }
+
+  const defaultDest = defaultAuthenticatedPath(memberships);
+
   if (
     !from ||
     from === '/login' ||
     from === '/' ||
     from === CREATE_ESTABLISHMENT_PATH
   ) {
-    return '/panel';
+    return defaultDest;
   }
+
+  if (from.startsWith('/panel') && managedEstablishments(memberships).length === 0) {
+    return '/';
+  }
+
   return from;
 }

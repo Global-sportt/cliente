@@ -122,6 +122,8 @@ export function RegisterPage() {
             autoComplete="given-name"
             placeholder="Ej. Camila"
             error={errors.firstName?.message}
+            required
+            aria-required={true}
             {...register('firstName')}
           />
           <Field
@@ -135,6 +137,8 @@ export function RegisterPage() {
             autoComplete="family-name"
             placeholder="Ej. Ríos"
             error={errors.lastName?.message}
+            required
+            aria-required={true}
             {...register('lastName')}
           />
         </div>
@@ -152,6 +156,8 @@ export function RegisterPage() {
           placeholder="Solo números"
           leading={<IdIcon />}
           error={errors.nationalId?.message}
+          required
+          aria-required={true}
           {...register('nationalId')}
         />
 
@@ -167,6 +173,8 @@ export function RegisterPage() {
           placeholder="ejemplo@correo.com"
           leading={<MailIcon />}
           error={errors.email?.message}
+          required
+          aria-required={true}
           {...register('email')}
         />
 
@@ -181,6 +189,8 @@ export function RegisterPage() {
             type="date"
             autoComplete="bday"
             error={errors.birthDate?.message}
+            required
+            aria-required={true}
             {...register('birthDate')}
           />
           <SelectField
@@ -191,6 +201,8 @@ export function RegisterPage() {
               </>
             }
             error={errors.sex?.message}
+            required
+            aria-required={true}
             {...register('sex')}
           >
             {PROFILE_SEX_VALUES.map((value) => (
@@ -213,6 +225,8 @@ export function RegisterPage() {
           placeholder="Calle, número, barrio"
           leading={<PinIcon />}
           error={errors.residenceAddress?.message}
+          required
+          aria-required={true}
           {...register('residenceAddress')}
         />
 
@@ -228,6 +242,8 @@ export function RegisterPage() {
           placeholder="Ej. Bogotá"
           leading={<CityIcon />}
           error={errors.residenceCity?.message}
+          required
+          aria-required={true}
           {...register('residenceCity')}
         />
 
@@ -244,6 +260,8 @@ export function RegisterPage() {
             placeholder="Mínimo 12 caracteres"
             leading={<LockIcon />}
             error={errors.password?.message}
+            required
+            aria-required={true}
             {...register('password')}
           />
           <Field
@@ -258,6 +276,8 @@ export function RegisterPage() {
             placeholder="Confirma tu contraseña"
             leading={<LockIcon />}
             error={errors.confirmPassword?.message}
+            required
+            aria-required={true}
             {...register('confirmPassword')}
           />
         </div>

@@ -5,13 +5,14 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { createMyEstablishment, establishmentKeys } from '../api/establishments';
 import { ApiError } from '../api/client';
-import { needsEstablishmentOnboarding } from '../auth/managedEstablishments';
+import { registerEstablishmentSkipRedirect } from '../auth/managedEstablishments';
 import { routesPreviewOpen } from '../auth/routePreview';
 import { useAuth } from '../auth/AuthProvider';
 import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
 import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
+import { MembershipsLoadError } from '../components/MembershipsLoadError';
 import { RegisterUserLayout } from '../components/RegisterUserLayout';
 import { requiredMark, SelectField } from '../components/SelectField';
 import {
@@ -31,7 +32,12 @@ type AddVenueLocationState = {
 export function RegisterEstablishmentPage() {
   const { status, user } = useAuth();
   const location = useLocation();
-  const { memberships, isLoading: membershipsLoading } = useMemberships();
+  const {
+    memberships,
+    isLoading: membershipsLoading,
+    error: membershipsError,
+    refetch: refetchMemberships,
+  } = useMemberships();
   const fromAddVenue = (location.state as AddVenueLocationState | null)?.fromAddVenue;
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<unknown>(null);
@@ -76,19 +82,26 @@ export function RegisterEstablishmentPage() {
 
   if (status === 'loading') return <FullPageLoader />;
 
-  if (
-    status === 'authenticated' &&
-    !createdName &&
-    !routesPreviewOpen() &&
-    !membershipsLoading &&
-    !needsEstablishmentOnboarding(memberships) &&
-    !fromAddVenue
-  ) {
-    return <Navigate to="/panel" replace />;
-  }
-
   if (status === 'authenticated' && membershipsLoading && !createdName) {
     return <FullPageLoader label="Cargando tus sedes…" />;
+  }
+
+  if (
+    status === 'authenticated' &&
+    membershipsError &&
+    !createdName &&
+    !routesPreviewOpen()
+  ) {
+    return (
+      <MembershipsLoadError onRetry={() => void refetchMemberships()} />
+    );
+  }
+
+  if (status === 'authenticated' && !createdName && !routesPreviewOpen() && !fromAddVenue) {
+    const skipTo = registerEstablishmentSkipRedirect(memberships);
+    if (skipTo) {
+      return <Navigate to={skipTo} replace />;
+    }
   }
 
   if (status === 'authenticated' && createdName) {
