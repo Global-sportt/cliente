@@ -1,4 +1,5 @@
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { PostAuthRedirect } from '../auth/PostAuthRedirect';
 import { useAuth } from '../auth/AuthProvider';
 import { AuthLayout } from '../components/AuthLayout';
 import { FullPageLoader } from '../components/FullPageLoader';
@@ -45,7 +46,7 @@ export function AuthCallbackPage() {
   }
 
   if (status === 'authenticated') {
-    return <Navigate to="/" replace />;
+    return <PostAuthRedirect />;
   }
 
   return (

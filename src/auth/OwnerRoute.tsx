@@ -1,6 +1,7 @@
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useOwnerCourts } from '../dashboard/useOwnerCourts';
 import { useMasterAccess } from '../dashboard/useMasterAccess';
+import { CREATE_ESTABLISHMENT_PATH } from './managedEstablishments';
 import { routesPreviewOpen } from './routePreview';
 
 export function OwnerRoute() {
@@ -31,8 +32,12 @@ export function OwnerRoute() {
     );
   }
 
-  if (!master.isMaster && (establishmentsError || !canManage)) {
-    return <NoVenues failed={establishmentsError} />;
+  if (!master.isMaster && !establishmentsError && !canManage) {
+    return <Navigate to={CREATE_ESTABLISHMENT_PATH} replace />;
+  }
+
+  if (!master.isMaster && establishmentsError) {
+    return <NoVenues failed />;
   }
 
   return <Outlet />;

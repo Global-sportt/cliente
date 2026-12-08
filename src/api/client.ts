@@ -366,7 +366,13 @@ export async function login(
 export function register(input: {
   email: string;
   password: string;
-  displayName?: string;
+  firstName: string;
+  lastName: string;
+  nationalId: string;
+  residenceAddress: string;
+  residenceCity: string;
+  birthDate: string;
+  sex: string;
 }): Promise<RegisterResult> {
   return request<RegisterResult>('/auth/register', {
     method: 'POST',

@@ -91,6 +91,39 @@ export function fetchMyEstablishments(): Promise<MyEstablishment[]> {
   return request<MyEstablishment[]>('/me/establishments');
 }
 
+export interface CreatedEstablishmentDefaultSpace {
+  id: string;
+  name: string;
+  slug: string;
+  sport: string;
+  presentationImageUrl: string;
+}
+
+export interface CreatedEstablishment {
+  id: string;
+  name: string;
+  slug: string;
+  defaultSpace: CreatedEstablishmentDefaultSpace;
+}
+
+export function createMyEstablishment(input: {
+  name: string;
+  slug: string;
+  address: string;
+  city: string;
+  contactEmail: string;
+  contactPhone: string;
+  sport: string;
+  transferKey: string;
+  timezone?: string;
+  currency?: string;
+}): Promise<CreatedEstablishment> {
+  return request<CreatedEstablishment>('/me/establishments', {
+    method: 'POST',
+    data: input,
+  });
+}
+
 export function fetchEstablishment(
   establishmentId: string,
 ): Promise<EstablishmentDetail> {

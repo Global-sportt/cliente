@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../api/client';
+import { fetchMyEstablishments } from '../api/establishments';
+import { resolveLoginRedirect } from '../auth/managedEstablishments';
+import { PostAuthRedirect } from '../auth/PostAuthRedirect';
 import { useAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
 import { AuthLayout } from '../components/AuthLayout';
@@ -41,7 +44,7 @@ export function LoginPage() {
   });
 
   if (status === 'loading') return <FullPageLoader />;
-  if (status === 'authenticated') return <Navigate to="/" replace />;
+  if (status === 'authenticated') return <PostAuthRedirect />;
 
   const onSubmit = handleSubmit(async (values) => {
     setProblem(null);
@@ -54,7 +57,8 @@ export function LoginPage() {
     try {
       await login(values.email, values.password);
       const from = (location.state as { from?: string } | null)?.from;
-      navigate(from && from !== '/login' ? from : '/', { replace: true });
+      const memberships = await fetchMyEstablishments();
+      navigate(resolveLoginRedirect(memberships, from), { replace: true });
     } catch (error) {
       setProblem(
         error instanceof ApiError
@@ -129,7 +133,8 @@ export function LoginPage() {
       <GoogleButton />
 
       <p className="auth-switch">
-        ¿No tienes cuenta? <Link to="/registro">Regístrate</Link>
+        ¿Aún no tienes usuario?{' '}
+        <Link to="/registro">Crear usuario</Link>
       </p>
     </AuthLayout>
   );

@@ -5,9 +5,10 @@ import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { CollectionsPage } from './pages/CollectionsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { HomePage } from './pages/HomePage';
+import { RootPage } from './pages/RootPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { RegisterEstablishmentPage } from './pages/RegisterEstablishmentPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SpacesPage } from './pages/SpacesPage';
@@ -33,16 +34,16 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/registro" element={<RegisterPage />} />
+      <Route path="/registro/establecimiento" element={<RegisterEstablishmentPage />} />
       <Route path="/recuperar" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/pagar/reserva/:bookingId" element={<PublicBookingPaymentPage />} />
       <Route path="/reservas/:bookingId" element={<BookingPaymentReturnPage />} />
+      <Route path="/" element={<RootPage />} />
 
       <Route element={<ProtectedRoute />}>
-        {/* Solo sesión: la cuenta del jugador no exige una clave de sede. */}
-        <Route path="/" element={<HomePage />} />
 
         <Route
           path="/panel/:establishmentId"

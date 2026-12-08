@@ -1,9 +1,18 @@
+import type { ProfileSexValue } from '../lib/profileSex';
+
 export interface PublicUser {
   id: string;
   email: string;
   status: 'active' | 'suspended' | 'deleted';
   emailVerified: boolean;
   displayName: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  nationalId: string | null;
+  residenceAddress: string | null;
+  residenceCity: string | null;
+  birthDate: string | null;
+  sex: ProfileSexValue | null;
   avatarUrl: string | null;
   locale: string;
   createdAt: string;
