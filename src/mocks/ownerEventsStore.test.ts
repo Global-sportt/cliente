@@ -526,7 +526,7 @@ describe('eventos de la sede', () => {
     try {
       removeEvent('inexistente');
       // B solo existe en la v1: la baja tiene que persistirse igualmente.
-      removeEvent('legacy-B');
+      expect(removeEvent('legacy-B')).toBe(true);
     } finally {
       setItem.mockRestore();
     }
@@ -544,6 +544,58 @@ describe('eventos de la sede', () => {
       window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-B'),
     ).toBeNull();
     expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+  });
+
+  it('informa que la baja no es persistente cuando la marca tampoco cabe', async () => {
+    const legacyEvent = (id: string) => ({
+      id,
+      establishmentId: VENUE,
+      spaceId: null,
+      title: id,
+      date: TODAY,
+      startsAt: '09:00',
+      endsAt: '10:00',
+      notes: '',
+      kind: 'event',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+    window.localStorage.setItem(
+      'globalsport.owner-events.v1',
+      JSON.stringify({ events: [legacyEvent('legacy-A'), legacyEvent('legacy-B')], seeded: [] }),
+    );
+
+    // Solo cabe la marca de migración y el primer evento: ni B ni su baja.
+    const originalSetItem = Storage.prototype.setItem;
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      const name = String(key);
+      if (name.endsWith('.migration') || name.endsWith('event.legacy-A')) {
+        originalSetItem.call(this, key, value);
+        return;
+      }
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      removeEvent('inexistente');
+      expect(removeEvent('legacy-B')).toBe(false);
+    } finally {
+      setItem.mockRestore();
+    }
+
+    // Sin marca persistida el borrado no es durable: al recuperar espacio otra
+    // instancia vuelve a migrar B. El calendario ya avisó de que no se guardó.
+    vi.resetModules();
+    const reloaded = await import('./ownerEventsStore');
+
+    expect(reloaded.listEvents(VENUE).map((event) => event.id).sort()).toEqual([
+      'legacy-A',
+      'legacy-B',
+    ]);
   });
 
   it('migra el documento único de la v1 a una clave por evento', async () => {

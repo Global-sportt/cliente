@@ -96,10 +96,17 @@ export function CalendarPage() {
   const courtDayEvents = dayEvents.filter((event) => event.spaceId !== null);
 
   function removeEvent(event: OwnerEvent) {
-    ownerEvents.removeEvent(event.id);
-    toast.success({
-      title: 'Evento eliminado',
-      message: `${event.title} salió del calendario.`,
+    const persisted = ownerEvents.removeEvent(event.id);
+    if (persisted) {
+      toast.success({
+        title: 'Evento eliminado',
+        message: `${event.title} salió del calendario.`,
+      });
+      return;
+    }
+    toast.info({
+      title: 'Baja solo en esta pestaña',
+      message: `${event.title} salió del calendario, pero la baja no se pudo guardar: al recargar podría reaparecer.`,
     });
   }
 

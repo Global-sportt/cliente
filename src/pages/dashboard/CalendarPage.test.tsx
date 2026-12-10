@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Agenda, Booking } from '../../api/venue';
 import { listEvents, resetOwnerEvents } from '../../mocks/ownerEventsStore';
+import * as ownerEventsStore from '../../mocks/ownerEventsStore';
 
 const api = vi.hoisted(() => ({
   fetchAgenda: vi.fn(),
@@ -229,6 +230,23 @@ describe('CalendarPage', () => {
     await waitFor(() => expect(screen.queryByText('Torneo relámpago')).toBeNull());
     expect(listEvents('est-1')).toHaveLength(1);
     expect(screen.getByText('Torneo relámpago salió del calendario.')).toBeTruthy();
+  });
+
+  it('avisa cuando la baja no se pudo guardar', async () => {
+    const spy = vi.spyOn(ownerEventsStore, 'removeEvent').mockReturnValue(false);
+    try {
+      renderPage();
+      await screen.findByText('Torneo relámpago');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar Torneo relámpago' }));
+
+      expect(await screen.findByText('Baja solo en esta pestaña')).toBeTruthy();
+      expect(
+        screen.getByText(/la baja no se pudo guardar: al recargar podría reaparecer/),
+      ).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('navega entre meses del calendario', async () => {

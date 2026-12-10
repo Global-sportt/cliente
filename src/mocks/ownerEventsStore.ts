@@ -264,28 +264,35 @@ function persistSeeded(establishmentId: string): void {
   }
 }
 
-function removeEventKey(id: string): void {
+function removeEventKey(id: string): boolean {
   unsavedEvents.delete(id);
   removedEvents.add(id);
   const store = storage();
-  if (!store) return;
+  if (!store) return false;
   // La baja se persiste antes de tocar la clave: si el evento solo vivía en la
   // v1 y otra pestaña migra más tarde, tiene que saber que se borró.
-  persistRemoval(store, id);
+  const marked = persistRemoval(store, id);
+  let removed = false;
   try {
     store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
-    clearTombstoneIfSettled(store, id);
+    removed = true;
   } catch {
     // Almacenamiento bloqueado: la baja sigue en memoria y se reintenta.
   }
+  clearTombstoneIfSettled(store, id);
+  // Con la migración terminada basta con borrar la clave; mientras siga
+  // pendiente, la v1 aún puede reintroducir el evento y hace falta la marca.
+  return store.getItem(MIGRATED_KEY) === MIGRATION_DONE ? removed : marked;
 }
 
-/** Guarda la marca de baja; si no cabe, queda solo en memoria. */
-function persistRemoval(store: Storage, id: string): void {
+/** Guarda la marca de baja; devuelve si quedó persistida. */
+function persistRemoval(store: Storage, id: string): boolean {
   try {
     store.setItem(`${REMOVED_KEY_PREFIX}${id}`, '1');
+    return true;
   } catch {
     // Cuota llena: la baja sigue en memoria.
+    return false;
   }
 }
 
@@ -478,10 +485,11 @@ export function createEvent(input: OwnerEventDraft & { establishmentId: string }
   return event;
 }
 
-export function removeEvent(id: string): void {
+export function removeEvent(id: string): boolean {
   load();
   refresh();
   state = { ...state, events: state.events.filter((event) => event.id !== id) };
-  removeEventKey(id);
+  const persisted = removeEventKey(id);
   emit();
+  return persisted;
 }
