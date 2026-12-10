@@ -205,17 +205,28 @@ function nowIso(): string {
 
 /**
  * Entropía de respaldo cuando `crypto.randomUUID` no está disponible (por
- * ejemplo, fuera de un contexto seguro). `getRandomValues` sí suele existir;
- * si tampoco, se usa `Math.random`. El identificador de pestaña evita que dos
- * pestañas con la misma fecha y versión generen el mismo ID.
+ * ejemplo, fuera de un contexto seguro). `getRandomValues` sí suele existir.
+ * Si tampoco hay Web Crypto, se usa tiempo de alta resolución y una secuencia
+ * local: los IDs solo necesitan ser únicos, no impredecibles.
  */
+let fallbackSequence = 0;
+
+function fallbackToken(): string {
+  fallbackSequence += 1;
+  const origin =
+    typeof performance !== 'undefined' && typeof performance.timeOrigin === 'number'
+      ? performance.timeOrigin
+      : Date.now();
+  return `${origin.toString(36)}${fallbackSequence.toString(36)}`;
+}
+
 function randomToken(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     const bytes = new Uint8Array(8);
     crypto.getRandomValues(bytes);
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
-  return `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  return fallbackToken();
 }
 
 const TAB_TOKEN = randomToken();
