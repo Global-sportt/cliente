@@ -475,11 +475,15 @@ describe('ReportsPage', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Ver en pantalla' }));
 
-    expect(await screen.findByText('No se pudo cargar el recaudo.')).toBeTruthy();
+    const dialog = screen.getByRole('dialog');
+    expect(
+      await within(dialog).findByText('No se pudo cargar el recaudo.'),
+    ).toBeTruthy();
+    expect(within(dialog).queryByText('Cargando movimientos del recaudo…')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reintentar' }));
 
-    expect(await screen.findByText('Cancha Ledger')).toBeTruthy();
+    expect(await within(dialog).findByText('Cancha Ledger')).toBeTruthy();
   });
 
   it('refresca el cierre del día sin remontar la página', async () => {
