@@ -223,6 +223,26 @@ describe('eventos de la sede', () => {
     }
   });
 
+  it('no restaura un evento borrado mientras el almacenamiento no estaba accesible', () => {
+    ensureOwnerEvents(VENUE, TODAY);
+    const victim = listEvents(VENUE)[0]!;
+
+    const blocked = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new Error('acceso bloqueado');
+    });
+
+    try {
+      removeEvent(victim.id);
+      expect(listEvents(VENUE).map((event) => event.id)).not.toContain(victim.id);
+    } finally {
+      blocked.mockRestore();
+    }
+
+    // El acceso vuelve: una operación posterior refresca desde el almacenamiento.
+    createEvent(draft('Después del bloqueo'));
+    expect(listEvents(VENUE).map((event) => event.id)).not.toContain(victim.id);
+  });
+
   it('migra el documento único de la v1 a una clave por evento', async () => {
     const legacyEvent = {
       id: 'legacy-1',

@@ -175,7 +175,12 @@ function persistSeeded(establishmentId: string): void {
 function removeEventKey(id: string): void {
   unsavedEvents.delete(id);
   const store = storage();
-  if (!store) return;
+  if (!store) {
+    // Sin almacenamiento no hay nada que borrar, pero si el acceso vuelve más
+    // tarde el refresco no debe resucitar el evento.
+    removedEvents.add(id);
+    return;
+  }
   try {
     store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
     removedEvents.delete(id);

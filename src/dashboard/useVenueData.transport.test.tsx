@@ -93,6 +93,8 @@ describe('useVenueData con el cliente real', () => {
       request.url?.endsWith('/day-closes'),
     );
     expect(closesCalls).toHaveLength(1);
-    expect((result.current.dayCloses.error as ApiError).status).toBe(403);
+    const error = result.current.dayCloses.error;
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(403);
   });
 });
