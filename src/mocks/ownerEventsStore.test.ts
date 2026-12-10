@@ -5,6 +5,7 @@ import {
   createEvent,
   ensureOwnerEvents,
   listEvents,
+  ownerEventsVersion,
   removeEvent,
   resetOwnerEvents,
 } from './ownerEventsStore';
@@ -163,6 +164,7 @@ describe('eventos de la sede', () => {
   it('refresca los lectores cuando otra pestaña escribe', async () => {
     resetOwnerEvents();
     listEvents(VENUE);
+    const versionBefore = ownerEventsVersion();
 
     vi.resetModules();
     const otherTab = await import('./ownerEventsStore');
@@ -173,6 +175,52 @@ describe('eventos de la sede', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: key! }));
 
     expect(listEvents(VENUE).map((event) => event.id)).toContain(external.id);
+    // `refresh()` sin `emit()` dejaría los datos al día pero la UI congelada.
+    expect(ownerEventsVersion()).toBe(versionBefore + 1);
+  });
+
+  it('conserva los eventos que el almacenamiento rechaza guardar', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      const first = createEvent(draft('Sin cupo A'));
+      const second = createEvent(draft('Sin cupo B'));
+
+      expect(listEvents(VENUE).map((event) => event.id)).toEqual(
+        expect.arrayContaining([first.id, second.id]),
+      );
+
+      removeEvent(first.id);
+
+      const third = createEvent(draft('Sin cupo C'));
+      const ids = listEvents(VENUE).map((event) => event.id);
+      expect(ids).toContain(second.id);
+      expect(ids).toContain(third.id);
+      expect(ids).not.toContain(first.id);
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it('no resucita un evento cuya baja el almacenamiento rechaza', () => {
+    ensureOwnerEvents(VENUE, TODAY);
+    const victim = listEvents(VENUE)[0]!;
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('almacenamiento bloqueado');
+    });
+
+    try {
+      removeEvent(victim.id);
+      expect(listEvents(VENUE).map((event) => event.id)).not.toContain(victim.id);
+
+      // Cualquier operación posterior vuelve a leer el almacenamiento.
+      createEvent(draft('Después de la baja'));
+      expect(listEvents(VENUE).map((event) => event.id)).not.toContain(victim.id);
+    } finally {
+      removeItem.mockRestore();
+    }
   });
 
   it('migra el documento único de la v1 a una clave por evento', async () => {

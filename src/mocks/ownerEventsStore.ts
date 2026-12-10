@@ -32,6 +32,16 @@ let version = 0;
 let listening = false;
 const listeners = new Set<() => void>();
 
+/**
+ * Cambios que el almacenamiento rechazó (cuota llena, modo privado). Viven en
+ * memoria y se vuelven a aplicar en cada refresco; sin esto, la siguiente
+ * lectura desde `localStorage` los descartaría y el diálogo habría anunciado
+ * un éxito que la UI pierde en el acto.
+ */
+const unsavedEvents = new Map<string, OwnerEvent>();
+const removedEvents = new Set<string>();
+const unsavedSeeds = new Set<string>();
+
 function storage(): Storage | null {
   try {
     return typeof window !== 'undefined' ? window.localStorage : null;
@@ -100,9 +110,22 @@ function readStorage(): OwnerEventsState | null {
   }
 }
 
+/** Combina lo persistido con los cambios que aún no pudieron guardarse. */
+function mergePending(stored: OwnerEventsState): OwnerEventsState {
+  if (unsavedEvents.size === 0 && removedEvents.size === 0 && unsavedSeeds.size === 0) {
+    return stored;
+  }
+  const events = new Map(stored.events.map((event) => [event.id, event]));
+  unsavedEvents.forEach((event, id) => events.set(id, event));
+  removedEvents.forEach((id) => events.delete(id));
+  const seeded = new Set(stored.seeded);
+  unsavedSeeds.forEach((id) => seeded.add(id));
+  return { events: [...events.values()], seeded: [...seeded] };
+}
+
 function refresh(): void {
   const stored = readStorage();
-  if (stored) state = stored;
+  if (stored) state = mergePending(stored);
 }
 
 function load(): void {
@@ -120,31 +143,45 @@ function emit(): void {
 
 function persistEvent(event: OwnerEvent): void {
   const store = storage();
-  if (!store) return;
+  if (!store) {
+    unsavedEvents.set(event.id, event);
+    return;
+  }
   try {
     store.setItem(`${EVENT_KEY_PREFIX}${event.id}`, JSON.stringify(event));
+    unsavedEvents.delete(event.id);
+    removedEvents.delete(event.id);
   } catch {
     // Cuota llena o modo privado: la demo sigue en memoria.
+    unsavedEvents.set(event.id, event);
   }
 }
 
 function persistSeeded(establishmentId: string): void {
   const store = storage();
-  if (!store) return;
+  if (!store) {
+    unsavedSeeds.add(establishmentId);
+    return;
+  }
   try {
     store.setItem(`${SEEDED_KEY_PREFIX}${establishmentId}`, '1');
+    unsavedSeeds.delete(establishmentId);
   } catch {
-    // Cuota llena o modo privado: la demo sigue en memoria.
+    // Cuota llena o modo privado: la siembra sigue en memoria.
+    unsavedSeeds.add(establishmentId);
   }
 }
 
 function removeEventKey(id: string): void {
+  unsavedEvents.delete(id);
   const store = storage();
   if (!store) return;
   try {
     store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
+    removedEvents.delete(id);
   } catch {
-    // Almacenamiento bloqueado: la demo vive solo en memoria.
+    // Almacenamiento bloqueado: la baja sigue en memoria.
+    removedEvents.add(id);
   }
 }
 
@@ -181,6 +218,9 @@ export function ownerEventsVersion(): number {
 export function resetOwnerEvents(): void {
   state = { events: [], seeded: [] };
   loaded = true;
+  unsavedEvents.clear();
+  removedEvents.clear();
+  unsavedSeeds.clear();
   const store = storage();
   if (store) {
     try {
