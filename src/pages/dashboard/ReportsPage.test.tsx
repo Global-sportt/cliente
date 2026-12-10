@@ -11,16 +11,20 @@ import type {
   EstablishmentMembership,
   PaymentMethod,
 } from '../../api/venue';
+import type { PaymentLedgerEntry } from '../../api/payments';
 
 const api = vi.hoisted(() => ({
   downloadMovementsXlsx: vi.fn(),
   closeDay: vi.fn(),
   reopenDay: vi.fn(),
+  fetchLedger: vi.fn(),
   venue: {
     establishmentId: 'est-1' as string | null,
     today: '2026-12-05' as string | null,
   },
 }));
+
+const perms = vi.hoisted(() => ({ canViewRecaudo: false }));
 
 vi.mock('../../dashboard/useVenueContext', () => ({
   useVenueContext: () => ({ venues: [], establishmentId: api.venue.establishmentId }),
@@ -31,6 +35,11 @@ vi.mock('../../api/venue', async (importOriginal) => {
   return { ...actual, closeDay: api.closeDay, reopenDay: api.reopenDay };
 });
 
+vi.mock('../../api/payments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/payments')>();
+  return { ...actual, fetchAllRecaudoMovements: api.fetchLedger };
+});
+
 vi.mock('../../dashboard/exportMovements', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../dashboard/exportMovements')>();
   return { ...actual, downloadMovementsXlsx: api.downloadMovementsXlsx };
@@ -38,13 +47,29 @@ vi.mock('../../dashboard/exportMovements', async (importOriginal) => {
 
 const venue = vi.hoisted(() => ({
   data: {} as Record<string, unknown>,
+  live: false,
+  closes: [] as DayClose[],
 }));
 
-vi.mock('../../dashboard/useVenueData', () => ({
-  useVenueData: () => venue.data,
-}));
+vi.mock('../../dashboard/useVenueData', async () => {
+  const { useQuery } = await import('@tanstack/react-query');
+  return {
+    useVenueData: () => {
+      const base = venue.data as Record<string, unknown> & { establishmentId?: string | null };
+      // Con `live`, los cierres salen de react-query para que la invalidación
+      // que hace la página tras cerrar o reabrir el día se pueda observar.
+      const liveCloses = useQuery({
+        queryKey: ['day-closes', base.establishmentId ?? 'none'],
+        queryFn: () => Promise.resolve(venue.closes),
+        enabled: venue.live && Boolean(base.establishmentId),
+        retry: false,
+      });
+      return { ...base, dayCloses: venue.live ? liveCloses : base.dayCloses };
+    },
+  };
+});
 vi.mock('../../auth/usePermissions', () => ({
-  usePermissions: () => ({ requirePermission: () => false }),
+  usePermissions: () => ({ requirePermission: () => perms.canViewRecaudo }),
 }));
 
 import { ReportsPage } from './ReportsPage';
@@ -203,6 +228,10 @@ describe('ReportsPage', () => {
     api.venue.establishmentId = 'est-1';
     api.venue.today = '2026-12-05';
     venue.data = baseVenueData();
+    venue.live = false;
+    venue.closes = dayCloses;
+    perms.canViewRecaudo = false;
+    api.fetchLedger.mockResolvedValue([]);
     api.downloadMovementsXlsx.mockResolvedValue(undefined);
     api.closeDay.mockResolvedValue({});
     api.reopenDay.mockResolvedValue({});
@@ -369,6 +398,71 @@ describe('ReportsPage', () => {
     await waitFor(() =>
       expect(api.reopenDay).toHaveBeenCalledWith('est-1', '2026-12-05'),
     );
+  });
+
+  it('con report:read pide el ledger bajo demanda y exporta sus filas', async () => {
+    perms.canViewRecaudo = true;
+    const entry: PaymentLedgerEntry = {
+      bookingId: 'ledger-1',
+      publicCode: 'L-1',
+      espacio: { id: 'space-9', name: 'Cancha Ledger' },
+      jugador: { id: 'player-9', displayName: 'Cliente Ledger' },
+      startsAt: '2026-12-05T15:00:00.000Z',
+      endsAt: '2026-12-05T16:00:00.000Z',
+      status: 'confirmed',
+      paymentMethod: 'cash',
+      totalMinor: '4500000',
+      currency: 'COP',
+      cancelledAt: null,
+    };
+    api.fetchLedger.mockResolvedValue([entry]);
+
+    renderPage();
+
+    // Bajo demanda: no se pide el ledger hasta abrir los movimientos.
+    expect(api.fetchLedger).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ver en pantalla' }));
+
+    expect(await screen.findByText('Cancha Ledger')).toBeTruthy();
+    expect(api.fetchLedger).toHaveBeenCalledWith('est-1', {
+      from: '2026-12-01',
+      to: '2026-12-05',
+    });
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Exportar Excel/ }));
+
+    await waitFor(() => expect(api.downloadMovementsXlsx).toHaveBeenCalled());
+    const [rows] = api.downloadMovementsXlsx.mock.calls[0]!;
+    const courts = (rows as Array<{ court: string }>).map((row) => row.court);
+    expect(courts).toContain('Cancha Ledger');
+    expect(courts).not.toContain('Cancha Norte');
+  });
+
+  it('refresca el cierre del día sin remontar la página', async () => {
+    venue.live = true;
+    venue.closes = dayCloses;
+    api.closeDay.mockImplementation(async () => {
+      const today = { ...dayCloses[0]!, id: 'close-hoy', date: '2026-12-05' };
+      venue.closes = [...dayCloses, today];
+      return today;
+    });
+    api.reopenDay.mockImplementation(async () => {
+      venue.closes = dayCloses;
+      return dayCloses[0];
+    });
+
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno de hoy' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Reabrir turno de hoy' }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reabrir turno de hoy' }));
+
+    expect(await screen.findByRole('button', { name: 'Cerrar turno de hoy' })).toBeTruthy();
   });
 
   it('sin sede activa muestra guiones y deshabilita las acciones', () => {

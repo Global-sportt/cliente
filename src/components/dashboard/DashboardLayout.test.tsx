@@ -13,6 +13,10 @@ const owner = vi.hoisted(() => ({
   venues: [{ id: 'est-1', name: 'Sede Norte' }],
 }));
 const master = vi.hoisted(() => ({ isMaster: false }));
+const perms = vi.hoisted(() => ({
+  allowed: new Set<string>(),
+  calls: [] as Array<{ code: string; scope?: string }>,
+}));
 
 vi.mock('../../auth/AuthProvider', () => ({
   useAuth: () => ({ user: auth.user, logout: auth.logout }),
@@ -20,7 +24,12 @@ vi.mock('../../auth/AuthProvider', () => ({
 vi.mock('../../dashboard/useMasterAccess', () => ({ useMasterAccess: () => master }));
 vi.mock('../../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner }));
 vi.mock('../../auth/usePermissions', () => ({
-  usePermissions: () => ({ requirePermission: () => true }),
+  usePermissions: () => ({
+    requirePermission: (code: string, options?: { scope?: string }) => {
+      perms.calls.push({ code, scope: options?.scope });
+      return perms.allowed.has(code);
+    },
+  }),
 }));
 vi.mock('../../auth/routePreview', () => ({ routesPreviewOpen: () => false }));
 
@@ -42,7 +51,7 @@ function setViewport(matches: boolean) {
 }
 
 function renderLayout() {
-  render(
+  return render(
     <MemoryRouter initialEntries={['/panel']}>
       <Routes>
         <Route path="/panel" element={<DashboardLayout />}>
@@ -62,7 +71,24 @@ describe('DashboardLayout', () => {
     owner.owner = true;
     owner.staff = false;
     master.isMaster = false;
+    perms.allowed = new Set(['report:read']);
+    perms.calls = [];
     setViewport(false);
+  });
+
+  it('muestra Recaudo solo con report:read de alcance tenant', () => {
+    const first = renderLayout();
+
+    const link = screen.getByRole('link', { name: /Recaudo/ });
+    expect(link.getAttribute('href')).toBe('/panel/est-1/recaudo');
+    expect(perms.calls).toContainEqual({ code: 'report:read', scope: 'tenant' });
+
+    first.unmount();
+
+    perms.allowed = new Set();
+    renderLayout();
+
+    expect(screen.queryByRole('link', { name: /Recaudo/ })).toBeNull();
   });
 
   it('pinta la navegación, el usuario y el contenido de la ruta', () => {

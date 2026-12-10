@@ -140,7 +140,19 @@ describe('pantallas de contenido del dueño', () => {
       expect.objectContaining({ title: 'Vigencia actualizada' }),
     );
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Editar noticia' }));
+    // La fecha debe quedar guardada en la noticia, no solo en el aviso.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar detalle' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ver ¡Nuevas canchas disponibles!' }),
+    );
+    const reopened = screen.getByRole('dialog');
+    expect(
+      within(reopened).getByText(/Vigencia: hasta el 20\/12\/2026/),
+    ).toBeTruthy();
+
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Editar noticia' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('heading', { name: /Editar noticia/ })).toBeTruthy();
   });

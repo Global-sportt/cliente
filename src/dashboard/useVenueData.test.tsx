@@ -39,7 +39,10 @@ vi.mock('../api/venue', async (importOriginal) => {
 
 import { useVenueData } from './useVenueData';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const courts = [
   { id: 'c1', establishmentId: 'e1', name: 'Cancha 1', status: 'active', image: '', sport: 'padel' },
@@ -83,13 +86,17 @@ describe('useVenueData', () => {
   });
 
   it('toma la primera sede, resuelve su zona horaria y consulta el mes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // 02:00 UTC del 1 de marzo todavía es el 28 de febrero en Bogotá (UTC-5).
+    vi.setSystemTime(new Date('2026-03-01T02:00:00Z'));
+
     const { result } = renderHook(() => useVenueData(), { wrapper });
 
     await waitFor(() => expect(result.current.timeZone).toBe('America/Bogota'));
 
     expect(result.current.establishmentId).toBe('e1');
     expect(result.current.currency).toBe('COP');
-    expect(result.current.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(result.current.today).toBe('2026-02-28');
     expect(result.current.courts.map((court) => court.id)).toEqual(['c1']);
     expect(result.current.courtCount).toBe(1);
 
@@ -99,13 +106,8 @@ describe('useVenueData', () => {
     expect(api.fetchCustomers).toHaveBeenCalledWith('e1', 100);
     expect(api.fetchMemberships).toHaveBeenCalledWith('e1');
 
-    const monthStart = `${result.current.today?.slice(0, 7)}-01`;
     await waitFor(() =>
-      expect(api.fetchDayCloses).toHaveBeenCalledWith(
-        'e1',
-        monthStart,
-        result.current.today,
-      ),
+      expect(api.fetchDayCloses).toHaveBeenCalledWith('e1', '2026-02-01', '2026-02-28'),
     );
   });
 

@@ -254,10 +254,11 @@ describe('payments API', () => {
 
     const older = { ...recaudoPayload.movements[0]!, bookingId: 'older', startsAt: '2026-11-10T15:00:00.000Z' };
     const newer = { ...recaudoPayload.movements[0]!, bookingId: 'newer', startsAt: '2026-11-12T15:00:00.000Z' };
-    expect(sortMovementsNewestFirst([older, newer]).map((row) => row.bookingId)).toEqual([
+    const movements = [older, newer];
+    expect(sortMovementsNewestFirst(movements).map((row) => row.bookingId)).toEqual([
       'newer',
       'older',
     ]);
-    expect([older, newer].map((row) => row.bookingId)).toEqual(['older', 'newer']);
+    expect(movements.map((row) => row.bookingId)).toEqual(['older', 'newer']);
   });
 });

@@ -35,14 +35,19 @@ describe('Alert', () => {
     expect(screen.getByText('trace-123')).toBeTruthy();
   });
 
-  it('acepta Error, string y valores inesperados', () => {
+  it('acepta Error, string y valores inesperados sin arrastrar el mensaje anterior', () => {
     const { rerender } = render(<Alert error={new Error('Fallo de red')} />);
     expect(screen.getByText('Fallo de red')).toBeTruthy();
 
     rerender(<Alert error="Texto directo" />);
     expect(screen.getByText('Texto directo')).toBeTruthy();
+    expect(screen.queryByText('Fallo de red')).toBeNull();
 
     rerender(<Alert error={vi.fn()} />);
     expect(screen.getByText('Ocurrió un error inesperado. Intenta de nuevo.')).toBeTruthy();
+    expect(screen.queryByText('Texto directo')).toBeNull();
+
+    rerender(<Alert error={null} />);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
