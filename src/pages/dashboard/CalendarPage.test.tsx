@@ -279,6 +279,8 @@ describe('CalendarPage', () => {
       expect(
         screen.getByText(/la baja no se pudo guardar: al recargar podría reaparecer/),
       ).toBeTruthy();
+      // El aviso de éxito no debe convivir con el de baja no guardada.
+      expect(screen.queryByText('Evento eliminado')).toBeNull();
       await waitFor(() => expect(screen.queryByText('Evento v1')).toBeNull());
     } finally {
       setItem.mockRestore();
