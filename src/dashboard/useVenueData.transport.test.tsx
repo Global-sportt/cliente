@@ -64,6 +64,23 @@ function wrapper({ children }: { children: ReactNode }) {
   return createElement(QueryClientProvider, { client }, children);
 }
 
+const sessionPayload = {
+  accessToken: 'token-de-prueba',
+  tokenType: 'Bearer' as const,
+  expiresIn: 3600,
+  accessTokenExpiresAt: '2026-12-10T07:00:00.000Z',
+  user: {
+    id: 'user-1',
+    email: 'ana@mock.test',
+    status: 'active',
+    emailVerified: true,
+    displayName: 'Ana',
+    avatarUrl: null,
+    locale: 'es-CO',
+    createdAt: new Date(0).toISOString(),
+  },
+};
+
 describe('useVenueData con el cliente real', () => {
   it('consulta la API a través del transporte compartido', async () => {
     const { result } = renderHook(() => useVenueData(), { wrapper });
@@ -96,5 +113,61 @@ describe('useVenueData con el cliente real', () => {
     const error = result.current.dayCloses.error;
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(403);
+  });
+
+  it('un 401 renueva la sesión y reintenta la consulta', async () => {
+    let closesAttempts = 0;
+    transport.setHandler((config) => {
+      const url = config.url ?? '';
+      if (url === '/auth/csrf') return { status: 200, data: { csrfToken: 'csrf-1' } };
+      if (url === '/auth/refresh') return { status: 200, data: sessionPayload };
+      if (url.endsWith('/day-closes')) {
+        closesAttempts += 1;
+        return closesAttempts === 1
+          ? { status: 401, data: { status: 401, code: 'UNAUTHENTICATED', message: 'vencida' } }
+          : { status: 200, data: [] };
+      }
+      return serveApi(config);
+    });
+
+    const { result } = renderHook(() => useVenueData(), { wrapper });
+
+    await waitFor(() => expect(result.current.dayCloses.isSuccess).toBe(true));
+
+    expect(closesAttempts).toBe(2);
+    expect(transport.requests.some((request) => request.url === '/auth/refresh')).toBe(true);
+  });
+
+  it('un fallo de red se normaliza y se reintenta una vez', async () => {
+    let attempts = 0;
+    transport.setHandler((config) => {
+      if (config.url?.endsWith('/day-closes')) {
+        attempts += 1;
+        return { error: 'network' };
+      }
+      return serveApi(config);
+    });
+
+    const { result } = renderHook(() => useVenueData(), { wrapper });
+
+    await waitFor(() => expect(result.current.dayCloses.isError).toBe(true));
+
+    const error = result.current.dayCloses.error;
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(0);
+    expect((error as ApiError).message).toMatch(/conectar/i);
+    expect(attempts).toBe(2);
+  });
+
+  it('un timeout se reporta como tal', async () => {
+    transport.setHandler((config) =>
+      config.url?.endsWith('/day-closes') ? { error: 'timeout' } : serveApi(config),
+    );
+
+    const { result } = renderHook(() => useVenueData(), { wrapper });
+
+    await waitFor(() => expect(result.current.dayCloses.isError).toBe(true));
+
+    expect((result.current.dayCloses.error as ApiError).message).toMatch(/tardó demasiado/i);
   });
 });
