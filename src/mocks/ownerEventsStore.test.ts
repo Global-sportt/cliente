@@ -638,6 +638,7 @@ describe('eventos de la sede', () => {
   it('procesa un documento v1 tardío aunque ya haya eventos v2', () => {
     ensureOwnerEvents(VENUE, TODAY);
     expect(listEvents(VENUE).length).toBeGreaterThan(0);
+    const initialIds = listEvents(VENUE).map((event) => event.id);
     expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('done');
 
     // Una pestaña antigua escribe su documento después de la migración.
@@ -665,7 +666,72 @@ describe('eventos de la sede', () => {
 
     createEvent(draft('Propio de la v2'));
 
-    expect(listEvents(VENUE).map((event) => event.id)).toContain('legacy-tardia');
+    const created = listEvents(VENUE).find((event) => event.title === 'Propio de la v2')!;
+    expect(listEvents(VENUE).map((event) => event.id).sort()).toEqual(
+      [...initialIds, 'legacy-tardia', created.id].sort(),
+    );
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+  });
+
+  it('no borra un documento v1 que cambió durante la copia', () => {
+    removeEvent('inexistente');
+
+    const legacyEvent = (id: string, start: string) => ({
+      id,
+      establishmentId: VENUE,
+      spaceId: null,
+      title: id,
+      date: TODAY,
+      startsAt: start,
+      endsAt: '23:00',
+      notes: '',
+      kind: 'event',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+    const docAB = JSON.stringify({
+      events: [legacyEvent('legacy-A', '09:00'), legacyEvent('legacy-B', '10:00')],
+      seeded: [],
+    });
+    const docABC = JSON.stringify({
+      events: [
+        legacyEvent('legacy-A', '09:00'),
+        legacyEvent('legacy-B', '10:00'),
+        legacyEvent('legacy-C', '11:00'),
+      ],
+      seeded: [],
+    });
+    window.localStorage.setItem('globalsport.owner-events.v1', docAB);
+
+    const originalSetItem = Storage.prototype.setItem;
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      originalSetItem.call(this, key, value);
+      // Una pestaña v1 escribe justo cuando se copia el último evento del documento.
+      if (String(key).endsWith('event.legacy-B')) {
+        originalSetItem.call(this, 'globalsport.owner-events.v1', docABC);
+      }
+    });
+
+    try {
+      removeEvent('otra-inexistente');
+    } finally {
+      setItem.mockRestore();
+    }
+
+    // El documento cambió: se conserva y el siguiente refresco copia C.
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBe(docABC);
+
+    removeEvent('y-otra');
+
+    expect(listEvents(VENUE).map((event) => event.id).sort()).toEqual([
+      'legacy-A',
+      'legacy-B',
+      'legacy-C',
+    ]);
     expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
   });
 
