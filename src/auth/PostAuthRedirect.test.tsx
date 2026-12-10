@@ -35,7 +35,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function respond(getMemberships: TransportHandler, { rejectRefresh = false, master = false } = {}) {
+function respond(getMemberships: TransportHandler, { rejectRefresh = false, masterStatus = 403 } = {}) {
   let refreshCount = 0;
   transport.setHandler((request) => {
     switch (request.url) {
@@ -49,7 +49,7 @@ function respond(getMemberships: TransportHandler, { rejectRefresh = false, mast
       case '/me/establishments':
         return getMemberships(request);
       case '/admin/users':
-        return master ? { status: 200, data: [] } : { status: 403 };
+        return { status: masterStatus, data: masterStatus === 200 ? [] : undefined };
       default:
         throw new Error(`Solicitud inesperada: ${request.method} ${request.url}`);
     }
@@ -134,9 +134,25 @@ describe('PostAuthRedirect', () => {
   });
 
   it('conserva la ruta del panel para un operador autorizado sin membresías', async () => {
-    respond(() => ({ status: 200, data: [] }), { master: true });
+    respond(() => ({ status: 200, data: [] }), { masterStatus: 200 });
     renderOnboarding('/login', { from: '/panel/reservas' });
     expect(await screen.findByText('reservas solicitadas')).toBeTruthy();
+  });
+
+  it('reintenta la comprobación maestra y conserva la ruta aunque fallen las membresías', async () => {
+    respond(() => ({ status: 500 }), { masterStatus: 503 });
+    renderOnboarding('/login', { from: '/PANEL/reservas' });
+    expect(await screen.findByRole('heading', { name: 'No pudimos comprobar tu acceso al panel' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Crear establecimiento' })).toBeNull();
+    respond(() => ({ status: 500 }), { masterStatus: 200 });
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText('reservas solicitadas')).toBeTruthy();
+  });
+
+  it('redirige a onboarding cuando la API confirma que no hay acceso maestro', async () => {
+    respond(() => ({ status: 200, data: [] }), { masterStatus: 403 });
+    renderOnboarding('/login', { from: '/panel/reservas' });
+    expect(await screen.findByRole('button', { name: 'Crear establecimiento' })).toBeTruthy();
   });
 
   it('permite entrar a la cuenta sin consultar membresías', async () => {
@@ -146,6 +162,18 @@ describe('PostAuthRedirect', () => {
     expect(transport.requests.some(({ url }) => url === '/me/establishments')).toBe(false);
   });
 });
+
+function fillEstablishmentForm() {
+  for (const [label, value] of [
+    [/Nombre del establecimiento/i, 'Cancha Norte'],
+    [/Dirección/i, 'Calle 10'],
+    [/Ciudad/i, 'Bogotá'],
+    [/Teléfono de contacto/i, '+57 601 555 0101'],
+    [/Llave de transferencias/i, 'referencia bancaria'],
+  ] as const) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+}
 
 describe('RegisterEstablishmentPage', () => {
   it('espera una consulta correcta antes de mostrar el formulario de alta inicial', async () => {
@@ -164,31 +192,43 @@ describe('RegisterEstablishmentPage', () => {
     expect(await screen.findByRole('button', { name: 'Crear establecimiento' })).toBeTruthy();
   });
 
-  it('comprueba si la sede se creó tras perder la respuesta sin reenviar el POST', async () => {
-    let submitted = false;
-    respond(({ method }) => {
+  it.each([true, false])('recupera el alta con la misma clave tras un fallo (nuevo montaje: %s)', async (reload) => {
+    let originalKey: string | undefined;
+    respond(({ method, headers }) => {
       if (method === 'post') {
-        submitted = true;
-        return { error: 'network' };
+        const key = headers.get('Idempotency-Key');
+        if (!originalKey) {
+          originalKey = typeof key === 'string' ? key : undefined;
+          return { error: 'network' };
+        }
+        return key === originalKey
+          ? { status: 201, data: { ...owner, name: 'Sede confirmada por la API' } }
+          : { status: 409 };
       }
-      return { status: 200, data: submitted ? [owner] : [] };
+      return { status: 200, data: [owner] };
     });
-    renderOnboarding(CREATE_ESTABLISHMENT_PATH);
-    await screen.findByRole('button', { name: 'Crear establecimiento' });
-    for (const [label, value] of [
-      [/Nombre del establecimiento/i, 'Cancha Norte'],
-      [/Dirección/i, 'Calle 10'],
-      [/Ciudad/i, 'Bogotá'],
-      [/Teléfono de contacto/i, '+57 601 555 0101'],
-      [/Llave de transferencias/i, 'referencia bancaria'],
-    ] as const) {
-      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    renderOnboarding(CREATE_ESTABLISHMENT_PATH, { fromAddVenue: true });
+    const create = await screen.findByRole('button', { name: 'Crear establecimiento' });
+    fillEstablishmentForm();
+    fireEvent.click(create);
+    const retry = await screen.findByRole('button', { name: 'Reintentar el registro' });
+    expect(screen.queryByRole('heading', { name: 'Establecimiento creado' })).toBeNull();
+    expect(originalKey).toBe('establishment-onboarding-v1:cancha-norte');
+
+    if (reload) {
+      cleanup();
+      renderOnboarding(CREATE_ESTABLISHMENT_PATH, { fromAddVenue: true });
+      const resubmit = await screen.findByRole('button', { name: 'Crear establecimiento' });
+      fillEstablishmentForm();
+      fireEvent.click(resubmit);
+    } else {
+      fireEvent.click(retry);
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Crear establecimiento' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Comprobar si la sede se creó' }));
-    expect(await screen.findByRole('heading', { name: 'Establecimiento creado' })).toBeTruthy();
-    expect(transport.requests.filter(({ url, method }) =>
+    expect(await screen.findByText('Sede confirmada por la API')).toBeTruthy();
+    const submitRequests = transport.requests.filter(({ url, method }) =>
       url === '/me/establishments' && method === 'post',
-    )).toHaveLength(1);
+    );
+    expect(submitRequests.map(({ headers }) => headers.get('Idempotency-Key')))
+      .toEqual([originalKey, originalKey]);
   });
 });

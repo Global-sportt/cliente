@@ -2,7 +2,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { MembershipsLoadError } from '../components/MembershipsLoadError';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { useMasterAccess } from '../dashboard/useMasterAccess';
-import { managedEstablishments, resolveLoginRedirect } from './managedEstablishments';
+import { isPanelPath, managedEstablishments, resolveLoginRedirect } from './managedEstablishments';
 import { routesPreviewOpen } from './routePreview';
 import { useMemberships } from './useMemberships';
 
@@ -23,22 +23,27 @@ export function PostAuthRedirect() {
 
 function MembershipRedirect({ from }: { from?: string }) {
   const { memberships, isLoading, error, refetch } = useMemberships();
-  const checkMaster = Boolean(
-    from && /^\/panel(?:[/?#]|$)/.test(from) &&
-    !isLoading && !error && managedEstablishments(memberships).length === 0,
-  );
+  const checkMaster = isPanelPath(from) && !isLoading && managedEstablishments(memberships).length === 0;
   const master = useMasterAccess(checkMaster);
 
   if (isLoading || (checkMaster && master.checking)) {
     return <FullPageLoader label="Preparando tu espacio…" />;
   }
 
-  if (error) {
-    return <MembershipsLoadError onRetry={() => void refetch()} />;
-  }
-
   if (from && checkMaster && master.isMaster) {
     return <Navigate to={from} replace />;
+  }
+  if (checkMaster && master.error && !master.denied) {
+    return (
+      <MembershipsLoadError
+        title="No pudimos comprobar tu acceso al panel"
+        description="Comprueba tu conexión e intenta de nuevo."
+        onRetry={() => void master.refetch()}
+      />
+    );
+  }
+  if (error) {
+    return <MembershipsLoadError onRetry={() => void refetch()} />;
   }
   return <Navigate to={resolveLoginRedirect(memberships, from)} replace />;
 }

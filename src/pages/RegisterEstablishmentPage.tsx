@@ -49,14 +49,13 @@ function RegisterEstablishmentForm() {
   const [problem, setProblem] = useState<unknown>(null);
   const [slugTouched, setSlugTouched] = useState(false);
   const [createdName, setCreatedName] = useState<string | null>(null);
-  const [unconfirmedSlug, setUnconfirmedSlug] = useState<string | null>(null);
-  const [checkingSubmission, setCheckingSubmission] = useState(false);
-  const [retrySameSlug, setRetrySameSlug] = useState(false);
+  const [unconfirmedSubmission, setUnconfirmedSubmission] = useState(false);
 
   const {
     register,
     handleSubmit,
     watch,
+    reset,
     setValue,
     formState: { errors, isSubmitting },
   } = useForm<CreateEstablishmentValues>({
@@ -94,7 +93,7 @@ function RegisterEstablishmentForm() {
   if (
     status === 'authenticated' &&
     !createdName &&
-    !unconfirmedSlug &&
+    !unconfirmedSubmission &&
     !fromAddVenue &&
     !routesPreviewOpen()
   ) {
@@ -146,53 +145,6 @@ function RegisterEstablishmentForm() {
     return <Navigate to="/login" replace state={{ from: '/registro/establecimiento' }} />;
   }
 
-  if (unconfirmedSlug) {
-    const checkSubmission = async () => {
-      setCheckingSubmission(true);
-      const result = await refetchMemberships();
-      setCheckingSubmission(false);
-      if (result.isError) {
-        setProblem(new Error('No pudimos comprobar tus sedes. Intenta consultar de nuevo.'));
-        return;
-      }
-      const venue = result.data?.find(({ slug, status, groups }) =>
-        slug === unconfirmedSlug && status === 'active' && groups.includes('owner'),
-      );
-      if (venue) {
-        setCreatedName(venue.name);
-        return;
-      }
-      setUnconfirmedSlug(null);
-      setSlugTouched(true);
-      setValue('slug', unconfirmedSlug, { shouldValidate: true });
-      setRetrySameSlug(true);
-      setProblem(new Error(
-        'La sede no aparece en tu cuenta. Puedes volver a intentar con el mismo identificador.',
-      ));
-    };
-
-    return (
-      <RegisterUserLayout
-        title="Comprueba tu establecimiento"
-        subtitle="Resultado del registro pendiente"
-      >
-        <p>No recibimos la confirmación. Consulta tus sedes antes de volver a enviar el formulario.</p>
-        <Alert error={problem} />
-        <button
-          className="button button-primary register-user-submit"
-          type="button"
-          disabled={checkingSubmission}
-          onClick={() => void checkSubmission()}
-        >
-          {checkingSubmission ? 'Consultando…' : 'Comprobar si la sede se creó'}
-        </button>
-        <p className="register-user-footer">
-          <Link className="text-link" to="/cuenta">Ir a mi cuenta</Link>
-        </p>
-      </RegisterUserLayout>
-    );
-  }
-
   const onSubmit = handleSubmit(async (values) => {
     if (!user) return;
     setProblem(null);
@@ -215,10 +167,13 @@ function RegisterEstablishmentForm() {
       void queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
     } catch (error) {
       if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
-        setUnconfirmedSlug(values.slug);
+        setUnconfirmedSubmission(true);
+        setSlugTouched(true);
+        reset(values);
+        setProblem(new Error('No recibimos la confirmación. Reintenta con los mismos datos para recuperar el resultado.'));
         return;
       }
-      setRetrySameSlug(false);
+      setUnconfirmedSubmission(false);
       setProblem(
         error instanceof ApiError
           ? error
@@ -260,7 +215,7 @@ function RegisterEstablishmentForm() {
           autoComplete="off"
           placeholder="cancha-norte"
           required
-          readOnly={retrySameSlug}
+          readOnly={unconfirmedSubmission}
           hint="Solo minúsculas, números y guiones."
           error={errors.slug?.message}
           {...register('slug', {
@@ -394,7 +349,7 @@ function RegisterEstablishmentForm() {
           type="submit"
           disabled={isSubmitting}
         >
-          {isSubmitting ? 'Creando establecimiento…' : 'Crear establecimiento'}
+          {isSubmitting ? 'Enviando…' : unconfirmedSubmission ? 'Reintentar el registro' : 'Crear establecimiento'}
         </button>
 
         <p className="register-user-footer">

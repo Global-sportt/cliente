@@ -52,6 +52,7 @@ describe('managedEstablishments', () => {
     );
     expect(resolveLoginRedirect([venue(['player'])], '/panel')).toBe('/');
     expect(resolveLoginRedirect([venue(['player'])], '/panel/calendario')).toBe('/');
+    expect(resolveLoginRedirect([venue(['player'])], '/PANEL/calendario')).toBe('/');
     expect(resolveLoginRedirect([], null)).toBe(CREATE_ESTABLISHMENT_PATH);
   });
 });

@@ -4,6 +4,10 @@ const MANAGER_GROUPS = ['owner', 'staff'] as const;
 
 export const CREATE_ESTABLISHMENT_PATH = '/registro/establecimiento';
 
+export function isPanelPath(path?: string | null): boolean {
+  return /^\/panel(?:[/?#]|$)/i.test(path ?? '');
+}
+
 export function isActiveManagerMembership(membership: MyEstablishment): boolean {
   return (
     membership.status === 'active' &&
@@ -69,7 +73,7 @@ export function resolveLoginRedirect(
     return defaultDest;
   }
 
-  if (from.startsWith('/panel') && managedEstablishments(memberships).length === 0) {
+  if (isPanelPath(from) && managedEstablishments(memberships).length === 0) {
     return '/';
   }
 

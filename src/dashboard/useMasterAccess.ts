@@ -22,14 +22,17 @@ export function useMasterAccess(enabled = true) {
       users: [],
       error: null,
       denied: false,
+      refetch: query.refetch,
     };
   }
 
   return {
     isMaster: query.isSuccess,
-    checking: enabled && status === 'authenticated' && query.isPending,
+    checking: enabled && status === 'authenticated' &&
+      (query.isPending || (query.isError && query.isFetching)),
     users: query.data ?? [],
     error: query.error,
     denied: query.error instanceof ApiError && query.error.status === 403,
+    refetch: query.refetch,
   };
 }

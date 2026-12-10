@@ -122,6 +122,9 @@ export function createMyEstablishment(input: {
 }): Promise<CreatedEstablishment> {
   return requestForCurrentSession<CreatedEstablishment>('/me/establishments', {
     method: 'POST',
+    // La API separa las claves por cuenta. El mismo slug conserva la clave
+    // incluso si el envío se repite desde otra pestaña o tras recargar.
+    headers: { 'Idempotency-Key': `establishment-onboarding-v1:${input.slug}` },
     data: input,
   });
 }

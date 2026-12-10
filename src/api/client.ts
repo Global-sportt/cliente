@@ -250,6 +250,7 @@ http.interceptors.response.use(
     ) {
       config._retry = true;
       const session = await refreshSession();
+      assertSameSession(config);
       if (session) return http.request(config);
     }
 

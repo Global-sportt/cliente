@@ -47,6 +47,16 @@ describe('accessErrorMessage', () => {
 });
 
 let transport: ReturnType<typeof installTransport>;
+const onboarding = {
+  name: 'Cancha Norte',
+  slug: 'cancha-norte',
+  address: 'Calle 10',
+  city: 'Bogotá',
+  contactEmail: 'first@example.test',
+  contactPhone: '5550101',
+  sport: 'futbol',
+  transferKey: 'referencia',
+};
 
 describe('establishments API client', () => {
   beforeEach(() => {
@@ -126,7 +136,7 @@ describe('establishments API client', () => {
     let markSent!: () => void;
     const sent = new Promise<void>((resolve) => { markSent = resolve; });
     let userId = 'first';
-    transport.setHandler(({ url }) => {
+    transport.setHandler(({ url, method }) => {
       if (url === '/auth/login') {
         return {
           status: 200,
@@ -134,6 +144,7 @@ describe('establishments API client', () => {
         };
       }
       if (url === '/auth/logout') return { status: 204 };
+      if (url === '/me/establishments' && method === 'get') return { status: 200, data: [] };
       if (url === '/me/establishments') {
         markSent();
         return reply;
@@ -143,16 +154,7 @@ describe('establishments API client', () => {
 
     await login('first@example.test', 'password');
     try {
-      const creation = createMyEstablishment({
-        name: 'Cancha Norte',
-        slug: 'cancha-norte',
-        address: 'Calle 10',
-        city: 'Bogotá',
-        contactEmail: 'first@example.test',
-        contactPhone: '5550101',
-        sport: 'futbol',
-        transferKey: 'referencia',
-      });
+      const creation = createMyEstablishment(onboarding);
       const result = expect(creation).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
       await sent;
       userId = 'second';
@@ -162,6 +164,55 @@ describe('establishments API client', () => {
       expect(transport.requests.map(({ url }) => url)).toEqual([
         '/auth/login', '/me/establishments', '/auth/login',
       ]);
+      await fetchMyEstablishments();
+      expect(transport.requests.at(-1)?.headers.get('Authorization')).toBe('Bearer second');
+    } finally {
+      await logout();
+    }
+  });
+
+  it('descarta un 401 si la cuenta cambia mientras espera el refresh', async () => {
+    let finishRefresh!: (reply: TransportReply) => void;
+    const refresh = new Promise<TransportReply>((resolve) => { finishRefresh = resolve; });
+    let markRefreshing!: () => void;
+    const refreshing = new Promise<void>((resolve) => { markRefreshing = resolve; });
+    let userId = 'first';
+    transport.setHandler(({ url, method }) => {
+      switch (url) {
+        case '/auth/login':
+          return {
+            status: 200,
+            data: { user: { ...PREVIEW_USER, id: userId }, accessToken: userId },
+          };
+        case '/auth/csrf':
+          return { status: 200, data: { csrfToken: 'csrf' } };
+        case '/auth/refresh':
+          markRefreshing();
+          return refresh;
+        case '/auth/logout':
+          return { status: 204 };
+        case '/me/establishments':
+          return method === 'post' ? { status: 401 } : { status: 200, data: [] };
+        default:
+          throw new Error(`Solicitud inesperada: ${url}`);
+      }
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      const result = expect(createMyEstablishment(onboarding)).rejects.toMatchObject({
+        code: 'SESSION_CHANGED',
+      });
+      await refreshing;
+      userId = 'second';
+      await login('second@example.test', 'password');
+      finishRefresh({ status: 401 });
+      await result;
+      await fetchMyEstablishments();
+      expect(transport.requests.at(-1)?.headers.get('Authorization')).toBe('Bearer second');
+      expect(transport.requests.filter(({ method, url }) =>
+        method === 'post' && url === '/me/establishments',
+      )).toHaveLength(1);
     } finally {
       await logout();
     }
