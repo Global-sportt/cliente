@@ -315,6 +315,59 @@ describe('eventos de la sede', () => {
     expect(listEvents(VENUE).map((event) => event.id)).not.toContain('legacy-1');
   });
 
+  it('no pierde la v1 cuando la copia falla tras reclamar la migración', () => {
+    const legacyDoc = JSON.stringify({
+      events: [
+        {
+          id: 'legacy-1',
+          establishmentId: VENUE,
+          spaceId: null,
+          title: 'Evento v1',
+          date: TODAY,
+          startsAt: '09:00',
+          endsAt: '10:00',
+          notes: '',
+          kind: 'event',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
+      seeded: [],
+    });
+    window.localStorage.setItem('globalsport.owner-events.v1', legacyDoc);
+
+    const originalSetItem = Storage.prototype.setItem;
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      // La marca sí cabe; la copia de los eventos falla por cuota.
+      if (String(key).endsWith('.migration')) {
+        originalSetItem.call(this, key, value);
+        return;
+      }
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      removeEvent('inexistente');
+    } finally {
+      setItem.mockRestore();
+    }
+
+    expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('pending');
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBe(legacyDoc);
+    expect(listEvents(VENUE).map((event) => event.id)).toContain('legacy-1');
+
+    // Con el almacenamiento recuperado, el siguiente refresco completa la copia.
+    removeEvent('otra-inexistente');
+
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+    expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('done');
+    expect(listEvents(VENUE).map((event) => event.id)).toContain('legacy-1');
+  });
+
   it('migra el documento único de la v1 a una clave por evento', async () => {
     const legacyEvent = {
       id: 'legacy-1',

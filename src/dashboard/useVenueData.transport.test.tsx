@@ -123,9 +123,14 @@ describe('useVenueData con el cliente real', () => {
       if (url === '/auth/refresh') return { status: 200, data: sessionPayload };
       if (url.endsWith('/day-closes')) {
         closesAttempts += 1;
-        return closesAttempts === 1
-          ? { status: 401, data: { status: 401, code: 'UNAUTHENTICATED', message: 'vencida' } }
-          : { status: 200, data: [] };
+        if (closesAttempts === 1) {
+          return { status: 401, data: { status: 401, code: 'UNAUTHENTICATED', message: 'vencida' } };
+        }
+        // El segundo intento solo pasa si la consulta lleva el token renovado.
+        const authorization = config.headers.get('Authorization');
+        return authorization === `Bearer ${sessionPayload.accessToken}`
+          ? { status: 200, data: [] }
+          : { status: 401, data: { status: 401, code: 'UNAUTHENTICATED', message: 'sin token' } };
       }
       return serveApi(config);
     });

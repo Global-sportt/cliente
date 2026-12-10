@@ -20,8 +20,10 @@ const LEGACY_STORAGE_KEY = 'globalsport.owner-events.v1';
 const STORAGE_PREFIX = 'globalsport.owner-events.v2';
 const EVENT_KEY_PREFIX = `${STORAGE_PREFIX}.event.`;
 const SEEDED_KEY_PREFIX = `${STORAGE_PREFIX}.seeded.`;
-/** Marca de migración: una vez copiada la v1, nadie vuelve a copiarla. */
-const MIGRATED_KEY = `${STORAGE_PREFIX}.migrated`;
+/** Marca de migración: 'pending' mientras se copia, 'done' al terminar. */
+const MIGRATED_KEY = `${STORAGE_PREFIX}.migration`;
+const MIGRATION_PENDING = 'pending';
+const MIGRATION_DONE = 'done';
 
 interface OwnerEventsState {
   events: OwnerEvent[];
@@ -67,9 +69,9 @@ function parseEvent(raw: string | null): OwnerEvent | null {
 /** Migra el documento único de la v1 a una clave por evento. */
 function migrateLegacy(store: Storage): OwnerEventsState {
   const empty: OwnerEventsState = { events: [], seeded: [] };
-  // Si otra pestaña ya migró, su copia es la buena: volver a copiar podría
+  // 'done': otra pestaña ya copió (o no había nada); volver a copiar podría
   // reintroducir un evento que ya se había eliminado.
-  if (store.getItem(MIGRATED_KEY)) {
+  if (store.getItem(MIGRATED_KEY) === MIGRATION_DONE) {
     try {
       store.removeItem(LEGACY_STORAGE_KEY);
     } catch {
@@ -79,14 +81,26 @@ function migrateLegacy(store: Storage): OwnerEventsState {
   }
 
   const raw = store.getItem(LEGACY_STORAGE_KEY);
-  if (!raw) return empty;
+  if (!raw) {
+    claimMigration(store, MIGRATION_DONE);
+    return empty;
+  }
 
+  let parsed: Partial<OwnerEventsState>;
   try {
-    const parsed = JSON.parse(raw) as Partial<OwnerEventsState>;
-    const events = Array.isArray(parsed.events) ? parsed.events : [];
-    const seeded = Array.isArray(parsed.seeded) ? parsed.seeded : [];
-    // Se reclama la migración antes de copiar: la otra pestaña la verá hecha.
-    store.setItem(MIGRATED_KEY, '1');
+    parsed = JSON.parse(raw) as Partial<OwnerEventsState>;
+  } catch {
+    return empty;
+  }
+
+  const events = Array.isArray(parsed.events) ? parsed.events : [];
+  const seeded = Array.isArray(parsed.seeded) ? parsed.seeded : [];
+
+  // 'pending': reclama la copia sin darla por hecha. Si una escritura falla,
+  // la marca sigue pendiente y la v1 se conserva para reintentar; darla por
+  // 'done' antes de copiar perdería la única copia de los eventos.
+  claimMigration(store, MIGRATION_PENDING);
+  try {
     events.forEach((event) => {
       if (event && typeof event.id === 'string') {
         store.setItem(`${EVENT_KEY_PREFIX}${event.id}`, JSON.stringify(event));
@@ -95,10 +109,26 @@ function migrateLegacy(store: Storage): OwnerEventsState {
     seeded.forEach((id) => {
       if (typeof id === 'string') store.setItem(`${SEEDED_KEY_PREFIX}${id}`, '1');
     });
-    store.removeItem(LEGACY_STORAGE_KEY);
-    return { events, seeded };
   } catch {
-    return empty;
+    // Copia incompleta: la v1 queda intacta para el siguiente refresco.
+    return { events, seeded };
+  }
+
+  claimMigration(store, MIGRATION_DONE);
+  try {
+    store.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // La copia ya está hecha; el documento viejo se retira en otro refresco.
+  }
+  return { events, seeded };
+}
+
+/** Marca el estado de la migración; si no cabe en el almacenamiento, se sigue. */
+function claimMigration(store: Storage, value: string): void {
+  try {
+    store.setItem(MIGRATED_KEY, value);
+  } catch {
+    // Cuota llena: la migración avanza igual y se reintenta en otro refresco.
   }
 }
 
