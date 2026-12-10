@@ -2,7 +2,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { MembershipsLoadError } from '../components/MembershipsLoadError';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { useMasterAccess } from '../dashboard/useMasterAccess';
-import { isPanelPath, managedEstablishments, resolveLoginRedirect } from './managedEstablishments';
+import { isPanelPath, isTenantPanelPath, managedEstablishments, resolveLoginRedirect } from './managedEstablishments';
 import { routesPreviewOpen } from './routePreview';
 import { useMemberships } from './useMemberships';
 
@@ -16,6 +16,9 @@ export function PostAuthRedirect() {
   }
   if (routesPreviewOpen()) {
     return <Navigate to="/panel" replace />;
+  }
+  if (from && isTenantPanelPath(from)) {
+    return <Navigate to={from} replace />;
   }
 
   return <MembershipRedirect from={from} />;
@@ -38,7 +41,10 @@ function MembershipRedirect({ from }: { from?: string }) {
       <MembershipsLoadError
         title="No pudimos comprobar tu acceso al panel"
         description="Comprueba tu conexión e intenta de nuevo."
-        onRetry={() => void master.refetch()}
+        onRetry={() => {
+          if (error) void refetch();
+          void master.refetch();
+        }}
       />
     );
   }

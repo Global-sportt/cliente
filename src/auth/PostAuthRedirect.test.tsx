@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearPermissionsCache, readPermissionsCache, rememberPermissions } from '../api/permissionsCache';
 import { installTransport, type TransportHandler } from '../api/testTransport';
@@ -62,6 +62,11 @@ function LoginDestination() {
   return status === 'anonymous' && !user ? <p>formulario de inicio de sesión</p> : null;
 }
 
+function TenantDestination() {
+  const { pathname, search } = useLocation();
+  return <p>{pathname}{search}</p>;
+}
+
 function renderOnboarding(pathname = '/login', state?: { from?: string; fromAddVenue?: boolean }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0, gcTime: Infinity } },
@@ -76,6 +81,8 @@ function renderOnboarding(pathname = '/login', state?: { from?: string; fromAddV
             <Route path={CREATE_ESTABLISHMENT_PATH} element={<RegisterEstablishmentPage />} />
             <Route path="/panel" element={<p>panel general</p>} />
             <Route path="/panel/reservas" element={<p>reservas solicitadas</p>} />
+            <Route path="/panel/:establishmentId/espacios" element={<TenantDestination />} />
+            <Route path="/panel/:establishmentId/recaudo" element={<TenantDestination />} />
             <Route path="/cuenta" element={<p>cuenta solicitada</p>} />
             <Route path="/" element={<p>inicio de jugador</p>} />
           </Routes>
@@ -147,6 +154,30 @@ describe('PostAuthRedirect', () => {
     respond(() => ({ status: 500 }), { masterStatus: 200 });
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByText('reservas solicitadas')).toBeTruthy();
+  });
+
+  it('reintenta ambas consultas y entra al panel cuando se recuperan las membresías', async () => {
+    respond(() => ({ status: 500 }), { masterStatus: 503 });
+    renderOnboarding('/login', { from: '/panel/reservas' });
+    const retry = await screen.findByRole('button', { name: 'Reintentar' });
+    const masterAttempts = transport.requests.filter(({ url }) => url === '/admin/users').length;
+
+    respond(() => ({ status: 200, data: [owner] }), { masterStatus: 503 });
+    fireEvent.click(retry);
+
+    expect(await screen.findByText('reservas solicitadas')).toBeTruthy();
+    expect(transport.requests.filter(({ url }) => url === '/admin/users').length).toBeGreaterThan(masterAttempts);
+  });
+
+  it.each(['espacios', 'recaudo'])('devuelve el enlace de %s al guardián de la sede', async (section) => {
+    respond(() => ({ status: 200, data: [{ ...owner, groups: ['player'] }] }));
+    const from = `/panel/e1/${section}?vista=detalle`;
+    renderOnboarding('/login', { from });
+
+    expect(await screen.findByText(from)).toBeTruthy();
+    expect(transport.requests.some(({ url }) =>
+      url === '/me/establishments' || url === '/admin/users',
+    )).toBe(false);
   });
 
   it('redirige a onboarding cuando la API confirma que no hay acceso maestro', async () => {

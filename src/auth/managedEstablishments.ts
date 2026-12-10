@@ -8,6 +8,10 @@ export function isPanelPath(path?: string | null): boolean {
   return /^\/panel(?:[/?#]|$)/i.test(path ?? '');
 }
 
+export function isTenantPanelPath(path: string): boolean {
+  return /^\/panel\/[^/?#]+\/(?:espacios|recaudo)\/?(?:[?#]|$)/i.test(path);
+}
+
 export function isActiveManagerMembership(membership: MyEstablishment): boolean {
   return (
     membership.status === 'active' &&
