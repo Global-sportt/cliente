@@ -1,7 +1,7 @@
 import { upsertBookings } from '../dashboard/bookingList';
 import { dateInTimeZone } from '../dashboard/venueTime';
 import { mockTenantBookings, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
-import { fetchEstablishmentBookings } from './bookings';
+import { fetchAllEstablishmentBookings } from './bookings';
 import { request } from './client';
 
 /**
@@ -54,6 +54,8 @@ export interface ListBookingsQuery {
   spaceId?: string;
   playerId?: string;
   date?: string;
+  limit?: number;
+  cursor?: string;
 }
 
 export interface AgendaPlayer {
@@ -177,7 +179,7 @@ export function fetchTenantBookings(
   query: ListBookingsQuery = {},
   timeZone = 'America/Bogota',
 ): Promise<Booking[]> {
-  const fetchRemote = () => fetchEstablishmentBookings(establishmentId, query);
+  const fetchRemote = () => fetchAllEstablishmentBookings(establishmentId, query);
 
   if (!paymentFlowMockEnabled()) {
     return fetchRemote();

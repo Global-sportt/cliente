@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PaymentLedgerEntry } from '../api/payments';
 import type { Booking, EstablishmentCustomer } from '../api/venue';
 import type { CourtItem } from './model';
 import {
@@ -6,7 +7,9 @@ import {
   downloadRecaudoXlsx,
   filterMovements,
   movementRows,
+  movementRowsFromLedger,
   recaudoSummary,
+  recaudoSummaryFromLedger,
 } from './exportMovements';
 
 const { writeXlsxFile, toFile } = vi.hoisted(() => {
@@ -43,6 +46,23 @@ const customers = [
   },
 ] as EstablishmentCustomer[];
 
+function ledgerEntry(
+  overrides: Partial<PaymentLedgerEntry> &
+    Pick<PaymentLedgerEntry, 'status' | 'paymentMethod' | 'totalMinor'>,
+): PaymentLedgerEntry {
+  return {
+    bookingId: 'b1',
+    publicCode: 'BK1',
+    espacio: { id: 's1', name: 'Cancha' },
+    jugador: { id: 'u1', displayName: 'Ana' },
+    startsAt: '2026-11-10T15:00:00.000Z',
+    endsAt: '2026-11-10T16:00:00.000Z',
+    currency: 'COP',
+    cancelledAt: null,
+    ...overrides,
+  };
+}
+
 function booking(overrides: Partial<Booking>): Booking {
   return {
     id: 'b-1',
@@ -63,6 +83,122 @@ function booking(overrides: Partial<Booking>): Booking {
     ...overrides,
   } as Booking;
 }
+
+describe('recaudoSummaryFromLedger', () => {
+  it('suma cobrado y canceladas de las filas exportadas', () => {
+    const summary = recaudoSummaryFromLedger([
+      {
+        bookingId: 'b1',
+        publicCode: 'BK1',
+        espacio: { id: 's1', name: 'Cancha' },
+        jugador: { id: 'u1', displayName: 'Ana' },
+        startsAt: '2026-11-10T15:00:00.000Z',
+        endsAt: '2026-11-10T16:00:00.000Z',
+        status: 'confirmed',
+        paymentMethod: 'cash',
+        totalMinor: '10000',
+        currency: 'COP',
+        cancelledAt: null,
+      },
+      {
+        bookingId: 'b2',
+        publicCode: 'BK2',
+        espacio: { id: 's1', name: 'Cancha' },
+        jugador: { id: 'u2', displayName: null },
+        startsAt: '2026-11-11T15:00:00.000Z',
+        endsAt: '2026-11-11T16:00:00.000Z',
+        status: 'cancelled',
+        paymentMethod: 'cash',
+        totalMinor: '5000',
+        currency: 'COP',
+        cancelledAt: '2026-11-09T12:00:00.000Z',
+      },
+    ]);
+    expect(summary.total).toBe(100);
+    expect(summary.revenueCount).toBe(1);
+    expect(summary.cancelled).toBe(50);
+    expect(summary.cancelledCount).toBe(1);
+  });
+
+  it('desglosa recaudo por método e ignora pending y expired', () => {
+    const summary = recaudoSummaryFromLedger([
+      ledgerEntry({
+        bookingId: 'cash-1',
+        status: 'confirmed',
+        paymentMethod: 'cash',
+        totalMinor: '10000',
+      }),
+      ledgerEntry({
+        bookingId: 'xfer-1',
+        status: 'completed',
+        paymentMethod: 'transfer',
+        totalMinor: '20000',
+      }),
+      ledgerEntry({
+        bookingId: 'card-1',
+        status: 'checked_in',
+        paymentMethod: 'card',
+        totalMinor: '30000',
+      }),
+      ledgerEntry({
+        bookingId: 'pend-1',
+        status: 'pending_payment',
+        paymentMethod: 'cash',
+        totalMinor: '999900',
+      }),
+      ledgerEntry({
+        bookingId: 'exp-1',
+        status: 'expired',
+        paymentMethod: 'transfer',
+        totalMinor: '888800',
+      }),
+    ]);
+
+    expect(summary).toMatchObject({
+      total: 600,
+      revenueCount: 3,
+      cash: 100,
+      cashCount: 1,
+      transfer: 200,
+      transferCount: 1,
+      card: 300,
+      cardCount: 1,
+      cancelled: 0,
+      cancelledCount: 0,
+    });
+  });
+});
+
+describe('movementRowsFromLedger', () => {
+  it('mapea una fila del ledger con hora local', () => {
+    const [row] = movementRowsFromLedger(
+      [
+        {
+          bookingId: 'b1',
+          publicCode: 'BK1',
+          espacio: { id: 's1', name: 'Cancha Norte' },
+          jugador: { id: 'u1', displayName: 'Ana' },
+          startsAt: '2026-12-05T23:30:00.000Z',
+          endsAt: '2026-12-06T00:30:00.000Z',
+          status: 'confirmed',
+          paymentMethod: 'transfer',
+          totalMinor: '5000000',
+          currency: 'COP',
+          cancelledAt: null,
+        },
+      ],
+      'America/Bogota',
+    );
+    expect(row).toMatchObject({
+      date: '2026-12-05',
+      court: 'Cancha Norte',
+      client: 'Ana',
+      payment: 'Transferencia',
+      amount: 50000,
+      code: 'BK1',
+    });
+  });
+});
 
 describe('movementRows', () => {
   it('convierte a fecha y hora locales de la sede', () => {

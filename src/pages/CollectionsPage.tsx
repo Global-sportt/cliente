@@ -1,35 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import {
-  bookingKeys,
-  fetchEstablishmentBookings,
-  type Booking,
-  type BookingStatus,
-  type PaymentMethod,
-} from '../api/bookings';
-import { shouldRetry } from '../api/client';
-import {
-  customerKeys,
-  fetchEstablishmentCustomers,
-} from '../api/customers';
-import {
-  establishmentKeys,
-  fetchEstablishment,
-  fetchSpaces,
-} from '../api/establishments';
+import type { BookingStatus, PaymentMethod } from '../api/bookings';
+import type { PaymentLedgerEntry } from '../api/payments';
 import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
 import { AppHeader } from '../components/AppHeader';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { useToast } from '../components/ToastProvider';
 import { DownloadGlyph } from '../components/dashboard/content/ContentIcons';
+import { PAYMENT_METHOD_LABEL, STATUS_LABEL } from '../dashboard/bookingView';
 import {
   downloadRecaudoXlsx,
-  movementRows,
-  recaudoSummary,
+  recaudoSummaryFromLedger,
+  type MovementRow,
 } from '../dashboard/exportMovements';
-import { paginate } from '../dashboard/pagination';
+import { fetchAllRecaudoMovements } from '../api/payments';
+import { useEstablishmentRecaudo } from './useEstablishmentRecaudo';
 
 const PAGE_SIZE = 12;
 
@@ -65,14 +51,6 @@ const STATUS_BADGES: Record<BookingStatus, string> = {
   no_show: 'badge-warn',
 };
 
-/** Estados que representan dinero efectivamente recaudado. */
-const REVENUE_STATUSES: ReadonlySet<BookingStatus> = new Set([
-  'confirmed',
-  'checked_in',
-  'completed',
-  'no_show',
-]);
-
 function formatMoney(minor: bigint | string, currency: string): string {
   let amount = 0;
   try {
@@ -89,34 +67,6 @@ function formatMoney(minor: bigint | string, currency: string): string {
   } catch {
     return `${amount.toLocaleString('es-CO')} ${currency}`;
   }
-}
-
-function localDateKey(instant: string, timeZone: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date(instant));
-    const pick = (type: string) =>
-      parts.find((part) => part.type === type)?.value;
-    const year = pick('year');
-    const month = pick('month');
-    const day = pick('day');
-    if (year && month && day) return `${year}-${month}-${day}`;
-  } catch {
-    // Zona horaria no soportada: cae al día UTC.
-  }
-  return instant.slice(0, 10);
-}
-
-function todayInTimeZone(timeZone: string): string {
-  return localDateKey(new Date().toISOString(), timeZone);
-}
-
-function monthStartInTimeZone(timeZone: string): string {
-  return `${todayInTimeZone(timeZone).slice(0, 7)}-01`;
 }
 
 function formatDay(instant: string, timeZone: string): string {
@@ -145,23 +95,6 @@ function formatTime(instant: string, timeZone: string): string {
   }
 }
 
-function sumByMethod(rows: Booking[]): Record<PaymentMethod, bigint> {
-  const totals: Record<PaymentMethod, bigint> = {
-    cash: 0n,
-    transfer: 0n,
-    card: 0n,
-  };
-  for (const booking of rows) {
-    if (!REVENUE_STATUSES.has(booking.status)) continue;
-    totals[booking.paymentMethod] += BigInt(booking.totalMinor);
-  }
-  return totals;
-}
-
-function sumMinor(rows: Booking[]): bigint {
-  return rows.reduce((total, booking) => total + BigInt(booking.totalMinor), 0n);
-}
-
 function slugify(value: string): string {
   return (
     value
@@ -173,6 +106,47 @@ function slugify(value: string): string {
   );
 }
 
+function ledgerMovementRows(
+  movements: readonly PaymentLedgerEntry[],
+  timeZone: string,
+): MovementRow[] {
+  const dateFormat = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const timeFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  return movements.map((movement) => {
+    const startsAt = new Date(movement.startsAt);
+    const endsAt = new Date(movement.endsAt);
+    const time = timeFormat.format(startsAt);
+    const endTime = timeFormat.format(endsAt);
+    return {
+      date: dateFormat.format(startsAt),
+      time,
+      endTime,
+      schedule: `${time} – ${endTime}`,
+      court: movement.espacio.name,
+      client:
+        movement.jugador.displayName?.trim() || 'Cliente del establecimiento',
+      status: STATUS_LABEL[movement.status],
+      payment: PAYMENT_METHOD_LABEL[movement.paymentMethod],
+      statusCode: movement.status,
+      paymentMethod: movement.paymentMethod,
+      amount: Number(movement.totalMinor) / 100,
+      currency: movement.currency,
+      code: movement.publicCode,
+    };
+  });
+}
+
 export function CollectionsPage() {
   const { establishmentId = '' } = useParams();
   const navigate = useNavigate();
@@ -180,112 +154,94 @@ export function CollectionsPage() {
   const toast = useToast();
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const [page, setPage] = useState(1);
-  const [exporting, setExporting] = useState(false);
+  const [cursorsByPage, setCursorsByPage] = useState<(string | null)[]>([null]);
+  const [exporting, setExporting] = useState<'page' | 'range' | null>(null);
   const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<BookingStatus | 'all'>('all');
 
-  const establishmentQuery = useQuery({
-    queryKey: establishmentKeys.detail(establishmentId),
-    queryFn: () => fetchEstablishment(establishmentId),
-    enabled: Boolean(establishmentId),
-    retry: shouldRetry,
-  });
-  const spacesQuery = useQuery({
-    queryKey: establishmentKeys.spaces(establishmentId),
-    queryFn: () => fetchSpaces(establishmentId),
-    enabled: Boolean(establishmentId),
-    retry: shouldRetry,
-  });
-  const customersQuery = useQuery({
-    queryKey: customerKeys.list(establishmentId),
-    queryFn: () => fetchEstablishmentCustomers(establishmentId),
-    enabled: Boolean(establishmentId),
-    retry: shouldRetry,
-  });
-  const bookingsQuery = useQuery({
-    queryKey: bookingKeys.list(establishmentId),
-    queryFn: () => fetchEstablishmentBookings(establishmentId),
-    enabled: Boolean(establishmentId),
-    retry: shouldRetry,
-  });
-
-  const timeZone = establishmentQuery.data?.timezone ?? 'America/Bogota';
-  const currency = establishmentQuery.data?.currency ?? 'COP';
-  const from = range?.from ?? monthStartInTimeZone(timeZone);
-  const to = range?.to ?? todayInTimeZone(timeZone);
-
-  const spaceNames = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const space of spacesQuery.data ?? []) names.set(space.id, space.name);
-    return names;
-  }, [spacesQuery.data]);
-
-  const customerNames = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const customer of customersQuery.data ?? []) {
-      names.set(customer.id, customer.displayName ?? customer.email);
-    }
-    return names;
-  }, [customersQuery.data]);
-
-  const filtered = useMemo(() => {
-    const rows = bookingsQuery.data ?? [];
-    return rows
-      .filter((booking) => {
-        const key = localDateKey(booking.startsAt, timeZone);
-        return key >= from && key <= to;
-      })
-      .sort(
-        (a, b) =>
-          new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime(),
-      );
-  }, [bookingsQuery.data, from, to, range, timeZone]);
-
-  const visible = useMemo(
-    () =>
-      filtered.filter(
-        (booking) =>
-          (paymentFilter === 'all' || booking.paymentMethod === paymentFilter) &&
-          (statusFilter === 'all' || booking.status === statusFilter),
-      ),
-    [filtered, paymentFilter, statusFilter],
+  const listFilters = useMemo(
+    () => ({
+      paymentMethod: paymentFilter === 'all' ? undefined : paymentFilter,
+      status: statusFilter === 'all' ? undefined : statusFilter,
+    }),
+    [paymentFilter, statusFilter],
   );
 
-  const revenueRows = visible.filter((booking) =>
-    REVENUE_STATUSES.has(booking.status),
+  const activeCursor = cursorsByPage[page - 1] ?? undefined;
+  const recaudo = useEstablishmentRecaudo(establishmentId, range, listFilters, {
+    limit: PAGE_SIZE,
+    cursor: activeCursor,
+  });
+  const {
+    view,
+    from,
+    to,
+    periodQuery,
+    rangeInvalid,
+    establishmentQuery,
+    recaudoQuery,
+    isInitialPending,
+    isRecaudoLoading,
+    isRecaudoFetching,
+    isRecaudoPlaceholder,
+  } = recaudo;
+
+  const activeMemberships = access.memberships.filter(
+    (membership) => membership.status === 'active',
   );
-  const cancelledRows = visible.filter(
-    (booking) => booking.status === 'cancelled',
-  );
-  const methodTotals = sumByMethod(visible);
-  const totalMinor = sumMinor(revenueRows);
-  const cancelledMinor = sumMinor(cancelledRows);
-  const paged = paginate(visible, page, PAGE_SIZE);
+
+  const totalsPending = isRecaudoLoading;
+  const tableRows = totalsPending ? [] : view.movements;
+  const hasMore = recaudoQuery.data?.hasMore ?? false;
+  const rangeStart = tableRows.length ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const rangeEnd = (page - 1) * PAGE_SIZE + tableRows.length;
 
   useEffect(() => {
     setPage(1);
+    setCursorsByPage([null]);
   }, [from, to, establishmentId, paymentFilter, statusFilter]);
 
-  async function exportExcel() {
-    if (!visible.length) return;
-    setExporting(true);
+  useEffect(() => {
+    const next = recaudoQuery.data?.nextCursor ?? null;
+    if (!recaudoQuery.data?.hasMore || !next) return;
+    setCursorsByPage((current) => {
+      if (current[page] === next) return current;
+      const copy = [...current];
+      copy[page] = next;
+      return copy;
+    });
+  }, [recaudoQuery.data, page]);
+
+  async function exportExcel(mode: 'page' | 'range') {
+    if (totalsPending || isRecaudoPlaceholder) return;
+    setExporting(mode);
     try {
-      const rows = movementRows(
-        visible,
-        spacesQuery.data ?? [],
-        customersQuery.data ?? [],
-        timeZone,
-      );
-      const summary = recaudoSummary(visible);
+      const movements =
+        mode === 'page'
+          ? tableRows
+          : await fetchAllRecaudoMovements(establishmentId, periodQuery);
+      if (!movements.length) {
+        toast.error({
+          title: 'Sin movimientos',
+          message: 'No hay reservas que exportar con los filtros actuales.',
+        });
+        return;
+      }
+      const rows = ledgerMovementRows(movements, view.timezone);
+      const summary = recaudoSummaryFromLedger(movements);
       const nombre = establishmentQuery.data?.name ?? 'sede';
+      const suffix = mode === 'page' ? `pagina-${page}` : 'completo';
       await downloadRecaudoXlsx(
         rows,
         summary,
-        `recaudo-${slugify(nombre)}-${from}-${to}.xlsx`,
+        `recaudo-${slugify(nombre)}-${view.periodFrom}-${view.periodTo}-${suffix}.xlsx`,
       );
       toast.success({
         title: 'Excel listo',
-        message: `Se exportaron ${rows.length} reservas.`,
+        message:
+          mode === 'page'
+            ? `Se exportaron ${rows.length} reservas de esta página.`
+            : `Se exportaron ${rows.length} reservas del periodo filtrado.`,
       });
     } catch (error) {
       toast.error({
@@ -293,45 +249,25 @@ export function CollectionsPage() {
         message: error instanceof Error ? error.message : 'Intenta de nuevo.',
       });
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
   }
 
-  const activeMemberships = access.memberships.filter(
-    (membership) => membership.status === 'active',
-  );
-
-  if (
-    establishmentQuery.isPending ||
-    spacesQuery.isPending ||
-    customersQuery.isPending ||
-    bookingsQuery.isPending
-  ) {
+  if (isInitialPending) {
     return <FullPageLoader label="Cargando el recaudo…" />;
   }
 
-  const error =
-    establishmentQuery.error ??
-    spacesQuery.error ??
-    customersQuery.error ??
-    bookingsQuery.error;
-
-  if (error) {
+  if (recaudo.error) {
     return (
       <div className="app-shell">
         <AppHeader />
         <main className="app-main">
-          <Alert error={error} />
+          <Alert error={recaudo.error} />
           <div className="inline-actions">
             <button
               className="button button-ghost button-compact"
               type="button"
-              onClick={() => {
-                void establishmentQuery.refetch();
-                void spacesQuery.refetch();
-                void customersQuery.refetch();
-                void bookingsQuery.refetch();
-              }}
+              onClick={() => void recaudo.refetch()}
             >
               Reintentar
             </button>
@@ -340,6 +276,9 @@ export function CollectionsPage() {
       </div>
     );
   }
+
+  const totals = view.totalsByPaymentMethod;
+  const currency = view.currency;
 
   return (
     <div className="app-shell">
@@ -357,9 +296,11 @@ export function CollectionsPage() {
           <div className="session-badge">
             <span className="status-dot" aria-hidden="true" />
             <div>
-              <strong>{visible.length} reservas</strong>
+              <strong>
+                {totalsPending ? '…' : `${tableRows.length} reservas`}
+              </strong>
               <span>
-                {from} a {to}
+                {view.periodFrom} a {view.periodTo}
               </span>
             </div>
           </div>
@@ -451,68 +392,132 @@ export function CollectionsPage() {
               </select>
             </label>
           </div>
-          {from > to && (
+          {rangeInvalid && (
             <p className="filter-warning">
               La fecha inicial no puede ser posterior a la final.
             </p>
           )}
         </section>
 
-        <section className="report-summary" aria-label="Totales por tipo de pago">
+        <section
+          className="report-summary"
+          aria-label="Totales por tipo de pago"
+          aria-busy={totalsPending || isRecaudoFetching || undefined}
+        >
+          {isRecaudoFetching && !totalsPending ? (
+            <p className="filter-warning">Actualizando totales…</p>
+          ) : null}
           <article className="report-card report-card-total">
             <p className="eyebrow">Total recaudado</p>
-            <strong>{formatMoney(totalMinor, currency)}</strong>
-            <span>{revenueRows.length} reservas que suman</span>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(view.collectedMinor, currency)}
+            </strong>
+            <span>
+              {totalsPending
+                ? 'Calculando…'
+                : `${view.collectedCount} reservas que suman`}
+            </span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Efectivo</p>
-            <strong>{formatMoney(methodTotals.cash, currency)}</strong>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(totals.cash.totalMinor, currency)}
+            </strong>
             <span>
-              {revenueRows.filter((b) => b.paymentMethod === 'cash').length}{' '}
-              reservas
+              {totalsPending ? '—' : `${totals.cash.count} reservas`}
             </span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Transferencia</p>
-            <strong>{formatMoney(methodTotals.transfer, currency)}</strong>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(totals.transfer.totalMinor, currency)}
+            </strong>
             <span>
-              {revenueRows.filter((b) => b.paymentMethod === 'transfer').length}{' '}
-              reservas
+              {totalsPending ? '—' : `${totals.transfer.count} reservas`}
             </span>
           </article>
           <article className="report-card">
             <p className="eyebrow">Tarjeta</p>
-            <strong>{formatMoney(methodTotals.card, currency)}</strong>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(totals.card.totalMinor, currency)}
+            </strong>
             <span>
-              {revenueRows.filter((b) => b.paymentMethod === 'card').length}{' '}
-              reservas
+              {totalsPending ? '—' : `${totals.card.count} reservas`}
             </span>
           </article>
           <article className="report-card report-card-muted">
             <p className="eyebrow">Canceladas</p>
-            <strong>{formatMoney(cancelledMinor, currency)}</strong>
-            <span>{cancelledRows.length} reservas no suman</span>
+            <strong>
+              {totalsPending
+                ? '—'
+                : formatMoney(view.cancelledMinor, currency)}
+            </strong>
+            <span>
+              {totalsPending
+                ? '—'
+                : `${view.cancelledCount} reservas no suman`}
+            </span>
           </article>
         </section>
 
-        <section className="panel" aria-labelledby="bookings-title">
+        <section
+          className="panel"
+          aria-labelledby="bookings-title"
+          aria-busy={totalsPending || isRecaudoFetching || undefined}
+        >
           <div className="panel-heading">
             <h2 id="bookings-title">Reservas del periodo</h2>
             <div className="panel-heading-actions">
-              <span className="pill pill-muted">{visible.length}</span>
+              <span className="pill pill-muted">
+                {totalsPending ? '…' : `${rangeStart}–${rangeEnd}${hasMore ? '+' : ''}`}
+              </span>
+              <button
+                type="button"
+                className="button button-ghost button-compact"
+                onClick={() => void exportExcel('page')}
+                disabled={
+                  totalsPending ||
+                  isRecaudoPlaceholder ||
+                  !tableRows.length ||
+                  Boolean(exporting)
+                }
+              >
+                <DownloadGlyph />
+                {exporting === 'page' ? 'Generando…' : 'Excel (página)'}
+              </button>
               <button
                 type="button"
                 className="button button-primary button-compact"
-                onClick={() => void exportExcel()}
-                disabled={!visible.length || exporting}
+                onClick={() => void exportExcel('range')}
+                disabled={
+                  totalsPending ||
+                  isRecaudoPlaceholder ||
+                  Boolean(exporting)
+                }
               >
                 <DownloadGlyph />
-                {exporting ? 'Generando…' : 'Exportar Excel'}
+                {exporting === 'range' ? 'Generando…' : 'Excel (todo el rango)'}
               </button>
             </div>
           </div>
 
-          {visible.length === 0 ? (
+          {isRecaudoFetching && !totalsPending ? (
+            <p className="filter-warning">Actualizando listado…</p>
+          ) : null}
+
+          {totalsPending ? (
+            <div className="empty-state-inline">
+              <p>Cargando reservas del periodo…</p>
+            </div>
+          ) : tableRows.length === 0 ? (
             <div className="empty-state-inline">
               <p>No hay reservas con los filtros seleccionados.</p>
               <Link
@@ -539,40 +544,40 @@ export function CollectionsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {paged.items.map((booking) => (
+                  {tableRows.map((movement) => (
                     <tr
-                      key={booking.id}
+                      key={movement.bookingId}
                       className={
-                        booking.status === 'cancelled'
+                        movement.status === 'cancelled'
                           ? 'report-row-cancelled'
                           : undefined
                       }
                     >
-                      <td>{formatDay(booking.startsAt, timeZone)}</td>
-                      <td>{spaceNames.get(booking.spaceId) ?? 'Cancha'}</td>
+                      <td>{formatDay(movement.startsAt, view.timezone)}</td>
+                      <td>{movement.espacio.name}</td>
                       <td>
-                        {formatTime(booking.startsAt, timeZone)} –{' '}
-                        {formatTime(booking.endsAt, timeZone)}
+                        {formatTime(movement.startsAt, view.timezone)} –{' '}
+                        {formatTime(movement.endsAt, view.timezone)}
                       </td>
                       <td>
-                        {customerNames.get(booking.playerId) ??
+                        {movement.jugador.displayName?.trim() ||
                           'Cliente del establecimiento'}
                       </td>
                       <td className="report-money">
-                        {formatMoney(booking.totalMinor, booking.currency)}
+                        {formatMoney(movement.totalMinor, movement.currency)}
                       </td>
                       <td>
                         <span
-                          className={`badge ${PAYMENT_BADGES[booking.paymentMethod]}`}
+                          className={`badge ${PAYMENT_BADGES[movement.paymentMethod]}`}
                         >
-                          {PAYMENT_LABELS[booking.paymentMethod]}
+                          {PAYMENT_LABELS[movement.paymentMethod]}
                         </span>
                       </td>
                       <td>
                         <span
-                          className={`badge ${STATUS_BADGES[booking.status]}`}
+                          className={`badge ${STATUS_BADGES[movement.status]}`}
                         >
-                          {STATUS_LABELS[booking.status]}
+                          {STATUS_LABELS[movement.status]}
                         </span>
                       </td>
                     </tr>
@@ -582,28 +587,27 @@ export function CollectionsPage() {
             </div>
           )}
 
-          {visible.length > 0 && (
+          {!totalsPending && tableRows.length > 0 && (
             <div className="report-pager">
               <span>
-                {paged.from}–{paged.to} de {paged.total}
+                Mostrando {rangeStart}–{rangeEnd}
+                {hasMore ? '+' : ''}
               </span>
               <div className="report-pager-actions">
                 <button
                   type="button"
                   className="button button-ghost button-compact"
-                  onClick={() => setPage(paged.page - 1)}
-                  disabled={paged.page <= 1}
+                  onClick={() => setPage(page - 1)}
+                  disabled={page <= 1 || isRecaudoFetching}
                 >
                   Anterior
                 </button>
-                <span>
-                  Página {paged.page} de {paged.pageCount}
-                </span>
+                <span>Página {page}</span>
                 <button
                   type="button"
                   className="button button-ghost button-compact"
-                  onClick={() => setPage(paged.page + 1)}
-                  disabled={paged.page >= paged.pageCount}
+                  onClick={() => setPage(page + 1)}
+                  disabled={!hasMore || isRecaudoFetching}
                 >
                   Siguiente
                 </button>

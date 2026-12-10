@@ -1,4 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { customerKeys, fetchEstablishmentCustomers } from '../../api/customers';
+import { shouldRetry } from '../../api/client';
+import type { PromoCodeAssignClient, PromoCodeNavigationState } from '../../dashboard/promoCodeNavigation';
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import {
@@ -42,6 +47,7 @@ import {
   type PromoCode,
   type PromoCodeDraft,
 } from '../../mocks/ownerContent';
+import { allowsOwnerContentDemoClients } from '../../lib/apiMode';
 import { createPromoCode, setPromoCodeStatus } from '../../mocks/ownerContentStore';
 
 function emptyDraft(): PromoCodeDraft {
@@ -63,6 +69,85 @@ export function CodigosPage() {
   const content = useOwnerContent(data.establishmentId);
   const toast = useToast();
   const today = data.today ?? todayKey();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navState = (location.state ?? null) as PromoCodeNavigationState | null;
+
+  const customersQuery = useQuery({
+    queryKey: customerKeys.list(data.establishmentId ?? 'none'),
+    queryFn: () => fetchEstablishmentCustomers(data.establishmentId!, 100),
+    enabled: Boolean(data.establishmentId),
+    retry: shouldRetry,
+  });
+
+  const customersLoading =
+    Boolean(data.establishmentId) &&
+    (customersQuery.isPending || customersQuery.isFetching);
+
+  const appliedUrlClientIdRef = useRef<string | null>(null);
+  const userPickedClientRef = useRef(false);
+  const userTouchedAssociationRef = useRef(false);
+  const clientSnapshotRef = useRef<{
+    id: string;
+    name: string;
+    email: string;
+  } | null>(null);
+
+  const clientOptions = useMemo(() => {
+    const fromApi =
+      customersQuery.data?.map((customer) => ({
+        id: customer.id,
+        name: customer.displayName?.trim() || customer.email,
+        email: customer.email,
+      })) ?? [];
+
+    const pinned = clientSnapshotRef.current;
+    if (customersLoading) {
+      if (pinned && !fromApi.some((item) => item.id === pinned.id)) {
+        return [...fromApi, pinned];
+      }
+      return fromApi;
+    }
+
+    const demoClientsAllowed =
+      customersQuery.isSuccess &&
+      allowsOwnerContentDemoClients() &&
+      fromApi.length === 0;
+    const base =
+      fromApi.length > 0
+        ? fromApi
+        : demoClientsAllowed
+          ? MOCK_CLIENTS.map((client) => ({
+              id: client.id,
+              name: client.name,
+              email: client.email,
+            }))
+          : [];
+
+    const clientId = searchParams.get('clientId')?.trim() ?? '';
+    const assignClient = navState?.assignClient ?? null;
+    if (clientId && !base.some((item) => item.id === clientId)) {
+      const extra =
+        assignClient?.id === clientId
+          ? assignClient
+          : {
+              id: clientId,
+              name:
+                clientId.length > 12
+                  ? `Cliente ${clientId.slice(0, 8)}…`
+                  : `Cliente ${clientId}`,
+              email: '',
+            };
+      return [...base, extra];
+    }
+    return base;
+  }, [
+    customersQuery.data,
+    customersQuery.isSuccess,
+    customersLoading,
+    navState?.assignClient,
+    searchParams,
+  ]);
 
   const [draft, setDraft] = useState<PromoCodeDraft>(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -70,7 +155,87 @@ export function CodigosPage() {
   useEffect(() => {
     setDraft(emptyDraft());
     setErrors({});
+    appliedUrlClientIdRef.current = null;
+    userPickedClientRef.current = false;
+    userTouchedAssociationRef.current = false;
+    clientSnapshotRef.current = null;
   }, [data.establishmentId]);
+
+  const urlClientId = searchParams.get('clientId')?.trim() ?? '';
+
+  useEffect(() => {
+    if (
+      appliedUrlClientIdRef.current &&
+      appliedUrlClientIdRef.current !== urlClientId
+    ) {
+      appliedUrlClientIdRef.current = null;
+    }
+  }, [urlClientId]);
+
+  useEffect(() => {
+    if (
+      !urlClientId ||
+      userPickedClientRef.current ||
+      userTouchedAssociationRef.current ||
+      customersLoading
+    ) {
+      return;
+    }
+    if (appliedUrlClientIdRef.current === urlClientId) return;
+
+    const assignClient = navState?.assignClient ?? null;
+    const preselected = resolvePreselectedClient(
+      urlClientId,
+      assignClient,
+      clientOptions,
+    );
+    if (!preselected) return;
+
+    appliedUrlClientIdRef.current = urlClientId;
+    clientSnapshotRef.current = preselected;
+    setDraft((current) => ({
+      ...current,
+      association: 'client',
+      clientId: preselected.id,
+      promotionId: '',
+    }));
+    setErrors({});
+  }, [urlClientId, navState?.assignClient, clientOptions, customersLoading]);
+
+  useEffect(() => {
+    if (customersLoading || !customersQuery.isSuccess) return;
+    setDraft((current) => {
+      if (current.association !== 'client' || !current.clientId) return current;
+      if (clientOptions.some((item) => item.id === current.clientId)) {
+        return current;
+      }
+      return { ...current, clientId: '' };
+    });
+  }, [clientOptions, customersLoading, customersQuery.isSuccess]);
+
+  useEffect(() => {
+    if (draft.association !== 'client') return;
+    if (customersLoading || !customersQuery.isSuccess) return;
+    if (!draft.clientId) return;
+    if (clientOptions.some((item) => item.id === draft.clientId)) {
+      setErrors((current) => {
+        if (!current.clientId) return current;
+        const { clientId: _, ...rest } = current;
+        return rest;
+      });
+      return;
+    }
+    setErrors((current) => ({
+      ...current,
+      clientId: 'Selecciona un cliente de la lista actual.',
+    }));
+  }, [
+    clientOptions,
+    customersLoading,
+    customersQuery.isSuccess,
+    draft.association,
+    draft.clientId,
+  ]);
 
   const set = <K extends keyof PromoCodeDraft>(key: K, value: PromoCodeDraft[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
@@ -80,12 +245,31 @@ export function CodigosPage() {
     if (!data.establishmentId) return;
 
     const nextErrors = validatePromoCodeDraft(draft, today, content.codes);
+    if (draft.association === 'client') {
+      if (customersLoading) {
+        nextErrors.clientId =
+          'Espera a que termine de cargar la lista de clientes.';
+      } else {
+        const match =
+          clientOptions.find((item) => item.id === draft.clientId) ??
+          (clientSnapshotRef.current?.id === draft.clientId
+            ? clientSnapshotRef.current
+            : null);
+        if (draft.clientId && !match) {
+          nextErrors.clientId =
+            'Selecciona un cliente de la lista actual.';
+        }
+      }
+    }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
     const client =
       draft.association === 'client'
-        ? MOCK_CLIENTS.find((item) => item.id === draft.clientId) ?? null
+        ? clientOptions.find((item) => item.id === draft.clientId) ??
+          (clientSnapshotRef.current?.id === draft.clientId
+            ? clientSnapshotRef.current
+            : null)
         : null;
 
     const created = createPromoCode({
@@ -102,6 +286,8 @@ export function CodigosPage() {
       association: draft.association,
       promotionId: draft.promotionId,
       clientId: draft.clientId,
+      clientName: client?.name,
+      clientEmail: client?.email,
     });
 
     toast.success({
@@ -318,6 +504,7 @@ export function CodigosPage() {
                         value="promotion"
                         checked={draft.association === 'promotion'}
                         onChange={() => {
+                          userTouchedAssociationRef.current = true;
                           set('association', 'promotion' as CodeAssociation);
                           set('clientId', '');
                         }}
@@ -331,6 +518,7 @@ export function CodigosPage() {
                         value="client"
                         checked={draft.association === 'client'}
                         onChange={() => {
+                          userTouchedAssociationRef.current = true;
                           set('association', 'client' as CodeAssociation);
                           set('promotionId', '');
                         }}
@@ -344,6 +532,7 @@ export function CodigosPage() {
                         value="none"
                         checked={draft.association === 'none'}
                         onChange={() => {
+                          userTouchedAssociationRef.current = true;
                           set('association', 'none' as CodeAssociation);
                           set('promotionId', '');
                           set('clientId', '');
@@ -390,14 +579,25 @@ export function CodigosPage() {
                     <select
                       id="code-client"
                       value={draft.clientId}
+                      disabled={customersLoading}
                       aria-invalid={Boolean(errors.clientId) || undefined}
                       aria-describedby={
                         errors.clientId ? 'code-client-error' : undefined
                       }
-                      onChange={(event) => set('clientId', event.target.value)}
+                      onChange={(event) => {
+                        userPickedClientRef.current = true;
+                        const nextId = event.target.value;
+                        set('clientId', nextId);
+                        const picked = clientOptions.find((item) => item.id === nextId);
+                        clientSnapshotRef.current = picked ?? null;
+                      }}
                     >
-                      <option value="">Selecciona un cliente</option>
-                      {MOCK_CLIENTS.map((client) => (
+                      <option value="">
+                        {customersLoading
+                          ? 'Cargando clientes…'
+                          : 'Selecciona un cliente'}
+                      </option>
+                      {clientOptions.map((client) => (
                         <option key={client.id} value={client.id}>
                           {client.name} · {client.email}
                         </option>
@@ -585,4 +785,18 @@ export function CodigosPage() {
       ) : null}
     </section>
   );
+}
+
+function resolvePreselectedClient(
+  clientId: string,
+  assignClient: PromoCodeAssignClient | null,
+  options: Array<{ id: string; name: string; email: string }>,
+): PromoCodeAssignClient | null {
+  if (clientId) {
+    const known = options.find((item) => item.id === clientId);
+    if (known) return known;
+    if (assignClient?.id === clientId) return assignClient;
+    return { id: clientId, name: clientId, email: '' };
+  }
+  return null;
 }

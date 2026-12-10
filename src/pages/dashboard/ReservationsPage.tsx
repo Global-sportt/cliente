@@ -5,6 +5,10 @@ import { ApiError, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import { establishmentKeys, fetchSpaceAvailability, type AvailabilitySlot } from '../../api/establishments';
 import {
+  bookingKeys,
+  fetchEstablishmentBookings,
+} from '../../api/bookings';
+import {
   createTenantBooking,
   updateBookingStatus,
   venueKeys,
@@ -70,8 +74,11 @@ export function ReservationsPage() {
   const [createdCardServerEmail, setCreatedCardServerEmail] = useState(true);
   const [selected, setSelected] = useState<BookingView | null>(null);
   const [listPage, setListPage] = useState(1);
+  const [listCursorsByPage, setListCursorsByPage] = useState<(string | null)[]>([null]);
+  const [mockListRevision, setMockListRevision] = useState(0);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
   const flowMock = paymentFlowMockEnabled();
+  const activeListCursor = listCursorsByPage[listPage - 1] ?? undefined;
 
   useEffect(() => {
     if (date) return;
@@ -111,18 +118,65 @@ export function ReservationsPage() {
     toast.error({ title: 'Disponibilidad', message: apiMessage(availability.error) });
   }, [availability.isError, availability.error, toast]);
 
+  const bookingsPageQuery = useQuery({
+    queryKey: bookingKeys.listPage(data.establishmentId ?? 'none', {
+      cursor: activeListCursor ?? null,
+      limit: PAGE_SIZE,
+    }),
+    queryFn: () =>
+      fetchEstablishmentBookings(data.establishmentId!, {
+        cursor: activeListCursor,
+        limit: PAGE_SIZE,
+      }),
+    enabled: Boolean(data.establishmentId) && !flowMock,
+    retry: shouldRetry,
+    placeholderData: (previous, previousQuery) => {
+      const previousEstablishmentId = previousQuery?.queryKey[1];
+      const currentEstablishmentId = data.establishmentId ?? 'none';
+      if (previousEstablishmentId !== currentEstablishmentId) return undefined;
+      return previous;
+    },
+  });
+
+  useEffect(() => {
+    const next = bookingsPageQuery.data?.nextCursor ?? null;
+    if (!bookingsPageQuery.data?.hasMore || !next) return;
+    setListCursorsByPage((current) => {
+      if (current[listPage] === next) return current;
+      const copy = [...current];
+      copy[listPage] = next;
+      return copy;
+    });
+  }, [bookingsPageQuery.data, listPage]);
+
+  const mockBookingsForList = useMemo(
+    () => bookingsForOperationsPanel(mockTenantBookings(tenantId)),
+    [tenantId, mockListRevision],
+  );
+
+  const mockPaged = useMemo(
+    () => paginate(mockBookingsForList, listPage, PAGE_SIZE),
+    [mockBookingsForList, listPage],
+  );
+
+  const pageBookings = useMemo(() => {
+    const rows = flowMock
+      ? mockPaged.items
+      : (bookingsPageQuery.data?.items ?? []);
+    return bookingsForOperationsPanel(rows);
+  }, [flowMock, mockPaged.items, bookingsPageQuery.data?.items]);
+
+  const listHasMore = flowMock
+    ? mockPaged.page < mockPaged.pageCount
+    : (bookingsPageQuery.data?.hasMore ?? false);
+
   const bookingsSnapshot = useMemo(
     () =>
       dedupeBookingsById([
-        ...(data.bookings.data ?? []),
+        ...pageBookings,
         ...(flowMock ? mockTenantBookings(tenantId) : []),
       ]),
-    [data.bookings.data, flowMock, tenantId],
-  );
-
-  const bookingsForList = useMemo(
-    () => bookingsForOperationsPanel(bookingsSnapshot),
-    [bookingsSnapshot],
+    [pageBookings, flowMock, tenantId],
   );
 
   const selectedRaw = selected
@@ -148,9 +202,8 @@ export function ReservationsPage() {
   }, [selected?.id, selectedEmailNextAtMs]);
 
   const views = useMemo(() => {
-    const rows = bookingsForList;
-    if (!rows.length) return [];
-    return [...rows]
+    if (!pageBookings.length) return [];
+    return [...pageBookings]
       .sort((left, right) => left.startsAt.localeCompare(right.startsAt))
       .map((booking) =>
         toBookingView(
@@ -163,18 +216,30 @@ export function ReservationsPage() {
         ),
       );
   }, [
-    bookingsForList,
+    pageBookings,
     data.courts,
     data.customers.data,
     data.memberships.data,
     timeZone,
   ]);
 
-  const pagedViews = paginate(views, listPage, PAGE_SIZE);
-
   useEffect(() => {
     setListPage(1);
+    setListCursorsByPage([null]);
+    setSelected(null);
   }, [data.establishmentId]);
+
+  const pageOnlyCancelled =
+    !flowMock &&
+    bookingsPageQuery.isSuccess &&
+    (bookingsPageQuery.data?.items.length ?? 0) > 0 &&
+    views.length === 0;
+
+  const showListPager = views.length > 0 || listHasMore || listPage > 1;
+
+  const rangeStart = views.length ? (listPage - 1) * PAGE_SIZE + 1 : 0;
+  const rangeEnd = (listPage - 1) * PAGE_SIZE + views.length;
+  const listFetching = !flowMock && bookingsPageQuery.isFetching;
 
   const customers = data.customers.data ?? [];
 
@@ -188,11 +253,25 @@ export function ReservationsPage() {
       if (!data.establishmentId || !playerId) {
         throw new Error('Elige un jugador activo.');
       }
-      const openPending = findPlayerPendingBooking(bookingsSnapshot, playerId);
-      if (openPending) {
-        throw new Error(
-          `Este jugador ya tiene la reserva ${openPending.publicCode} pendiente de pago. Cancélala o complétala antes de crear otra.`,
-        );
+      if (!paymentFlowMockEnabled()) {
+        const pendingPage = await fetchEstablishmentBookings(data.establishmentId, {
+          playerId,
+          status: 'pending_payment',
+          limit: 1,
+        });
+        const openPending = pendingPage.items[0];
+        if (openPending) {
+          throw new Error(
+            `Este jugador ya tiene la reserva ${openPending.publicCode} pendiente de pago. Cancélala o complétala antes de crear otra.`,
+          );
+        }
+      } else {
+        const openPending = findPlayerPendingBooking(bookingsSnapshot, playerId);
+        if (openPending) {
+          throw new Error(
+            `Este jugador ya tiene la reserva ${openPending.publicCode} pendiente de pago. Cancélala o complétala antes de crear otra.`,
+          );
+        }
       }
       const bookings: Booking[] = [];
       const useMock = paymentFlowMockEnabled();
@@ -231,6 +310,7 @@ export function ReservationsPage() {
           venueKeys.bookings(data.establishmentId),
           (current) => upsertBookings(current ?? [], result.bookings),
         );
+        setMockListRevision((revision) => revision + 1);
       }
       const bookedPlayer =
         result.bookings[0]?.playerId ??
@@ -271,6 +351,9 @@ export function ReservationsPage() {
     onSettled: async () => {
       if (!data.establishmentId) return;
       await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+      await queryClient.invalidateQueries({
+        queryKey: ['bookings', data.establishmentId, 'page'],
+      });
       await queryClient.invalidateQueries({ queryKey: venueKeys.customers(data.establishmentId) });
       await queryClient.invalidateQueries({
         queryKey: establishmentKeys.availability(data.establishmentId, courtId, date),
@@ -301,6 +384,9 @@ export function ReservationsPage() {
             ),
         );
         await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+      await queryClient.invalidateQueries({
+        queryKey: ['bookings', data.establishmentId, 'page'],
+      });
       }
       toast.success({
         title: 'Correo enviado',
@@ -339,6 +425,9 @@ export function ReservationsPage() {
     },
     onSuccess: async (booking) => {
       if (!data.establishmentId || !data.timeZone) return;
+      if (flowMock) {
+        setMockListRevision((revision) => revision + 1);
+      }
       if (booking.status === 'cancelled') {
         queryClient.setQueryData<Booking[]>(venueKeys.bookings(data.establishmentId), (current) =>
           removeBookingById(current ?? [], booking.id),
@@ -346,6 +435,9 @@ export function ReservationsPage() {
         setSelected((current) => (current?.id === booking.id ? null : current));
         if (!flowMock) {
           await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+      await queryClient.invalidateQueries({
+        queryKey: ['bookings', data.establishmentId, 'page'],
+      });
         }
         await queryClient.invalidateQueries({
           queryKey: establishmentKeys.availability(data.establishmentId, courtId, date),
@@ -357,6 +449,9 @@ export function ReservationsPage() {
         return;
       }
       await queryClient.invalidateQueries({ queryKey: venueKeys.bookings(data.establishmentId) });
+      await queryClient.invalidateQueries({
+        queryKey: ['bookings', data.establishmentId, 'page'],
+      });
       setSelected(
         toBookingView(
           booking,
@@ -433,17 +528,24 @@ export function ReservationsPage() {
           <div className="dash-card-head">
             <h2>Agendadas</h2>
           </div>
-          {data.bookings.isPending && data.establishmentId && !flowMock && (
+          {bookingsPageQuery.isPending && data.establishmentId && !flowMock && (
             <p className="dash-empty">Cargando reservas…</p>
           )}
-          {data.bookings.isError && !flowMock && (
-            <p className="dash-empty">{apiMessage(data.bookings.error)}</p>
+          {bookingsPageQuery.isError && !flowMock && (
+            <p className="dash-empty">{apiMessage(bookingsPageQuery.error)}</p>
           )}
-          {views.length === 0 && (data.bookings.isSuccess || flowMock) && (
+          {pageOnlyCancelled && (
+            <p className="dash-empty">
+              Esta página solo tiene reservas canceladas. Avanza con Siguiente para ver el resto.
+            </p>
+          )}
+          {views.length === 0 &&
+            !pageOnlyCancelled &&
+            (bookingsPageQuery.isSuccess || flowMock) && (
             <p className="dash-empty">Todavía no hay reservas en esta sede.</p>
           )}
           <ul className="dash-bookings dash-bookings-page">
-            {pagedViews.items.map((reservation) => (
+            {views.map((reservation) => (
               <li key={reservation.id}>
                 <button
                   type="button"
@@ -466,26 +568,25 @@ export function ReservationsPage() {
               </li>
             ))}
           </ul>
-          {views.length > 0 && (
+          {showListPager && (
             <div className="dash-pager">
               <span>
-                {pagedViews.from}–{pagedViews.to} de {pagedViews.total}
+                Mostrando {rangeStart}–{rangeEnd}
+                {listHasMore ? '+' : ''}
               </span>
               <div className="dash-pager-actions">
                 <button
                   type="button"
-                  onClick={() => setListPage(pagedViews.page - 1)}
-                  disabled={pagedViews.page <= 1}
+                  onClick={() => setListPage(listPage - 1)}
+                  disabled={listPage <= 1 || listFetching}
                 >
                   Anterior
                 </button>
-                <span>
-                  Página {pagedViews.page} de {pagedViews.pageCount}
-                </span>
+                <span>Página {listPage}</span>
                 <button
                   type="button"
-                  onClick={() => setListPage(pagedViews.page + 1)}
-                  disabled={pagedViews.page >= pagedViews.pageCount}
+                  onClick={() => setListPage(listPage + 1)}
+                  disabled={!listHasMore || listFetching}
                 >
                   Siguiente
                 </button>

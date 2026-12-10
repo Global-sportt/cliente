@@ -10,6 +10,8 @@ interface ImportMetaEnv {
   /** `0` desactiva la vista previa sin guards en desarrollo. */
   readonly VITE_ROUTES_UNPROTECTED?: string;
   readonly VITE_PAYMENT_FLOW_MOCK?: string;
+  /** `1`: clientes mock en códigos promocionales sin API de clientes. */
+  readonly VITE_OWNER_CONTENT_DEMO?: string;
 }
 
 interface ImportMeta {
