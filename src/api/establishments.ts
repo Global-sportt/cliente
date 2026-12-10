@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, request, requestForCurrentSession } from './client';
 
 export type MembershipStatus = 'invited' | 'active' | 'suspended' | 'removed';
 export type EstablishmentStatus = 'pending' | 'active' | 'suspended';
@@ -88,7 +88,9 @@ export const establishmentKeys = {
 };
 
 export function fetchMyEstablishments(): Promise<MyEstablishment[]> {
-  return request<MyEstablishment[]>('/me/establishments');
+  return requestForCurrentSession<MyEstablishment[]>('/me/establishments', {
+    clearSessionOnDenied: true,
+  });
 }
 
 export interface CreatedEstablishmentDefaultSpace {
@@ -118,7 +120,7 @@ export function createMyEstablishment(input: {
   timezone?: string;
   currency?: string;
 }): Promise<CreatedEstablishment> {
-  return request<CreatedEstablishment>('/me/establishments', {
+  return requestForCurrentSession<CreatedEstablishment>('/me/establishments', {
     method: 'POST',
     data: input,
   });

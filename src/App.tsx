@@ -5,6 +5,7 @@ import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { CollectionsPage } from './pages/CollectionsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { HomePage } from './pages/HomePage';
 import { RootPage } from './pages/RootPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -44,6 +45,7 @@ export default function App() {
       <Route path="/" element={<RootPage />} />
 
       <Route element={<ProtectedRoute />}>
+        <Route path="/cuenta" element={<HomePage />} />
 
         <Route
           path="/panel/:establishmentId"

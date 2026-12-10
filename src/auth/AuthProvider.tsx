@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -36,14 +37,16 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<PublicUser | null>(null);
+  const currentUserId = useRef<string | null>(null);
   const queryClient = useQueryClient();
 
   useEffect(() => {
     const removeListener = setSessionListener((session) => {
-      if (!session) {
+      if (!session || (currentUserId.current && currentUserId.current !== session.user.id)) {
         clearPermissionsCache();
         queryClient.clear();
       }
+      currentUserId.current = session?.user.id ?? null;
       setUser(session?.user ?? null);
       setStatus(session ? 'authenticated' : 'anonymous');
     });

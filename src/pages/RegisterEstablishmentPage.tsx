@@ -14,6 +14,7 @@ import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { MembershipsLoadError } from '../components/MembershipsLoadError';
 import { RegisterUserLayout } from '../components/RegisterUserLayout';
+import { EstablishmentSuccess } from '../components/OnboardingSuccess';
 import { requiredMark, SelectField } from '../components/SelectField';
 import {
   ESTABLISHMENT_SPORT_LABELS,
@@ -30,6 +31,11 @@ type AddVenueLocationState = {
 };
 
 export function RegisterEstablishmentPage() {
+  const { user } = useAuth();
+  return <RegisterEstablishmentForm key={user?.id} />;
+}
+
+function RegisterEstablishmentForm() {
   const { status, user } = useAuth();
   const location = useLocation();
   const {
@@ -43,6 +49,9 @@ export function RegisterEstablishmentPage() {
   const [problem, setProblem] = useState<unknown>(null);
   const [slugTouched, setSlugTouched] = useState(false);
   const [createdName, setCreatedName] = useState<string | null>(null);
+  const [unconfirmedSlug, setUnconfirmedSlug] = useState<string | null>(null);
+  const [checkingSubmission, setCheckingSubmission] = useState(false);
+  const [retrySameSlug, setRetrySameSlug] = useState(false);
 
   const {
     register,
@@ -82,51 +91,27 @@ export function RegisterEstablishmentPage() {
 
   if (status === 'loading') return <FullPageLoader />;
 
-  if (status === 'authenticated' && membershipsLoading && !createdName) {
-    return <FullPageLoader label="Cargando tus sedes…" />;
-  }
-
   if (
     status === 'authenticated' &&
-    membershipsError &&
     !createdName &&
+    !unconfirmedSlug &&
+    !fromAddVenue &&
     !routesPreviewOpen()
   ) {
-    return (
-      <MembershipsLoadError onRetry={() => void refetchMemberships()} />
-    );
-  }
-
-  if (status === 'authenticated' && !createdName && !routesPreviewOpen() && !fromAddVenue) {
+    if (membershipsLoading) {
+      return <FullPageLoader label="Cargando tus sedes…" />;
+    }
     const skipTo = registerEstablishmentSkipRedirect(memberships);
     if (skipTo) {
       return <Navigate to={skipTo} replace />;
     }
+    if (membershipsError) {
+      return <MembershipsLoadError onRetry={() => void refetchMemberships()} />;
+    }
   }
 
   if (status === 'authenticated' && createdName) {
-    return (
-      <RegisterUserLayout
-        title="Crea tu establecimiento"
-        subtitle="Tu sede ya está lista en la plataforma"
-      >
-        <div className="register-user-success">
-          <span className="success-icon" aria-hidden="true">
-            ✓
-          </span>
-          <h2>Establecimiento creado</h2>
-          <p>
-            <strong>{createdName}</strong> quedó registrado con su cancha principal. Ya puedes
-            configurar horarios, reservas y contenido desde el panel.
-          </p>
-          <div className="register-user-success-actions">
-            <Link className="button button-primary register-user-submit" to="/panel">
-              Ir al panel
-            </Link>
-          </div>
-        </div>
-      </RegisterUserLayout>
-    );
+    return <EstablishmentSuccess name={createdName} />;
   }
 
   if (status === 'anonymous') {
@@ -161,13 +146,60 @@ export function RegisterEstablishmentPage() {
     return <Navigate to="/login" replace state={{ from: '/registro/establecimiento' }} />;
   }
 
+  if (unconfirmedSlug) {
+    const checkSubmission = async () => {
+      setCheckingSubmission(true);
+      const result = await refetchMemberships();
+      setCheckingSubmission(false);
+      if (result.isError) {
+        setProblem(new Error('No pudimos comprobar tus sedes. Intenta consultar de nuevo.'));
+        return;
+      }
+      const venue = result.data?.find(({ slug, status, groups }) =>
+        slug === unconfirmedSlug && status === 'active' && groups.includes('owner'),
+      );
+      if (venue) {
+        setCreatedName(venue.name);
+        return;
+      }
+      setUnconfirmedSlug(null);
+      setSlugTouched(true);
+      setValue('slug', unconfirmedSlug, { shouldValidate: true });
+      setRetrySameSlug(true);
+      setProblem(new Error(
+        'La sede no aparece en tu cuenta. Puedes volver a intentar con el mismo identificador.',
+      ));
+    };
+
+    return (
+      <RegisterUserLayout
+        title="Comprueba tu establecimiento"
+        subtitle="Resultado del registro pendiente"
+      >
+        <p>No recibimos la confirmación. Consulta tus sedes antes de volver a enviar el formulario.</p>
+        <Alert error={problem} />
+        <button
+          className="button button-primary register-user-submit"
+          type="button"
+          disabled={checkingSubmission}
+          onClick={() => void checkSubmission()}
+        >
+          {checkingSubmission ? 'Consultando…' : 'Comprobar si la sede se creó'}
+        </button>
+        <p className="register-user-footer">
+          <Link className="text-link" to="/cuenta">Ir a mi cuenta</Link>
+        </p>
+      </RegisterUserLayout>
+    );
+  }
+
   const onSubmit = handleSubmit(async (values) => {
     if (!user) return;
     setProblem(null);
     const currency = values.currency?.trim();
     const timezone = values.timezone?.trim();
     try {
-      await createMyEstablishment({
+      const created = await createMyEstablishment({
         name: values.name,
         slug: values.slug,
         address: values.address,
@@ -179,9 +211,14 @@ export function RegisterEstablishmentPage() {
         ...(timezone ? { timezone } : {}),
         ...(currency ? { currency: currency.toUpperCase() } : {}),
       });
-      await queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
-      setCreatedName(values.name);
+      setCreatedName(created.name);
+      void queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
     } catch (error) {
+      if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+        setUnconfirmedSlug(values.slug);
+        return;
+      }
+      setRetrySameSlug(false);
       setProblem(
         error instanceof ApiError
           ? error
@@ -207,6 +244,7 @@ export function RegisterEstablishmentPage() {
           }
           type="text"
           placeholder="Ej. Cancha Norte"
+          required
           error={errors.name?.message}
           {...register('name')}
         />
@@ -221,6 +259,8 @@ export function RegisterEstablishmentPage() {
           type="text"
           autoComplete="off"
           placeholder="cancha-norte"
+          required
+          readOnly={retrySameSlug}
           hint="Solo minúsculas, números y guiones."
           error={errors.slug?.message}
           {...register('slug', {
@@ -237,6 +277,7 @@ export function RegisterEstablishmentPage() {
           }
           type="text"
           autoComplete="street-address"
+          required
           placeholder="Calle, número, barrio"
           error={errors.address?.message}
           {...register('address')}
@@ -252,6 +293,7 @@ export function RegisterEstablishmentPage() {
             }
             type="text"
             autoComplete="address-level2"
+            required
             placeholder="Ej. Bogotá"
             error={errors.city?.message}
             {...register('city')}
@@ -264,6 +306,7 @@ export function RegisterEstablishmentPage() {
               </>
             }
             error={errors.sport?.message}
+            required
             {...register('sport')}
           >
             {ESTABLISHMENT_SPORT_VALUES.map((value) => (
@@ -284,6 +327,7 @@ export function RegisterEstablishmentPage() {
             }
             type="email"
             autoComplete="email"
+            required
             placeholder="contacto@sede.com"
             error={errors.contactEmail?.message}
             {...register('contactEmail')}
@@ -297,6 +341,7 @@ export function RegisterEstablishmentPage() {
             }
             type="tel"
             autoComplete="tel"
+            required
             placeholder="+57 601 555 0101"
             error={errors.contactPhone?.message}
             {...register('contactPhone')}
@@ -313,6 +358,7 @@ export function RegisterEstablishmentPage() {
           type="text"
           autoComplete="off"
           placeholder="Dato bancario o referencia (4 a 120 caracteres)"
+          required
           error={errors.transferKey?.message}
           {...register('transferKey')}
         />
@@ -352,7 +398,7 @@ export function RegisterEstablishmentPage() {
         </button>
 
         <p className="register-user-footer">
-          <Link className="text-link" to="/panel">
+          <Link className="text-link" to={fromAddVenue ? '/panel' : '/cuenta'}>
             Cancelar
           </Link>
         </p>

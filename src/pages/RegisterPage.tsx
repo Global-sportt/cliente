@@ -10,6 +10,7 @@ import { Alert } from '../components/Alert';
 import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { RegisterUserLayout } from '../components/RegisterUserLayout';
+import { RegistrationSuccess } from '../components/OnboardingSuccess';
 import { requiredMark, SelectField } from '../components/SelectField';
 import { PROFILE_SEX_LABELS, PROFILE_SEX_VALUES } from '../lib/profileSex';
 import { registerSchema, type RegisterValues } from '../lib/schemas';
@@ -66,42 +67,11 @@ export function RegisterPage() {
 
   if (result) {
     return (
-      <RegisterUserLayout>
-        <div className="register-user-success">
-          <span className="success-icon" aria-hidden="true">
-            ✉
-          </span>
-          <h2>Revisa el correo del usuario</h2>
-          <p>
-            {result.message} Enviamos un enlace de verificación a{' '}
-            <strong>{submittedEmail}</strong>.
-          </p>
-          {result.dev?.verificationToken && (
-            <div className="dev-box">
-              <p>Entorno de desarrollo</p>
-              <a
-                className="text-link"
-                href={`/verify-email?token=${encodeURIComponent(
-                  result.dev.verificationToken,
-                )}`}
-              >
-                Verificar este correo ahora
-              </a>
-            </div>
-          )}
-          <div className="register-user-success-actions">
-            <Link
-              className="button button-primary register-user-submit"
-              to="/registro/establecimiento"
-            >
-              Crea tu establecimiento
-            </Link>
-            <Link className="button button-ghost register-user-submit-secondary" to="/login">
-              Ir a iniciar sesión
-            </Link>
-          </div>
-        </div>
-      </RegisterUserLayout>
+      <RegistrationSuccess
+        email={submittedEmail}
+        message={result.message}
+        verificationToken={result.dev?.verificationToken}
+      />
     );
   }
 

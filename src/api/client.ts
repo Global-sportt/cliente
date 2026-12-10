@@ -45,13 +45,19 @@ declare module 'axios' {
     skipAuthRefresh?: boolean;
     /** Desactiva el reintento automático tras un CSRF inválido. */
     skipCsrfRetry?: boolean;
+    /** Impide enviar, reintentar o entregar el resultado bajo otra sesión. */
+    sessionVersion?: number;
+    /** Para consultas de identidad, no para una denegación de permisos en una sede. */
+    clearSessionOnDenied?: boolean;
     _retry?: boolean;
     _csrfRetried?: boolean;
   }
 }
 
 let accessToken: string | null = null;
-let refreshPromise: Promise<AuthSession | null> | null = null;
+let userId: string | null = null;
+let sessionVersion = 0;
+let pendingRefresh: { version: number; promise: Promise<AuthSession | null> } | null = null;
 let sessionListener: ((session: AuthSession | null) => void) | null = null;
 
 export class ApiError extends Error {
@@ -90,11 +96,15 @@ export function setSessionListener(
 }
 
 function applySession(session: AuthSession): void {
+  if (userId !== session.user.id) sessionVersion++;
+  userId = session.user.id;
   accessToken = session.accessToken;
   sessionListener?.(session);
 }
 
 function clearLocalSession(): void {
+  sessionVersion++;
+  userId = null;
   accessToken = null;
   sessionListener?.(null);
 }
@@ -166,7 +176,18 @@ export const http = axios.create({
   headers: { Accept: 'application/json' },
 });
 
+function assertSameSession(config: AxiosRequestConfig): void {
+  if (config.sessionVersion !== undefined && config.sessionVersion !== sessionVersion) {
+    throw new ApiError(401, {
+      status: 401,
+      code: 'SESSION_CHANGED',
+      message: 'La sesión cambió durante la solicitud.',
+    });
+  }
+}
+
 http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  assertSameSession(config);
   const path = config.url ?? '';
   const method = (config.method ?? 'get').toLowerCase();
 
@@ -190,8 +211,13 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 });
 
 http.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    assertSameSession(response.config);
+    return response;
+  },
   async (error: AxiosError) => {
+    if (error instanceof ApiError) throw error;
+    if (error.config) assertSameSession(error.config);
     if (!error.response) {
       throw new ApiError(0, {
         status: 0,
@@ -209,12 +235,7 @@ http.interceptors.response.use(
       response.status,
       response.statusText,
     );
-    const config = error.config as (InternalAxiosRequestConfig & {
-      skipAuthRefresh?: boolean;
-      skipCsrfRetry?: boolean;
-      _retry?: boolean;
-      _csrfRetried?: boolean;
-    }) | undefined;
+    const config = error.config;
 
     if (!config) throw new ApiError(response.status, problem);
 
@@ -253,6 +274,13 @@ http.interceptors.response.use(
       return http.request(config);
     }
 
+    if (
+      config.clearSessionOnDenied &&
+      config.sessionVersion === sessionVersion &&
+      (response.status === 401 || response.status === 403)
+    ) {
+      clearLocalSession();
+    }
     throw new ApiError(response.status, problem);
   },
 );
@@ -289,10 +317,18 @@ export async function request<T>(
   return response.data;
 }
 
-export async function refreshSession(): Promise<AuthSession | null> {
-  if (refreshPromise) return refreshPromise;
+export function requestForCurrentSession<T>(
+  path: string,
+  config: AxiosRequestConfig = {},
+): Promise<T> {
+  return request<T>(path, { ...config, sessionVersion });
+}
 
-  refreshPromise = (async () => {
+export async function refreshSession(): Promise<AuthSession | null> {
+  const version = sessionVersion;
+  if (pendingRefresh?.version === version) return pendingRefresh.promise;
+
+  const promise = (async () => {
     try {
       const csrf = await ensureCsrf();
 
@@ -303,6 +339,7 @@ export async function refreshSession(): Promise<AuthSession | null> {
           {
             skipAuthRefresh: true,
             skipCsrfRetry: true,
+            sessionVersion: version,
             headers: csrf ? { [CSRF_HEADER]: csrf } : undefined,
           },
         );
@@ -323,6 +360,7 @@ export async function refreshSession(): Promise<AuthSession | null> {
             {
               skipAuthRefresh: true,
               skipCsrfRetry: true,
+              sessionVersion: version,
               headers: freshCsrf ? { [CSRF_HEADER]: freshCsrf } : undefined,
             },
           );
@@ -331,19 +369,25 @@ export async function refreshSession(): Promise<AuthSession | null> {
         }
       }
 
+      if (version !== sessionVersion) return null;
       applySession(response.data);
       return response.data;
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      if (
+        version === sessionVersion &&
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 403)
+      ) {
         clearLocalSession();
       }
       return null;
     }
   })().finally(() => {
-    refreshPromise = null;
+    if (pendingRefresh?.promise === promise) pendingRefresh = null;
   });
 
-  return refreshPromise;
+  pendingRefresh = { version, promise };
+  return promise;
 }
 
 export async function restoreSession(): Promise<AuthSession | null> {

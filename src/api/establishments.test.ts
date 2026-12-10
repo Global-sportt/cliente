@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from './client';
+import { ApiError, login, logout } from './client';
 import {
   accessErrorMessage,
   apiMessage,
   createSpace,
+  createMyEstablishment,
   fetchEstablishment,
   fetchMyEstablishments,
   fetchSpaceAvailability,
@@ -11,7 +12,8 @@ import {
   updateEstablishment,
   updateSpace,
 } from './establishments';
-import { installTransport } from './testTransport';
+import { installTransport, type TransportReply } from './testTransport';
+import { PREVIEW_USER } from '../auth/routePreview';
 
 describe('accessErrorMessage', () => {
   it('mapea 401 y 403 de tenant', () => {
@@ -116,6 +118,53 @@ describe('establishments API client', () => {
     await expect(
       updateEstablishment('e1', { paymentReminderMessageTemplate: 'x' }),
     ).rejects.toMatchObject({ status: 0, code: 'NETWORK_ERROR' });
+  });
+
+  it.each([200, 401, 403])('descarta un resultado %s de creación tras cambiar de cuenta', async (status) => {
+    let sendReply!: (reply: TransportReply) => void;
+    const reply = new Promise<TransportReply>((resolve) => { sendReply = resolve; });
+    let markSent!: () => void;
+    const sent = new Promise<void>((resolve) => { markSent = resolve; });
+    let userId = 'first';
+    transport.setHandler(({ url }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: userId }, accessToken: userId },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      if (url === '/me/establishments') {
+        markSent();
+        return reply;
+      }
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      const creation = createMyEstablishment({
+        name: 'Cancha Norte',
+        slug: 'cancha-norte',
+        address: 'Calle 10',
+        city: 'Bogotá',
+        contactEmail: 'first@example.test',
+        contactPhone: '5550101',
+        sport: 'futbol',
+        transferKey: 'referencia',
+      });
+      const result = expect(creation).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+      await sent;
+      userId = 'second';
+      await login('second@example.test', 'password');
+      sendReply({ status, data: { code: 'CSRF_TOKEN_INVALID' } });
+      await result;
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login', '/me/establishments', '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 });
 

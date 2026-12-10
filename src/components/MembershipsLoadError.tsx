@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 type MembershipsLoadErrorProps = {
   onRetry: () => void;
   title?: string;
@@ -17,6 +19,9 @@ export function MembershipsLoadError({
       <button className="button button-primary" type="button" onClick={onRetry}>
         Reintentar
       </button>
+      <Link className="text-link" to="/cuenta">
+        Ir a mi cuenta
+      </Link>
     </main>
   );
 }
