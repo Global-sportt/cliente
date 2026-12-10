@@ -363,7 +363,8 @@ describe('eventos de la sede', () => {
     // Con el almacenamiento recuperado, el siguiente refresco completa la copia.
     removeEvent('otra-inexistente');
 
-    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+    // La v1 se conserva mientras pueda haber pestañas antiguas escribiendo.
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).not.toBeNull();
     expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('done');
     expect(listEvents(VENUE).map((event) => event.id)).toContain('legacy-1');
   });
@@ -543,7 +544,8 @@ describe('eventos de la sede', () => {
     expect(
       window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-B'),
     ).toBeNull();
-    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+    // La v1 se conserva mientras pueda haber pestañas antiguas escribiendo.
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).not.toBeNull();
   });
 
   it('informa que la baja no es persistente cuando la marca tampoco cabe', async () => {
@@ -632,7 +634,8 @@ describe('eventos de la sede', () => {
     expect(
       window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-nuevo'),
     ).not.toBeNull();
-    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+    // La v1 se conserva mientras pueda haber pestañas antiguas escribiendo.
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).not.toBeNull();
   });
 
   it('procesa un documento v1 tardío aunque ya haya eventos v2', () => {
@@ -670,10 +673,11 @@ describe('eventos de la sede', () => {
     expect(listEvents(VENUE).map((event) => event.id).sort()).toEqual(
       [...initialIds, 'legacy-tardia', created.id].sort(),
     );
-    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+    // La v1 se conserva mientras pueda haber pestañas antiguas escribiendo.
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).not.toBeNull();
   });
 
-  it('no borra un documento v1 que cambió durante la copia', () => {
+  it('conserva la v1 y recoge una escritura posterior sin perderla', () => {
     removeEvent('inexistente');
 
     const legacyEvent = (id: string, start: string) => ({
@@ -732,7 +736,8 @@ describe('eventos de la sede', () => {
       'legacy-B',
       'legacy-C',
     ]);
-    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+    // La v1 se conserva mientras pueda haber pestañas antiguas escribiendo.
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).not.toBeNull();
   });
 
   it('conserva los eventos de una v1 tardía si la copia falla', () => {
@@ -832,7 +837,7 @@ describe('eventos de la sede', () => {
     ).toBeNull();
   });
 
-  it('migra el documento único de la v1 a una clave por evento', async () => {
+  it('copia el documento v1 a una clave por evento y lo conserva', async () => {
     const legacyEvent = {
       id: 'legacy-1',
       establishmentId: VENUE,
@@ -856,7 +861,8 @@ describe('eventos de la sede', () => {
 
     expect(migrated.listEvents(VENUE).map((event) => event.id)).toEqual(['legacy-1']);
     expect(migrated.isOwnerEventsSeeded(VENUE)).toBe(true);
-    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+    // La v1 se conserva mientras pueda haber pestañas antiguas escribiendo.
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).not.toBeNull();
   });
 });
 

@@ -93,7 +93,7 @@ function migrateLegacy(store: Storage): OwnerEventsState {
   // antigua: se copian sus eventos nuevos (los que no tengan baja registrada)
   // en vez de borrarlo sin leerlo. Sin este paso se perderían esos datos.
   if (alreadyDone) {
-    const copied = copyLegacyEntries(store, raw, events, seeded);
+    const copied = copyLegacyEntries(store, events, seeded);
     // Si la copia falla, los eventos siguen visibles en memoria y se reintenta.
     return copied ?? { events, seeded };
   }
@@ -102,7 +102,7 @@ function migrateLegacy(store: Storage): OwnerEventsState {
   // la marca sigue pendiente y la v1 se conserva para reintentar; darla por
   // 'done' antes de copiar perdería la única copia de los eventos.
   claimMigration(store, MIGRATION_PENDING);
-  const copied = copyLegacyEntries(store, raw, events, seeded);
+  const copied = copyLegacyEntries(store, events, seeded);
   if (!copied) return { events, seeded };
 
   claimMigration(store, MIGRATION_DONE);
@@ -110,13 +110,14 @@ function migrateLegacy(store: Storage): OwnerEventsState {
 }
 
 /**
- * Copia los eventos y siembras que aún no tienen baja registrada y retira la
- * v1 solo si nadie la cambió mientras se copiaba. Devuelve `null` si la
- * escritura falla, para que el llamador reintente.
+ * Copia los eventos y siembras que aún no tienen baja registrada. El documento
+ * v1 se conserva: `localStorage` no permite comprobar y borrar de forma
+ * atómica, así que mientras una pestaña antigua pueda escribir, retirarlo
+ * podría descartar eventos que no llegaron a copiarse. `resetOwnerEvents()` es
+ * quien lo elimina. Devuelve `null` si la escritura falla, para reintentar.
  */
 function copyLegacyEntries(
   store: Storage,
-  raw: string,
   events: OwnerEvent[],
   seeded: string[],
 ): OwnerEventsState | null {
@@ -129,11 +130,6 @@ function copyLegacyEntries(
     seeded.forEach((id) => {
       if (typeof id === 'string') store.setItem(`${SEEDED_KEY_PREFIX}${id}`, '1');
     });
-    // Si otra pestaña v1 escribió durante la copia, se conserva el documento
-    // para que el siguiente refresco recoja lo nuevo en vez de perderlo.
-    if (store.getItem(LEGACY_STORAGE_KEY) === raw) {
-      store.removeItem(LEGACY_STORAGE_KEY);
-    }
   } catch {
     // Copia incompleta: la v1 queda intacta para el siguiente refresco.
     return null;
