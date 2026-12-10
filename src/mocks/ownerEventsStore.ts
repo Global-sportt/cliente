@@ -20,6 +20,8 @@ const LEGACY_STORAGE_KEY = 'globalsport.owner-events.v1';
 const STORAGE_PREFIX = 'globalsport.owner-events.v2';
 const EVENT_KEY_PREFIX = `${STORAGE_PREFIX}.event.`;
 const SEEDED_KEY_PREFIX = `${STORAGE_PREFIX}.seeded.`;
+/** Marca de migración: una vez copiada la v1, nadie vuelve a copiarla. */
+const MIGRATED_KEY = `${STORAGE_PREFIX}.migrated`;
 
 interface OwnerEventsState {
   events: OwnerEvent[];
@@ -65,6 +67,17 @@ function parseEvent(raw: string | null): OwnerEvent | null {
 /** Migra el documento único de la v1 a una clave por evento. */
 function migrateLegacy(store: Storage): OwnerEventsState {
   const empty: OwnerEventsState = { events: [], seeded: [] };
+  // Si otra pestaña ya migró, su copia es la buena: volver a copiar podría
+  // reintroducir un evento que ya se había eliminado.
+  if (store.getItem(MIGRATED_KEY)) {
+    try {
+      store.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // Sin acceso al almacenamiento no hay nada más que hacer.
+    }
+    return empty;
+  }
+
   const raw = store.getItem(LEGACY_STORAGE_KEY);
   if (!raw) return empty;
 
@@ -72,6 +85,8 @@ function migrateLegacy(store: Storage): OwnerEventsState {
     const parsed = JSON.parse(raw) as Partial<OwnerEventsState>;
     const events = Array.isArray(parsed.events) ? parsed.events : [];
     const seeded = Array.isArray(parsed.seeded) ? parsed.seeded : [];
+    // Se reclama la migración antes de copiar: la otra pestaña la verá hecha.
+    store.setItem(MIGRATED_KEY, '1');
     events.forEach((event) => {
       if (event && typeof event.id === 'string') {
         store.setItem(`${EVENT_KEY_PREFIX}${event.id}`, JSON.stringify(event));
@@ -123,9 +138,41 @@ function mergePending(stored: OwnerEventsState): OwnerEventsState {
   return { events: [...events.values()], seeded: [...seeded] };
 }
 
+/** Reintenta las escrituras que antes rechazó el almacenamiento. */
+function flushPending(store: Storage): void {
+  if (unsavedEvents.size === 0 && removedEvents.size === 0 && unsavedSeeds.size === 0) return;
+  unsavedEvents.forEach((event, id) => {
+    try {
+      store.setItem(`${EVENT_KEY_PREFIX}${id}`, JSON.stringify(event));
+      unsavedEvents.delete(id);
+    } catch {
+      // Sigue pendiente para el próximo refresco.
+    }
+  });
+  removedEvents.forEach((id) => {
+    try {
+      store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
+      removedEvents.delete(id);
+    } catch {
+      // Sigue pendiente para el próximo refresco.
+    }
+  });
+  unsavedSeeds.forEach((id) => {
+    try {
+      store.setItem(`${SEEDED_KEY_PREFIX}${id}`, '1');
+      unsavedSeeds.delete(id);
+    } catch {
+      // Sigue pendiente para el próximo refresco.
+    }
+  });
+}
+
 function refresh(): void {
   const stored = readStorage();
-  if (stored) state = mergePending(stored);
+  if (!stored) return;
+  state = mergePending(stored);
+  const store = storage();
+  if (store) flushPending(store);
 }
 
 function load(): void {

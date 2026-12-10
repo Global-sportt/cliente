@@ -243,6 +243,78 @@ describe('eventos de la sede', () => {
     expect(listEvents(VENUE).map((event) => event.id)).not.toContain(victim.id);
   });
 
+  it('consolida las altas pendientes cuando el almacenamiento vuelve', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('cuota');
+    });
+
+    let created;
+    try {
+      created = createEvent(draft('Alta pendiente'));
+    } finally {
+      setItem.mockRestore();
+    }
+
+    // Cualquier operación con el almacenamiento disponible reintenta la escritura.
+    createEvent(draft('Otra alta'));
+
+    const persisted = window.localStorage.getItem(
+      `globalsport.owner-events.v2.event.${created.id}`,
+    );
+    expect(persisted).not.toBeNull();
+    expect(JSON.parse(persisted!).title).toBe('Alta pendiente');
+  });
+
+  it('consolida las bajas pendientes cuando el almacenamiento vuelve', () => {
+    ensureOwnerEvents(VENUE, TODAY);
+    const victim = listEvents(VENUE)[0]!;
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('bloqueado');
+    });
+
+    try {
+      removeEvent(victim.id);
+    } finally {
+      removeItem.mockRestore();
+    }
+
+    createEvent(draft('Después de la baja pendiente'));
+
+    expect(
+      Object.keys(window.localStorage).some((key) => key.includes(victim.id)),
+    ).toBe(false);
+  });
+
+  it('no vuelve a migrar una v1 ya copiada aunque el almacén quede vacío', () => {
+    const legacy = {
+      id: 'legacy-1',
+      establishmentId: VENUE,
+      spaceId: null,
+      title: 'Evento v1',
+      date: TODAY,
+      startsAt: '09:00',
+      endsAt: '10:00',
+      notes: '',
+      kind: 'event' as const,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    const legacyDoc = JSON.stringify({ events: [legacy], seeded: [] });
+    window.localStorage.setItem('globalsport.owner-events.v1', legacyDoc);
+
+    // Una operación fuerza el refresco y, con él, la migración.
+    removeEvent('inexistente');
+    expect(listEvents(VENUE).map((event) => event.id)).toContain('legacy-1');
+
+    removeEvent('legacy-1');
+
+    // Una pestaña rezagada reescribe su copia vieja del documento v1.
+    window.localStorage.setItem('globalsport.owner-events.v1', legacyDoc);
+    removeEvent('otra-inexistente');
+
+    expect(listEvents(VENUE).map((event) => event.id)).not.toContain('legacy-1');
+  });
+
   it('migra el documento único de la v1 a una clave por evento', async () => {
     const legacyEvent = {
       id: 'legacy-1',
