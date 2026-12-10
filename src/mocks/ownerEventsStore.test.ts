@@ -635,6 +635,115 @@ describe('eventos de la sede', () => {
     expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
   });
 
+  it('procesa un documento v1 tardío aunque ya haya eventos v2', () => {
+    ensureOwnerEvents(VENUE, TODAY);
+    expect(listEvents(VENUE).length).toBeGreaterThan(0);
+    expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('done');
+
+    // Una pestaña antigua escribe su documento después de la migración.
+    window.localStorage.setItem(
+      'globalsport.owner-events.v1',
+      JSON.stringify({
+        events: [
+          {
+            id: 'legacy-tardia',
+            establishmentId: VENUE,
+            spaceId: null,
+            title: 'Evento tardío',
+            date: TODAY,
+            startsAt: '09:00',
+            endsAt: '10:00',
+            notes: '',
+            kind: 'event',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        seeded: [],
+      }),
+    );
+
+    createEvent(draft('Propio de la v2'));
+
+    expect(listEvents(VENUE).map((event) => event.id)).toContain('legacy-tardia');
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
+  });
+
+  it('conserva los eventos de una v1 tardía si la copia falla', () => {
+    removeEvent('inexistente');
+    window.localStorage.setItem(
+      'globalsport.owner-events.v1',
+      JSON.stringify({
+        events: [
+          {
+            id: 'legacy-A',
+            establishmentId: VENUE,
+            spaceId: null,
+            title: 'A',
+            date: TODAY,
+            startsAt: '09:00',
+            endsAt: '10:00',
+            notes: '',
+            kind: 'event',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            id: 'legacy-B',
+            establishmentId: VENUE,
+            spaceId: null,
+            title: 'B',
+            date: TODAY,
+            startsAt: '11:00',
+            endsAt: '12:00',
+            notes: '',
+            kind: 'event',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        seeded: [],
+      }),
+    );
+
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      removeEvent('otra-inexistente');
+      // Aunque no se pueda copiar, los eventos siguen visibles y la v1 intacta.
+      expect(listEvents(VENUE).map((event) => event.id).sort()).toEqual([
+        'legacy-A',
+        'legacy-B',
+      ]);
+    } finally {
+      setItem.mockRestore();
+    }
+
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).not.toBeNull();
+  });
+
+  it('exige la marca persistida para dar la baja por durable', () => {
+    ensureOwnerEvents(VENUE, TODAY);
+    const victim = listEvents(VENUE)[0]!;
+
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      expect(removeEvent(victim.id)).toBe(false);
+    } finally {
+      setItem.mockRestore();
+    }
+
+    // Sin marca, una pestaña con un documento v1 podría reintroducirlo.
+    expect(
+      window.localStorage.getItem(`globalsport.owner-events.v2.event.${victim.id}`),
+    ).toBeNull();
+  });
+
   it('migra el documento único de la v1 a una clave por evento', async () => {
     const legacyEvent = {
       id: 'legacy-1',

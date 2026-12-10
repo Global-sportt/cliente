@@ -94,7 +94,8 @@ function migrateLegacy(store: Storage): OwnerEventsState {
   // en vez de borrarlo sin leerlo. Sin este paso se perderían esos datos.
   if (alreadyDone) {
     const copied = copyLegacyEntries(store, events, seeded);
-    return copied ?? empty;
+    // Si la copia falla, los eventos siguen visibles en memoria y se reintenta.
+    return copied ?? { events, seeded };
   }
 
   // 'pending': reclama la copia sin darla por hecha. Si una escritura falla,
@@ -161,11 +162,14 @@ function readStorage(): OwnerEventsState | null {
         removedEvents.add(key.slice(REMOVED_KEY_PREFIX.length));
       }
     }
-    if (events.length === 0 && seeded.length === 0) return migrateLegacy(store);
-    // Una migración a medias dejó parte de los eventos en la v1: se reintenta
-    // aunque ya existan claves v2, sin duplicar lo ya copiado.
-    if (store.getItem(MIGRATED_KEY) === MIGRATION_PENDING) {
+    const migrationState = store.getItem(MIGRATED_KEY);
+    const lateLegacy = store.getItem(LEGACY_STORAGE_KEY) !== null;
+    const empty = events.length === 0 && seeded.length === 0;
+    // Se migra también con datos v2 si la copia quedó a medias ('pending') o si
+    // una pestaña antigua dejó un documento v1 después de terminar ('done').
+    if (empty || migrationState === MIGRATION_PENDING || lateLegacy) {
       const migrated = migrateLegacy(store);
+      if (empty) return migrated;
       const byId = new Map(events.map((event) => [event.id, event]));
       migrated.events.forEach((event) => {
         if (!removedEvents.has(event.id)) byId.set(event.id, event);
@@ -288,9 +292,9 @@ function removeEventKey(id: string): boolean {
     // Almacenamiento bloqueado: la baja sigue en memoria y se reintenta.
   }
   // La marca queda permanentemente en `removedEvents`, así que una copia
-  // posterior de la v1 tampoco la resucita.
-  const legacyGone = store.getItem(LEGACY_STORAGE_KEY) === null;
-  return marked || (removed && legacyGone);
+  // posterior de la v1 tampoco la resucita. Sin marca persistida la baja no es
+  // durable: una pestaña antigua podría reintroducir el evento desde la v1.
+  return marked && removed;
 }
 
 /** Guarda la marca de baja; devuelve si quedó persistida. */
