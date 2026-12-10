@@ -103,6 +103,35 @@ describe('eventos de la sede', () => {
     expect(titles).toHaveLength(4);
   });
 
+  it('no repite IDs entre pestañas cuando randomUUID no está disponible', async () => {
+    let seed = 0;
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => {
+        seed += 1;
+        bytes.fill(seed);
+        return bytes;
+      },
+    });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+
+    try {
+      vi.resetModules();
+      const tabA = await import('./ownerEventsStore');
+      tabA.resetOwnerEvents();
+      const first = tabA.createEvent(draft('Desde la pestaña A'));
+
+      vi.resetModules();
+      const tabB = await import('./ownerEventsStore');
+      tabB.resetOwnerEvents();
+      const second = tabB.createEvent(draft('Desde la pestaña B'));
+
+      expect(first.id).not.toBe(second.id);
+    } finally {
+      now.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('refresca los lectores cuando otra pestaña escribe', async () => {
     resetOwnerEvents();
     listEvents(VENUE);

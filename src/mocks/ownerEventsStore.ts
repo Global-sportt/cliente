@@ -203,11 +203,28 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+/**
+ * Entropía de respaldo cuando `crypto.randomUUID` no está disponible (por
+ * ejemplo, fuera de un contexto seguro). `getRandomValues` sí suele existir;
+ * si tampoco, se usa `Math.random`. El identificador de pestaña evita que dos
+ * pestañas con la misma fecha y versión generen el mismo ID.
+ */
+function randomToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}
+
+const TAB_TOKEN = randomToken();
+
 function newId(): string {
   const uuid =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${version.toString(36)}`;
+      : `${Date.now().toString(36)}-${version.toString(36)}-${TAB_TOKEN}-${randomToken()}`;
   return `event:${uuid}`;
 }
 
