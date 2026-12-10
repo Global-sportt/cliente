@@ -423,6 +423,67 @@ describe('eventos de la sede', () => {
     expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('done');
   });
 
+  it('reintenta la migración pendiente aunque ya existan eventos v2', async () => {
+    const legacyEvent = (id: string, title: string) => ({
+      id,
+      establishmentId: VENUE,
+      spaceId: null,
+      title,
+      date: TODAY,
+      startsAt: '09:00',
+      endsAt: '10:00',
+      notes: '',
+      kind: 'event',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+    window.localStorage.setItem(
+      'globalsport.owner-events.v1',
+      JSON.stringify({ events: [legacyEvent('legacy-A', 'A'), legacyEvent('legacy-B', 'B')], seeded: [] }),
+    );
+
+    // La marca y el primer evento caben; el segundo falla por cuota.
+    const originalSetItem = Storage.prototype.setItem;
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      const name = String(key);
+      if (name.endsWith('.migration') || name.endsWith('event.legacy-A')) {
+        originalSetItem.call(this, key, value);
+        return;
+      }
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      removeEvent('inexistente');
+    } finally {
+      setItem.mockRestore();
+    }
+
+    expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('pending');
+    expect(
+      window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-A'),
+    ).not.toBeNull();
+    expect(
+      window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-B'),
+    ).toBeNull();
+
+    // Una pestaña nueva ve solo A en v2: debe reintentar y recuperar B.
+    vi.resetModules();
+    const reloaded = await import('./ownerEventsStore');
+
+    expect(reloaded.listEvents(VENUE).map((event) => event.id)).toEqual(
+      expect.arrayContaining(['legacy-A', 'legacy-B']),
+    );
+    expect(
+      window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-B'),
+    ).not.toBeNull();
+    expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('done');
+  });
+
   it('migra el documento único de la v1 a una clave por evento', async () => {
     const legacyEvent = {
       id: 'legacy-1',

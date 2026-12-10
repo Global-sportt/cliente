@@ -149,6 +149,17 @@ function readStorage(): OwnerEventsState | null {
       }
     }
     if (events.length === 0 && seeded.length === 0) return migrateLegacy(store);
+    // Una migración a medias dejó parte de los eventos en la v1: se reintenta
+    // aunque ya existan claves v2, sin duplicar lo ya copiado.
+    if (store.getItem(MIGRATED_KEY) === MIGRATION_PENDING) {
+      const migrated = migrateLegacy(store);
+      const byId = new Map(events.map((event) => [event.id, event]));
+      migrated.events.forEach((event) => {
+        if (!removedEvents.has(event.id)) byId.set(event.id, event);
+      });
+      const seededSet = new Set([...seeded, ...migrated.seeded]);
+      return { events: [...byId.values()], seeded: [...seededSet] };
+    }
     return { events, seeded };
   } catch {
     return null;
