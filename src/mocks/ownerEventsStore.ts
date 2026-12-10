@@ -10,9 +10,16 @@ import {
  * MOCK: la API todavía no tiene un módulo de eventos de agenda. Este store
  * permite crear y borrar eventos por sede; cuando exista el contrato, cada
  * función se reemplaza por su llamada HTTP y la página no cambia.
+ *
+ * Cada evento vive en su propia clave de localStorage. Así dos pestañas que
+ * crean eventos distintos no compiten por un mismo documento y ninguna borra
+ * lo que la otra guardó. Los lectores se refrescan con el evento `storage`.
  */
 
-const STORAGE_KEY = 'globalsport.owner-events.v1';
+const LEGACY_STORAGE_KEY = 'globalsport.owner-events.v1';
+const STORAGE_PREFIX = 'globalsport.owner-events.v2';
+const EVENT_KEY_PREFIX = `${STORAGE_PREFIX}.event.`;
+const SEEDED_KEY_PREFIX = `${STORAGE_PREFIX}.seeded.`;
 
 interface OwnerEventsState {
   events: OwnerEvent[];
@@ -22,6 +29,7 @@ interface OwnerEventsState {
 let state: OwnerEventsState = { events: [], seeded: [] };
 let loaded = false;
 let version = 0;
+let listening = false;
 const listeners = new Set<() => void>();
 
 function storage(): Storage | null {
@@ -32,43 +40,134 @@ function storage(): Storage | null {
   }
 }
 
-function readStorage(): OwnerEventsState | null {
-  const store = storage();
-  if (!store) return null;
+function parseEvent(raw: string | null): OwnerEvent | null {
+  if (!raw) return null;
   try {
-    const raw = store.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<OwnerEventsState>;
-    return {
-      events: Array.isArray(parsed.events) ? parsed.events : [],
-      seeded: Array.isArray(parsed.seeded) ? parsed.seeded : [],
-    };
+    const parsed = JSON.parse(raw) as Partial<OwnerEvent>;
+    return typeof parsed.id === 'string' && typeof parsed.establishmentId === 'string'
+      ? (parsed as OwnerEvent)
+      : null;
   } catch {
     return null;
   }
 }
 
-function load(): void {
-  if (loaded) return;
-  loaded = true;
-  state = readStorage() ?? { events: [], seeded: [] };
+/** Migra el documento único de la v1 a una clave por evento. */
+function migrateLegacy(store: Storage): OwnerEventsState {
+  const empty: OwnerEventsState = { events: [], seeded: [] };
+  const raw = store.getItem(LEGACY_STORAGE_KEY);
+  if (!raw) return empty;
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<OwnerEventsState>;
+    const events = Array.isArray(parsed.events) ? parsed.events : [];
+    const seeded = Array.isArray(parsed.seeded) ? parsed.seeded : [];
+    events.forEach((event) => {
+      if (event && typeof event.id === 'string') {
+        store.setItem(`${EVENT_KEY_PREFIX}${event.id}`, JSON.stringify(event));
+      }
+    });
+    seeded.forEach((id) => {
+      if (typeof id === 'string') store.setItem(`${SEEDED_KEY_PREFIX}${id}`, '1');
+    });
+    store.removeItem(LEGACY_STORAGE_KEY);
+    return { events, seeded };
+  } catch {
+    return empty;
+  }
 }
 
-function commit(next: OwnerEventsState): void {
-  state = next;
-  version += 1;
+function readStorage(): OwnerEventsState | null {
   const store = storage();
-  if (store) {
-    try {
-      store.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Cuota llena o modo privado: la demo sigue en memoria.
+  if (!store) return null;
+  try {
+    const events: OwnerEvent[] = [];
+    const seeded: string[] = [];
+    for (let index = 0; index < store.length; index += 1) {
+      const key = store.key(index);
+      if (!key) continue;
+      if (key.startsWith(EVENT_KEY_PREFIX)) {
+        const event = parseEvent(store.getItem(key));
+        if (event) events.push(event);
+      } else if (key.startsWith(SEEDED_KEY_PREFIX)) {
+        seeded.push(key.slice(SEEDED_KEY_PREFIX.length));
+      }
     }
+    if (events.length === 0 && seeded.length === 0) return migrateLegacy(store);
+    return { events, seeded };
+  } catch {
+    return null;
   }
+}
+
+function refresh(): void {
+  const stored = readStorage();
+  if (stored) state = stored;
+}
+
+function load(): void {
+  if (!loaded) {
+    loaded = true;
+    refresh();
+  }
+  ensureStorageListener();
+}
+
+function emit(): void {
+  version += 1;
   listeners.forEach((listener) => listener());
 }
 
+function persistEvent(event: OwnerEvent): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    store.setItem(`${EVENT_KEY_PREFIX}${event.id}`, JSON.stringify(event));
+  } catch {
+    // Cuota llena o modo privado: la demo sigue en memoria.
+  }
+}
+
+function persistSeeded(establishmentId: string): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    store.setItem(`${SEEDED_KEY_PREFIX}${establishmentId}`, '1');
+  } catch {
+    // Cuota llena o modo privado: la demo sigue en memoria.
+  }
+}
+
+function removeEventKey(id: string): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
+  } catch {
+    // Almacenamiento bloqueado: la demo vive solo en memoria.
+  }
+}
+
+/** Otra pestaña cambió el almacenamiento: refresca la copia local. */
+function onStorage(event: StorageEvent): void {
+  if (event.key === null) {
+    refresh();
+    emit();
+    return;
+  }
+  if (!event.key.startsWith(STORAGE_PREFIX) && event.key !== LEGACY_STORAGE_KEY) return;
+  refresh();
+  emit();
+}
+
+function ensureStorageListener(): void {
+  if (listening || typeof window === 'undefined') return;
+  window.addEventListener('storage', onStorage);
+  listening = true;
+}
+
 export function subscribeOwnerEvents(listener: () => void): () => void {
+  load();
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -82,16 +181,22 @@ export function ownerEventsVersion(): number {
 export function resetOwnerEvents(): void {
   state = { events: [], seeded: [] };
   loaded = true;
-  version += 1;
   const store = storage();
   if (store) {
     try {
-      store.removeItem(STORAGE_KEY);
+      const keys: string[] = [];
+      for (let index = 0; index < store.length; index += 1) {
+        const key = store.key(index);
+        if (key && (key.startsWith(STORAGE_PREFIX) || key === LEGACY_STORAGE_KEY)) {
+          keys.push(key);
+        }
+      }
+      keys.forEach((key) => store.removeItem(key));
     } catch {
       // Almacenamiento bloqueado: la demo vive solo en memoria.
     }
   }
-  listeners.forEach((listener) => listener());
+  emit();
 }
 
 function nowIso(): string {
@@ -114,6 +219,7 @@ export function isOwnerEventsSeeded(establishmentId: string): boolean {
 /** Siembra dos eventos de demostración una sola vez por sede. */
 export function ensureOwnerEvents(establishmentId: string, today: string): void {
   load();
+  refresh();
   if (state.seeded.includes(establishmentId)) return;
 
   const base = nowIso();
@@ -146,10 +252,13 @@ export function ensureOwnerEvents(establishmentId: string, today: string): void 
     },
   ];
 
-  commit({
+  state = {
     events: [...state.events, ...seed],
     seeded: [...state.seeded, establishmentId],
-  });
+  };
+  seed.forEach(persistEvent);
+  persistSeeded(establishmentId);
+  emit();
 }
 
 export function listEvents(establishmentId: string): OwnerEvent[] {
@@ -166,6 +275,7 @@ export function listEvents(establishmentId: string): OwnerEvent[] {
 
 export function createEvent(input: OwnerEventDraft & { establishmentId: string }): OwnerEvent {
   load();
+  refresh();
   const now = nowIso();
   const event: OwnerEvent = {
     ...input,
@@ -175,11 +285,16 @@ export function createEvent(input: OwnerEventDraft & { establishmentId: string }
     createdAt: now,
     updatedAt: now,
   };
-  commit({ ...state, events: [event, ...state.events] });
+  state = { ...state, events: [event, ...state.events] };
+  persistEvent(event);
+  emit();
   return event;
 }
 
 export function removeEvent(id: string): void {
   load();
-  commit({ ...state, events: state.events.filter((event) => event.id !== id) });
+  refresh();
+  state = { ...state, events: state.events.filter((event) => event.id !== id) };
+  removeEventKey(id);
+  emit();
 }

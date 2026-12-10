@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { findEventConflict, shiftDateKey, validateEventDraft } from './ownerEvents';
 import {
   createEvent,
@@ -11,6 +11,17 @@ import {
 
 const VENUE = 'est-1';
 const TODAY = '2026-12-05';
+
+const draft = (title: string) => ({
+  establishmentId: VENUE,
+  spaceId: null,
+  title,
+  date: TODAY,
+  startsAt: '09:00',
+  endsAt: '10:00',
+  notes: '',
+  kind: 'event' as const,
+});
 
 beforeEach(() => {
   resetOwnerEvents();
@@ -71,6 +82,67 @@ describe('eventos de la sede', () => {
     });
 
     expect(listEvents(VENUE).map((event) => event.title)).toEqual(['Mañana', 'Tarde']);
+  });
+
+  it('no pisa los eventos que otra pestaña guardó entre lecturas', async () => {
+    vi.resetModules();
+    const tabA = await import('./ownerEventsStore');
+    tabA.resetOwnerEvents();
+    tabA.ensureOwnerEvents(VENUE, TODAY);
+
+    vi.resetModules();
+    const tabB = await import('./ownerEventsStore');
+    tabB.ensureOwnerEvents(VENUE, TODAY);
+
+    tabA.createEvent(draft('Desde la pestaña A'));
+    tabB.createEvent(draft('Desde la pestaña B'));
+
+    const titles = tabB.listEvents(VENUE).map((event) => event.title);
+    expect(titles).toContain('Desde la pestaña A');
+    expect(titles).toContain('Desde la pestaña B');
+    expect(titles).toHaveLength(4);
+  });
+
+  it('refresca los lectores cuando otra pestaña escribe', async () => {
+    resetOwnerEvents();
+    listEvents(VENUE);
+
+    vi.resetModules();
+    const otherTab = await import('./ownerEventsStore');
+    const external = otherTab.createEvent(draft('Evento externo'));
+
+    const key = Object.keys(window.localStorage).find((item) => item.includes(external.id));
+    expect(key).toBeDefined();
+    window.dispatchEvent(new StorageEvent('storage', { key: key! }));
+
+    expect(listEvents(VENUE).map((event) => event.id)).toContain(external.id);
+  });
+
+  it('migra el documento único de la v1 a una clave por evento', async () => {
+    const legacyEvent = {
+      id: 'legacy-1',
+      establishmentId: VENUE,
+      spaceId: null,
+      title: 'Evento v1',
+      date: TODAY,
+      startsAt: '09:00',
+      endsAt: '10:00',
+      notes: '',
+      kind: 'event' as const,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    window.localStorage.setItem(
+      'globalsport.owner-events.v1',
+      JSON.stringify({ events: [legacyEvent], seeded: [VENUE] }),
+    );
+
+    vi.resetModules();
+    const migrated = await import('./ownerEventsStore');
+
+    expect(migrated.listEvents(VENUE).map((event) => event.id)).toEqual(['legacy-1']);
+    expect(migrated.isOwnerEventsSeeded(VENUE)).toBe(true);
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
   });
 });
 
