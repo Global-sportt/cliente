@@ -281,11 +281,11 @@ describe('eventos de la sede', () => {
     createEvent(draft('Después de la baja pendiente'));
 
     expect(
-      Object.keys(window.localStorage).some((key) => key.includes(victim.id)),
-    ).toBe(false);
+      window.localStorage.getItem(`globalsport.owner-events.v2.event.${victim.id}`),
+    ).toBeNull();
   });
 
-  it('no vuelve a migrar una v1 ya copiada aunque el almacén quede vacío', () => {
+  it('no resucita un evento borrado cuando reaparece el documento v1', () => {
     const legacy = {
       id: 'legacy-1',
       establishmentId: VENUE,
@@ -596,6 +596,43 @@ describe('eventos de la sede', () => {
       'legacy-A',
       'legacy-B',
     ]);
+  });
+
+  it('copia los eventos nuevos de un documento v1 que aparece tras migrar', () => {
+    // Migración inicial sin documento v1: queda marcada como hecha.
+    removeEvent('inexistente');
+    expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('done');
+
+    // Una pestaña antigua escribe un documento v1 nuevo después de migrar.
+    window.localStorage.setItem(
+      'globalsport.owner-events.v1',
+      JSON.stringify({
+        events: [
+          {
+            id: 'legacy-nuevo',
+            establishmentId: VENUE,
+            spaceId: null,
+            title: 'Evento de una pestaña v1',
+            date: TODAY,
+            startsAt: '09:00',
+            endsAt: '10:00',
+            notes: '',
+            kind: 'event',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        seeded: [],
+      }),
+    );
+
+    removeEvent('otra-inexistente');
+
+    expect(listEvents(VENUE).map((event) => event.id)).toContain('legacy-nuevo');
+    expect(
+      window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-nuevo'),
+    ).not.toBeNull();
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
   });
 
   it('migra el documento único de la v1 a una clave por evento', async () => {

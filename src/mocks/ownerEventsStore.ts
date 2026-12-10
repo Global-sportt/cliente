@@ -71,18 +71,9 @@ function parseEvent(raw: string | null): OwnerEvent | null {
 /** Migra el documento único de la v1 a una clave por evento. */
 function migrateLegacy(store: Storage): OwnerEventsState {
   const empty: OwnerEventsState = { events: [], seeded: [] };
-  // 'done': otra pestaña ya copió (o no había nada); volver a copiar podría
-  // reintroducir un evento que ya se había eliminado.
-  if (store.getItem(MIGRATED_KEY) === MIGRATION_DONE) {
-    try {
-      store.removeItem(LEGACY_STORAGE_KEY);
-    } catch {
-      // Sin acceso al almacenamiento no hay nada más que hacer.
-    }
-    return empty;
-  }
-
   const raw = store.getItem(LEGACY_STORAGE_KEY);
+  const alreadyDone = store.getItem(MIGRATED_KEY) === MIGRATION_DONE;
+
   if (!raw) {
     claimMigration(store, MIGRATION_DONE);
     return empty;
@@ -98,10 +89,34 @@ function migrateLegacy(store: Storage): OwnerEventsState {
   const events = Array.isArray(parsed.events) ? parsed.events : [];
   const seeded = Array.isArray(parsed.seeded) ? parsed.seeded : [];
 
+  // Con la migración ya hecha, un documento v1 solo puede venir de una pestaña
+  // antigua: se copian sus eventos nuevos (los que no tengan baja registrada)
+  // en vez de borrarlo sin leerlo. Sin este paso se perderían esos datos.
+  if (alreadyDone) {
+    const copied = copyLegacyEntries(store, events, seeded);
+    return copied ?? empty;
+  }
+
   // 'pending': reclama la copia sin darla por hecha. Si una escritura falla,
   // la marca sigue pendiente y la v1 se conserva para reintentar; darla por
   // 'done' antes de copiar perdería la única copia de los eventos.
   claimMigration(store, MIGRATION_PENDING);
+  const copied = copyLegacyEntries(store, events, seeded);
+  if (!copied) return { events, seeded };
+
+  claimMigration(store, MIGRATION_DONE);
+  return copied;
+}
+
+/**
+ * Copia los eventos y siembras que aún no tienen baja registrada y retira la
+ * v1. Devuelve `null` si la escritura falla, para que el llamador reintente.
+ */
+function copyLegacyEntries(
+  store: Storage,
+  events: OwnerEvent[],
+  seeded: string[],
+): OwnerEventsState | null {
   try {
     events.forEach((event) => {
       if (event && typeof event.id === 'string' && !removedEvents.has(event.id)) {
@@ -111,16 +126,10 @@ function migrateLegacy(store: Storage): OwnerEventsState {
     seeded.forEach((id) => {
       if (typeof id === 'string') store.setItem(`${SEEDED_KEY_PREFIX}${id}`, '1');
     });
-  } catch {
-    // Copia incompleta: la v1 queda intacta para el siguiente refresco.
-    return { events, seeded };
-  }
-
-  claimMigration(store, MIGRATION_DONE);
-  try {
     store.removeItem(LEGACY_STORAGE_KEY);
   } catch {
-    // La copia ya está hecha; el documento viejo se retira en otro refresco.
+    // Copia incompleta: la v1 queda intacta para el siguiente refresco.
+    return null;
   }
   return { events, seeded };
 }
@@ -197,7 +206,6 @@ function flushPending(store: Storage): void {
   removedEvents.forEach((id) => {
     try {
       store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
-      clearTombstoneIfSettled(store, id);
     } catch {
       // Sigue pendiente para el próximo refresco.
     }
@@ -269,8 +277,8 @@ function removeEventKey(id: string): boolean {
   removedEvents.add(id);
   const store = storage();
   if (!store) return false;
-  // La baja se persiste antes de tocar la clave: si el evento solo vivía en la
-  // v1 y otra pestaña migra más tarde, tiene que saber que se borró.
+  // La baja se persiste antes de tocar la clave: mientras exista un documento
+  // v1 (migración pendiente o pestaña antigua) puede reintroducir el evento.
   const marked = persistRemoval(store, id);
   let removed = false;
   try {
@@ -279,10 +287,10 @@ function removeEventKey(id: string): boolean {
   } catch {
     // Almacenamiento bloqueado: la baja sigue en memoria y se reintenta.
   }
-  clearTombstoneIfSettled(store, id);
-  // Con la migración terminada basta con borrar la clave; mientras siga
-  // pendiente, la v1 aún puede reintroducir el evento y hace falta la marca.
-  return store.getItem(MIGRATED_KEY) === MIGRATION_DONE ? removed : marked;
+  // La marca queda permanentemente en `removedEvents`, así que una copia
+  // posterior de la v1 tampoco la resucita.
+  const legacyGone = store.getItem(LEGACY_STORAGE_KEY) === null;
+  return marked || (removed && legacyGone);
 }
 
 /** Guarda la marca de baja; devuelve si quedó persistida. */
@@ -293,21 +301,6 @@ function persistRemoval(store: Storage, id: string): boolean {
   } catch {
     // Cuota llena: la baja sigue en memoria.
     return false;
-  }
-}
-
-/**
- * Olvida una baja solo cuando ya no queda nada que la reintroduzca: la
- * migración v1 terminó y la clave no está en el almacenamiento.
- */
-function clearTombstoneIfSettled(store: Storage, id: string): void {
-  if (store.getItem(MIGRATED_KEY) !== MIGRATION_DONE) return;
-  if (store.getItem(`${EVENT_KEY_PREFIX}${id}`) !== null) return;
-  removedEvents.delete(id);
-  try {
-    store.removeItem(`${REMOVED_KEY_PREFIX}${id}`);
-  } catch {
-    // La marca persistida se retira en otro refresco.
   }
 }
 
