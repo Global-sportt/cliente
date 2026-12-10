@@ -193,7 +193,7 @@ describe('CalendarPage', () => {
     fillEvent({ title: 'Clase corta', start: '10:00', end: '09:00' });
     fireEvent.submit(form);
 
-    expect(screen.getByText('La hora de fin debe ser posterior al inicio.')).toBeTruthy();
+    expect(await screen.findByText('La hora de fin debe ser posterior al inicio.')).toBeTruthy();
     expect(listEvents('est-1')).toHaveLength(2);
 
     fireEvent.change(screen.getByLabelText(/Fecha/), { target: { value: '' } });
@@ -201,7 +201,7 @@ describe('CalendarPage', () => {
     form = document.querySelector('form.event-form') as HTMLFormElement;
     fireEvent.submit(form);
 
-    expect(screen.getByText('Elige una fecha válida.')).toBeTruthy();
+    expect(await screen.findByText('Elige una fecha válida.')).toBeTruthy();
     expect(listEvents('est-1')).toHaveLength(2);
   });
 
@@ -214,7 +214,7 @@ describe('CalendarPage', () => {
     fireEvent.submit(form);
 
     expect(
-      screen.getByText('Coincide con «Torneo relámpago». Elige otra franja.'),
+      await screen.findByText('Coincide con «Torneo relámpago». Elige otra franja.'),
     ).toBeTruthy();
     expect(listEvents('est-1')).toHaveLength(2);
     expect(screen.queryByText('Charla de táctica')).toBeNull();

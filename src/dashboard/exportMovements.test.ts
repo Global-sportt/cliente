@@ -174,6 +174,7 @@ describe('movementRows', () => {
     await downloadMovementsXlsx(rows, 'movimientos.xlsx');
 
     expect(toFile).toHaveBeenCalledWith('movimientos.xlsx');
+    expect(writeXlsxFile.mock.calls.at(-1)?.[0]).toEqual(rows);
     const options = writeXlsxFile.mock.calls.at(-1)?.[1] as {
       columns: Array<{ header: string; cell: (row: unknown) => unknown }>;
     };

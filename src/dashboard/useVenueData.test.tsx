@@ -51,6 +51,7 @@ const owner = {
     { id: 'e1', name: 'Sede Norte', slug: 'norte', status: 'active', groups: ['owner'] },
     { id: 'e2', name: 'Sede Sur', slug: 'sur', status: 'active', groups: ['staff'] },
   ],
+  spacesStatusByVenue: { e1: 'ready', e2: 'ready' },
   courts,
   courtCount: courts.length,
   canManage: true,

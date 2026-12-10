@@ -140,6 +140,7 @@ const readyQuery = <T,>(data: T) => ({
   isPending: false,
   isError: false,
   isSuccess: true,
+  isFetching: false,
   error: null,
 });
 
@@ -159,6 +160,7 @@ function baseVenueData(overrides: Record<string, unknown> = {}) {
       },
     ],
     courtCount: 1,
+    courtsStatus: 'ready',
     timeZone: 'America/Bogota',
     currency: 'COP',
     today: '2026-12-05',

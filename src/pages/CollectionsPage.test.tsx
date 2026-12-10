@@ -430,6 +430,10 @@ describe('CollectionsPage (Recaudo)', () => {
     api.fetchEstablishmentBookings.mockResolvedValue(bookings);
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
 
+    await screen.findByLabelText('Desde');
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: FROM } });
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: TO } });
+
     expect(await screen.findByText('Ana Uno')).toBeTruthy();
   });
 
