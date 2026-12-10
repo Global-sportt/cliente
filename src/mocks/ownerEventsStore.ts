@@ -102,7 +102,7 @@ function migrateLegacy(store: Storage): OwnerEventsState {
   claimMigration(store, MIGRATION_PENDING);
   try {
     events.forEach((event) => {
-      if (event && typeof event.id === 'string') {
+      if (event && typeof event.id === 'string' && !removedEvents.has(event.id)) {
         store.setItem(`${EVENT_KEY_PREFIX}${event.id}`, JSON.stringify(event));
       }
     });
@@ -182,7 +182,7 @@ function flushPending(store: Storage): void {
   removedEvents.forEach((id) => {
     try {
       store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
-      removedEvents.delete(id);
+      clearTombstoneIfSettled(store, id);
     } catch {
       // Sigue pendiente para el próximo refresco.
     }
@@ -260,11 +260,24 @@ function removeEventKey(id: string): void {
   }
   try {
     store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
-    removedEvents.delete(id);
+    // La baja se registra primero: si la migración sigue pendiente, la copia
+    // desde la v1 podría reintroducir la clave que acabamos de borrar.
+    removedEvents.add(id);
+    clearTombstoneIfSettled(store, id);
   } catch {
     // Almacenamiento bloqueado: la baja sigue en memoria.
     removedEvents.add(id);
   }
+}
+
+/**
+ * Olvida una baja solo cuando ya no queda nada que la reintroduzca: la
+ * migración v1 terminó y la clave no está en el almacenamiento.
+ */
+function clearTombstoneIfSettled(store: Storage, id: string): void {
+  if (store.getItem(MIGRATED_KEY) !== MIGRATION_DONE) return;
+  if (store.getItem(`${EVENT_KEY_PREFIX}${id}`) !== null) return;
+  removedEvents.delete(id);
 }
 
 /** Otra pestaña cambió el almacenamiento: refresca la copia local. */
