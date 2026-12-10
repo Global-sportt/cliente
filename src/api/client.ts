@@ -47,8 +47,8 @@ declare module 'axios' {
     skipCsrfRetry?: boolean;
     /** Impide enviar, reintentar o entregar el resultado bajo otra sesión. */
     sessionVersion?: number;
-    /** Para consultas de identidad, no para una denegación de permisos en una sede. */
-    clearSessionOnDenied?: boolean;
+    /** Respuestas definitivas que invalidan la sesión de esta solicitud. */
+    clearSessionOnStatus?: readonly (401 | 403)[];
     _retry?: boolean;
     _csrfRetried?: boolean;
   }
@@ -276,9 +276,9 @@ http.interceptors.response.use(
     }
 
     if (
-      config.clearSessionOnDenied &&
-      config.sessionVersion === sessionVersion &&
-      (response.status === 401 || response.status === 403)
+      (response.status === 401 || response.status === 403) &&
+      config.clearSessionOnStatus?.includes(response.status) &&
+      config.sessionVersion === sessionVersion
     ) {
       clearLocalSession();
     }

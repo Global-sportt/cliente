@@ -89,7 +89,7 @@ export const establishmentKeys = {
 
 export function fetchMyEstablishments(): Promise<MyEstablishment[]> {
   return requestForCurrentSession<MyEstablishment[]>('/me/establishments', {
-    clearSessionOnDenied: true,
+    clearSessionOnStatus: [401, 403],
   });
 }
 

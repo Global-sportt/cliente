@@ -1,5 +1,4 @@
 import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
-import { ApiError } from '../api/client';
 import { Alert } from '../components/Alert';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { AccessDeniedPage } from '../pages/AccessDeniedPage';
@@ -83,19 +82,6 @@ export function PermissionRoute({
   }
 
   if (permissions.error) {
-    if (
-      permissions.error instanceof ApiError &&
-      permissions.error.status === 401
-    ) {
-      return (
-        <Navigate
-          to="/login"
-          replace
-          state={{ from: `${location.pathname}${location.search}` }}
-        />
-      );
-    }
-
     return (
       <main className="app-main">
         <Alert error={permissions.error} />

@@ -97,6 +97,7 @@ export async function fetchPermissions(
   const snapshot = normalize(
     await requestForCurrentSession<PermissionsSnapshot>('/auth/me/permissions', {
       params: establishmentId ? { establishmentId } : undefined,
+      clearSessionOnStatus: [401],
     }),
   );
 
