@@ -43,6 +43,9 @@ const venue = vi.hoisted(() => ({
 vi.mock('../../dashboard/useVenueData', () => ({
   useVenueData: () => venue.data,
 }));
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({ requirePermission: () => false }),
+}));
 
 import { ReportsPage } from './ReportsPage';
 import { ToastProvider } from '../../components/ToastProvider';
@@ -333,7 +336,7 @@ describe('ReportsPage', () => {
   it('el CTA de clientes MVP navega a Códigos', () => {
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: /Crear código promocional/ }));
+    fireEvent.click(screen.getAllByRole('link', { name: /Regalar código/ })[0]!);
 
     expect(screen.getByText('Página de códigos')).toBeTruthy();
   });
@@ -341,7 +344,7 @@ describe('ReportsPage', () => {
   it('cierra y reabre el día de la sede', async () => {
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar hoy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno de hoy' }));
 
     await waitFor(() =>
       expect(api.closeDay).toHaveBeenCalledWith('est-1', '2026-12-05'),
@@ -361,7 +364,7 @@ describe('ReportsPage', () => {
     cleanup();
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reabrir hoy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reabrir turno de hoy' }));
 
     await waitFor(() =>
       expect(api.reopenDay).toHaveBeenCalledWith('est-1', '2026-12-05'),
@@ -383,9 +386,9 @@ describe('ReportsPage', () => {
     renderPage();
 
     expect(screen.getAllByText('—')).toHaveLength(3);
-    expect((screen.getByRole('button', { name: 'Cerrar hoy' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Cerrar turno de hoy' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     expect(
       (screen.getByRole('button', { name: 'Ver en pantalla' }) as HTMLButtonElement).disabled,
     ).toBe(true);

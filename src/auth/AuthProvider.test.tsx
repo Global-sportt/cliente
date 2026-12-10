@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 let preview = true;
@@ -61,5 +61,11 @@ describe('AuthProvider', () => {
     await waitFor(() => {
       expect(screen.getByText('anonymous:sin-usuario')).toBeTruthy();
     });
+  });
+
+  it('exige el provider para leer la sesión', () => {
+    expect(() => renderHook(() => useAuth())).toThrow(
+      'useAuth debe usarse dentro de AuthProvider',
+    );
   });
 });

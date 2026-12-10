@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   createTenantBooking: vi.fn(),
   updateBookingStatus: vi.fn(),
   fetchSpaceAvailability: vi.fn(),
+  fetchEstablishmentBookings: vi.fn(),
   data: {} as Record<string, unknown>,
 }));
 
@@ -19,6 +20,11 @@ vi.mock('../../api/venue', async (importOriginal) => {
     createTenantBooking: api.createTenantBooking,
     updateBookingStatus: api.updateBookingStatus,
   };
+});
+
+vi.mock('../../api/bookings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/bookings')>();
+  return { ...actual, fetchEstablishmentBookings: api.fetchEstablishmentBookings };
 });
 
 vi.mock('../../api/establishments', async (importOriginal) => {
@@ -188,6 +194,25 @@ describe('ReservationsPage', () => {
     vi.clearAllMocks();
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
     api.data = baseData();
+    api.fetchEstablishmentBookings.mockImplementation(
+      (_id: string, query: { cursor?: string; playerId?: string } = {}) => {
+        if (query.playerId) {
+          return Promise.resolve({ items: [], nextCursor: null, hasMore: false });
+        }
+        if (query.cursor) {
+          return Promise.resolve({
+            items: bookings.slice(8),
+            nextCursor: null,
+            hasMore: false,
+          });
+        }
+        return Promise.resolve({
+          items: bookings.slice(0, 8),
+          nextCursor: 'page-2',
+          hasMore: true,
+        });
+      },
+    );
     api.fetchSpaceAvailability.mockResolvedValue({
       date: '2026-12-05',
       timezone: 'America/Bogota',
@@ -214,20 +239,22 @@ describe('ReservationsPage', () => {
     );
   });
 
-  it('pagina las reservas agendadas y omite las canceladas', () => {
+  it('pagina las reservas agendadas y omite las canceladas', async () => {
     renderPage();
 
-    expect(screen.getByText('1–8 de 10')).toBeTruthy();
-    expect(screen.getByText('Página 1 de 2')).toBeTruthy();
+    expect(await screen.findByText('Mostrando 1–8+')).toBeTruthy();
+    expect(screen.getByText('Página 1')).toBeTruthy();
     expect(screen.queryByText('R-11')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
 
-    expect(screen.getByText('9–10 de 10')).toBeTruthy();
+    expect(await screen.findByText('Mostrando 9–10')).toBeTruthy();
+    expect(screen.getByText('Página 2')).toBeTruthy();
     const pageList = document.querySelector('.dash-bookings-page') as HTMLElement;
     expect(within(pageList).getAllByRole('button')).toHaveLength(2);
     expect(within(pageList).getByText('R-9')).toBeTruthy();
-    expect(within(pageList).getByText('R-7')).toBeTruthy();
+    expect(within(pageList).getByText('R-10')).toBeTruthy();
+    expect(within(pageList).queryByText('R-11')).toBeNull();
     expect(
       (screen.getByRole('button', { name: 'Siguiente' }) as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -236,7 +263,7 @@ describe('ReservationsPage', () => {
   it('abre el detalle y cambia el estado de una reserva pendiente', async () => {
     renderPage();
 
-    fireEvent.click(screen.getByText('R-1').closest('button')!);
+    fireEvent.click((await screen.findByText('R-1')).closest('button')!);
 
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Cancha Norte' })).toBeTruthy();
@@ -327,28 +354,26 @@ describe('ReservationsPage', () => {
     ).toBeTruthy();
   });
 
-  it('muestra el estado vacío y el error de carga', () => {
-    api.data = baseData({ bookings: readyQuery([]) });
-    renderPage();
-
-    expect(screen.getByText('Todavía no hay reservas en esta sede.')).toBeTruthy();
-
-    cleanup();
-    api.data = baseData({
-      bookings: {
-        data: undefined,
-        isPending: false,
-        isError: true,
-        isSuccess: false,
-        error: new ApiError(400, {
-          status: 400,
-          code: 'BAD_REQUEST',
-          message: 'sin conexión',
-        }),
-      },
+  it('muestra el estado vacío y el error de carga', async () => {
+    api.fetchEstablishmentBookings.mockResolvedValue({
+      items: [],
+      nextCursor: null,
+      hasMore: false,
     });
     renderPage();
 
-    expect(screen.getByText('sin conexión')).toBeTruthy();
+    expect(await screen.findByText('Todavía no hay reservas en esta sede.')).toBeTruthy();
+
+    cleanup();
+    api.fetchEstablishmentBookings.mockRejectedValue(
+      new ApiError(400, {
+        status: 400,
+        code: 'BAD_REQUEST',
+        message: 'sin conexión',
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('sin conexión')).toBeTruthy();
   });
 });

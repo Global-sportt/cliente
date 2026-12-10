@@ -7,7 +7,11 @@ const auth = vi.hoisted(() => ({
   user: { displayName: 'Ana Pérez', email: 'ana@mock.test' },
   logout: vi.fn(),
 }));
-const owner = vi.hoisted(() => ({ owner: true, staff: false }));
+const owner = vi.hoisted(() => ({
+  owner: true,
+  staff: false,
+  venues: [{ id: 'est-1', name: 'Sede Norte' }],
+}));
 const master = vi.hoisted(() => ({ isMaster: false }));
 
 vi.mock('../../auth/AuthProvider', () => ({
@@ -15,6 +19,9 @@ vi.mock('../../auth/AuthProvider', () => ({
 }));
 vi.mock('../../dashboard/useMasterAccess', () => ({ useMasterAccess: () => master }));
 vi.mock('../../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner }));
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({ requirePermission: () => true }),
+}));
 vi.mock('../../auth/routePreview', () => ({ routesPreviewOpen: () => false }));
 
 import { DashboardLayout } from './DashboardLayout';

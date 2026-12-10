@@ -6,9 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
   fetchEstablishment: vi.fn(),
-  fetchSpaces: vi.fn(),
-  fetchEstablishmentCustomers: vi.fn(),
-  fetchEstablishmentBookings: vi.fn(),
+  fetchPaymentsRecaudo: vi.fn(),
+  fetchAllRecaudoMovements: vi.fn(),
   downloadRecaudoXlsx: vi.fn(),
   memberships: [] as Array<{ id: string; name: string; status: string }>,
 }));
@@ -16,17 +15,12 @@ const api = vi.hoisted(() => ({
 vi.mock('../api/establishments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/establishments')>()),
   fetchEstablishment: api.fetchEstablishment,
-  fetchSpaces: api.fetchSpaces,
 }));
 
-vi.mock('../api/customers', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../api/customers')>()),
-  fetchEstablishmentCustomers: api.fetchEstablishmentCustomers,
-}));
-
-vi.mock('../api/bookings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../api/bookings')>()),
-  fetchEstablishmentBookings: api.fetchEstablishmentBookings,
+vi.mock('../api/payments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/payments')>()),
+  fetchPaymentsRecaudo: api.fetchPaymentsRecaudo,
+  fetchAllRecaudoMovements: api.fetchAllRecaudoMovements,
 }));
 
 vi.mock('../dashboard/exportMovements', async (importOriginal) => ({
@@ -43,17 +37,17 @@ vi.mock('../auth/useMemberships', () => ({
   }),
 }));
 
-vi.mock('../api/client', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../api/client')>()),
-  restoreSession: vi.fn().mockResolvedValue(null),
-  setSessionListener: vi.fn(() => () => undefined),
+vi.mock('../auth/AuthProvider', () => ({
+  useAuth: () => ({ user: { displayName: 'Daniel' }, status: 'authenticated' }),
 }));
 
 import { ApiError } from '../api/client';
-import { AuthProvider } from '../auth/AuthProvider';
-import type { Booking, BookingStatus, PaymentMethod } from '../api/bookings';
-import type { EstablishmentCustomer } from '../api/customers';
-import type { SpaceSummary } from '../api/establishments';
+import type { BookingStatus, PaymentMethod } from '../api/bookings';
+import type {
+  ListPaymentsQuery,
+  PaymentLedgerEntry,
+  PaymentsRecaudoResponse,
+} from '../api/payments';
 import { ToastProvider } from '../components/ToastProvider';
 import { CollectionsPage } from './CollectionsPage';
 
@@ -62,97 +56,104 @@ afterEach(cleanup);
 const FROM = '2026-12-01';
 const TO = '2026-12-10';
 
-let customerSeq = 0;
-
-function booking(overrides: {
-  id: string;
-  day: string;
-  paymentMethod: PaymentMethod;
-  status: BookingStatus;
-  totalMinor: string;
-  customerName: string;
-}): Booking {
-  customerSeq += 1;
-  const customerId = `player-${customerSeq}`;
+function movement(
+  id: string,
+  day: string,
+  status: BookingStatus,
+  paymentMethod: PaymentMethod,
+  totalMinor: string,
+  name: string,
+): PaymentLedgerEntry {
   return {
-    id: overrides.id,
-    publicCode: `R-${overrides.id}`,
-    establishmentId: 'est-1',
-    spaceId: 'space-1',
-    playerId: customerId,
-    createdByUserId: 'user-1',
-    startsAt: `${overrides.day}T15:00:00.000Z`,
-    endsAt: `${overrides.day}T16:00:00.000Z`,
-    status: overrides.status,
-    paymentMethod: overrides.paymentMethod,
-    totalMinor: overrides.totalMinor,
+    bookingId: id,
+    publicCode: `R-${id}`,
+    espacio: { id: 'space-1', name: 'Cancha Norte' },
+    jugador: { id: `player-${id}`, displayName: name },
+    startsAt: `${day}T15:00:00.000Z`,
+    endsAt: `${day}T16:00:00.000Z`,
+    status,
+    paymentMethod,
+    totalMinor,
     currency: 'COP',
-    expiresAt: null,
-    createdAt: '2026-11-30T12:00:00.000Z',
-    updatedAt: '2026-11-30T12:00:00.000Z',
+    cancelledAt: status === 'cancelled' ? `${day}T16:00:00.000Z` : null,
   };
 }
 
-function customer(id: string, name: string): EstablishmentCustomer {
-  return {
-    id,
-    displayName: name,
-    email: `${name.toLowerCase().replace(/\s+/g, '.')}@mock.test`,
-    bookingsCount: 1,
-    lastBookingAt: '2026-12-01T12:00:00.000Z',
-  };
-}
-
-const spaces: SpaceSummary[] = [
-  {
-    id: 'space-1',
-    name: 'Cancha Norte',
-    slug: 'norte',
-    sport: 'futbol5',
-    slotMinutes: 60,
-    bufferMinutes: 0,
-    basePriceMinor: '9000000',
-    status: 'active',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    operatingHours: [],
-  },
+const movements: PaymentLedgerEntry[] = [
+  ...Array.from({ length: 10 }, (_, index) =>
+    movement(
+      `cash-${index + 1}`,
+      '2026-12-05',
+      'confirmed',
+      'cash',
+      '1000000',
+      `Cliente ${String(index + 1).padStart(2, '0')}`,
+    ),
+  ),
+  movement('cash-11', '2026-12-06', 'confirmed', 'cash', '1000000', 'Cliente 11'),
+  movement('transfer-12', '2026-12-05', 'completed', 'transfer', '500000', 'Cliente 12'),
+  movement('cancelled-13', '2026-12-05', 'cancelled', 'card', '700000', 'Cliente 13'),
 ];
 
-/** Siete reservas con todos los estados y medios de pago del recaudo. */
-function seedSeven(): { bookings: Booking[]; customers: EstablishmentCustomer[] } {
-  customerSeq = 0;
-  const rows: Array<{
-    id: string;
-    day: string;
-    paymentMethod: PaymentMethod;
-    status: BookingStatus;
-    totalMinor: string;
-    customerName: string;
-  }> = [
-    { id: 'a', day: '2026-12-05', paymentMethod: 'cash', status: 'confirmed', totalMinor: '9000000', customerName: 'Ana Uno' },
-    { id: 'b', day: '2026-12-05', paymentMethod: 'transfer', status: 'completed', totalMinor: '7000000', customerName: 'Beto Dos' },
-    { id: 'c', day: '2026-12-06', paymentMethod: 'card', status: 'checked_in', totalMinor: '5000000', customerName: 'Carla Tres' },
-    { id: 'd', day: '2026-12-05', paymentMethod: 'cash', status: 'cancelled', totalMinor: '10000000', customerName: 'Dani Cuatro' },
-    { id: 'e', day: '2026-12-06', paymentMethod: 'cash', status: 'pending_payment', totalMinor: '4000000', customerName: 'Eva Cinco' },
-    { id: 'f', day: '2026-12-07', paymentMethod: 'cash', status: 'no_show', totalMinor: '3000000', customerName: 'Fede Seis' },
-    { id: 'g', day: '2026-12-08', paymentMethod: 'transfer', status: 'expired', totalMinor: '2000000', customerName: 'Gina Siete' },
-  ];
-  const bookings: Booking[] = [];
-  const customers: EstablishmentCustomer[] = [];
+function totalsFor(rows: readonly PaymentLedgerEntry[]) {
+  const totals = {
+    cash: { count: 0, totalMinor: 0 },
+    transfer: { count: 0, totalMinor: 0 },
+    card: { count: 0, totalMinor: 0 },
+  };
   for (const row of rows) {
-    const created = booking({ ...row, id: row.id });
-    bookings.push(created);
-    customers.push(customer(created.playerId, row.customerName));
+    if (row.status === 'cancelled') continue;
+    const bucket = totals[row.paymentMethod];
+    bucket.count += 1;
+    bucket.totalMinor += Number(row.totalMinor);
   }
-  return { bookings, customers };
+  return {
+    cash: { count: totals.cash.count, totalMinor: String(totals.cash.totalMinor) },
+    transfer: {
+      count: totals.transfer.count,
+      totalMinor: String(totals.transfer.totalMinor),
+    },
+    card: { count: totals.card.count, totalMinor: String(totals.card.totalMinor) },
+  };
+}
+
+function filteredRows(query: ListPaymentsQuery): PaymentLedgerEntry[] {
+  return movements.filter(
+    (row) =>
+      (!query.status || row.status === query.status) &&
+      (!query.paymentMethod || row.paymentMethod === query.paymentMethod),
+  );
+}
+
+function recaudoResponse(query: ListPaymentsQuery): PaymentsRecaudoResponse {
+  const rows = filteredRows(query);
+  const start = query.cursor ? 12 : 0;
+  const page = rows.slice(start, start + 12);
+  const cancelled = rows.filter((row) => row.status === 'cancelled');
+  const hasMore = start + 12 < rows.length;
+  return {
+    from: query.from ?? FROM,
+    to: query.to ?? TO,
+    timezone: 'America/Bogota',
+    currency: 'COP',
+    totalsByPaymentMethod: totalsFor(rows),
+    cancelledInRange: {
+      count: cancelled.length,
+      totalMinor: String(
+        cancelled.reduce((sum, row) => sum + Number(row.totalMinor), 0),
+      ),
+    },
+    movements: page,
+    nextCursor: hasMore ? 'page-2' : null,
+    hasMore,
+  };
 }
 
 function money(minor: number): RegExp {
   const digits = new Intl.NumberFormat('es-CO', {
     maximumFractionDigits: 0,
   }).format(minor / 100);
-  return new RegExp(`^\\$\\s${digits.replace(/\./g, '\\.')}$`);
+  return new RegExp(`\\$\\s${digits.replace(/\./g, '\\.')}`);
 }
 
 function card(label: string): ReturnType<typeof within> {
@@ -167,15 +168,13 @@ function renderPage(initialEntry = '/panel/est-1/recaudo') {
   });
   return render(
     <QueryClientProvider client={client}>
-      <AuthProvider>
-        <ToastProvider>
-          <MemoryRouter initialEntries={[initialEntry]}>
-            <Routes>
-              <Route path="/panel/:establishmentId/recaudo" element={<CollectionsPage />} />
-            </Routes>
-          </MemoryRouter>
-        </ToastProvider>
-      </AuthProvider>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Routes>
+            <Route path="/panel/:establishmentId/recaudo" element={<CollectionsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -188,13 +187,13 @@ async function renderWithRange() {
   await waitFor(() => {
     expect(screen.getByText(`${FROM} a ${TO}`)).toBeTruthy();
   });
+  await screen.findByText('Cliente 01');
 }
 
 beforeEach(() => {
   api.fetchEstablishment.mockReset();
-  api.fetchSpaces.mockReset();
-  api.fetchEstablishmentCustomers.mockReset();
-  api.fetchEstablishmentBookings.mockReset();
+  api.fetchPaymentsRecaudo.mockReset();
+  api.fetchAllRecaudoMovements.mockReset();
   api.downloadRecaudoXlsx.mockReset();
   api.memberships = [{ id: 'est-1', name: 'Club Norte', status: 'active' }];
 
@@ -214,211 +213,113 @@ beforeEach(() => {
       createdAt: '2026-01-01T00:00:00.000Z',
     }),
   );
-  api.fetchSpaces.mockResolvedValue(spaces);
+  api.fetchPaymentsRecaudo.mockImplementation(
+    (_id: string, query: ListPaymentsQuery) => Promise.resolve(recaudoResponse(query)),
+  );
+  api.fetchAllRecaudoMovements.mockResolvedValue(movements);
   api.downloadRecaudoXlsx.mockResolvedValue(undefined);
 });
 
 describe('CollectionsPage (Recaudo)', () => {
-  it('combina los filtros con AND y vuelve a la página 1 al cambiarlos', async () => {
-    const { bookings, customers } = seedSeven();
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
-
+  it('pinta totales, movimientos y el conteo del periodo', async () => {
     await renderWithRange();
 
-    expect(screen.getByText('7 reservas')).toBeTruthy();
-    expect(screen.getByText('Ana Uno')).toBeTruthy();
-    expect(screen.getByText('Gina Siete')).toBeTruthy();
+    expect(screen.getByText('12 reservas')).toBeTruthy();
+    expect(screen.getByText('Cliente 01')).toBeTruthy();
+    expect(screen.queryByText('Cliente 13')).toBeNull();
 
-    fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'cash' } });
-    expect(screen.queryByText('Beto Dos')).toBeNull();
-    expect(screen.getByText('Ana Uno')).toBeTruthy();
-    expect(screen.getByText('Dani Cuatro')).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'confirmed' } });
-    expect(screen.getByText('Ana Uno')).toBeTruthy();
-    expect(screen.queryByText('Dani Cuatro')).toBeNull();
-    expect(screen.queryByText('Eva Cinco')).toBeNull();
-    expect(screen.getByText('1–1 de 1')).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'all' } });
-    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'all' } });
-    expect(screen.getByText('7 reservas')).toBeTruthy();
-  });
-
-  it('pagina de 12 en 12 y acota los extremos', async () => {
-    customerSeq = 0;
-    const bookings: Booking[] = [];
-    const customers: EstablishmentCustomer[] = [];
-    for (let index = 0; index < 13; index += 1) {
-      const row = booking({
-        id: `p-${index}`,
-        day: '2026-12-05',
-        paymentMethod: 'cash',
-        status: 'confirmed',
-        totalMinor: '1000000',
-        customerName: `Jugador ${String(index + 1).padStart(2, '0')}`,
-      });
-      bookings.push(row);
-      customers.push(customer(row.playerId, `Jugador ${String(index + 1).padStart(2, '0')}`));
-    }
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
-
-    await renderWithRange();
-
-    expect(screen.getByText('1–12 de 13')).toBeTruthy();
-    expect(screen.getByText('Página 1 de 2')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Anterior' }) as HTMLButtonElement).disabled).toBe(true);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
-
-    expect(screen.getByText('13–13 de 13')).toBeTruthy();
-    expect(screen.getByText('Página 2 de 2')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Siguiente' }) as HTMLButtonElement).disabled).toBe(true);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Anterior' }));
-    expect(screen.getByText('1–12 de 13')).toBeTruthy();
-  });
-
-  it('reinicia a la página 1 cuando cambia un filtro', async () => {
-    customerSeq = 0;
-    const bookings: Booking[] = [];
-    const customers: EstablishmentCustomer[] = [];
-    for (let index = 0; index < 20; index += 1) {
-      const name = `Jugador ${String(index + 1).padStart(2, '0')}`;
-      const row = booking({
-        id: `q-${index}`,
-        day: '2026-12-05',
-        paymentMethod: index % 2 === 0 ? 'cash' : 'card',
-        status: 'confirmed',
-        totalMinor: '1000000',
-        customerName: name,
-      });
-      bookings.push(row);
-      customers.push(customer(row.playerId, name));
-    }
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
-
-    await renderWithRange();
-    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
-    expect(screen.getByText('Página 2 de 2')).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'cash' } });
-
-    expect(screen.getByText('Página 1 de 1')).toBeTruthy();
-    expect(screen.getByText('1–10 de 10')).toBeTruthy();
-  });
-
-  it('resume solo los estados que suman y separa efectivo, transferencia, tarjeta y canceladas', async () => {
-    const { bookings, customers } = seedSeven();
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
-
-    await renderWithRange();
-
-    expect(card('Total recaudado').getByText(money(24_000_000))).toBeTruthy();
-    expect(card('Total recaudado').getByText('4 reservas que suman')).toBeTruthy();
-    expect(card('Efectivo').getByText(money(12_000_000))).toBeTruthy();
-    expect(card('Efectivo').getByText('2 reservas')).toBeTruthy();
-    expect(card('Transferencia').getByText(money(7_000_000))).toBeTruthy();
-    expect(card('Transferencia').getByText('1 reservas')).toBeTruthy();
-    expect(card('Tarjeta').getByText(money(5_000_000))).toBeTruthy();
-    expect(card('Canceladas').getByText(money(10_000_000))).toBeTruthy();
+    expect(card('Total recaudado').getByText(money(11_500_000))).toBeTruthy();
+    expect(card('Total recaudado').getByText('12 reservas que suman')).toBeTruthy();
+    expect(card('Efectivo').getByText(money(11_000_000))).toBeTruthy();
+    expect(card('Efectivo').getByText('11 reservas')).toBeTruthy();
+    expect(card('Transferencia').getByText(money(500_000))).toBeTruthy();
+    expect(card('Canceladas').getByText(money(700_000))).toBeTruthy();
     expect(card('Canceladas').getByText('1 reservas no suman')).toBeTruthy();
   });
 
-  it('conserva el caso de 38 reservas por $2.410.000', async () => {
-    customerSeq = 0;
-    const bookings: Booking[] = [];
-    const customers: EstablishmentCustomer[] = [];
-    for (let index = 0; index < 38; index += 1) {
-      const name = `Cliente ${String(index + 1).padStart(2, '0')}`;
-      const row = booking({
-        id: `c-${index}`,
-        day: '2026-12-05',
-        paymentMethod: 'cash',
-        status: 'confirmed',
-        totalMinor: index < 25 ? '6000000' : '7000000',
-        customerName: name,
-      });
-      bookings.push(row);
-      customers.push(customer(row.playerId, name));
-    }
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
-
+  it('pagina de 12 en 12 y reinicia al cambiar filtros', async () => {
     await renderWithRange();
 
-    expect(screen.getAllByText('38 reservas').length).toBeGreaterThan(0);
-    expect(card('Total recaudado').getByText(money(241_000_000))).toBeTruthy();
-    expect(screen.getByText('1–12 de 38')).toBeTruthy();
-  });
-
-  it('exporta solo las filas filtradas con el nombre del periodo', async () => {
-    const { bookings, customers } = seedSeven();
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
-
-    await renderWithRange();
-    fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'cash' } });
-    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'confirmed' } });
-
-    fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }));
-
-    await waitFor(() => expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(1));
-    const [rows, summary, fileName] = api.downloadRecaudoXlsx.mock.calls[0]!;
-    expect(fileName).toBe('recaudo-club-norte-2026-12-01-2026-12-10.xlsx');
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      date: '2026-12-05',
-      court: 'Cancha Norte',
-      client: 'Ana Uno',
-      amount: 90000,
-      status: 'Confirmada',
-      payment: 'Efectivo',
-      code: 'R-a',
-    });
-    expect(summary).toMatchObject({ total: 90000, revenueCount: 1, cash: 90000, cashCount: 1 });
-    expect(await screen.findByText('Se exportaron 1 reservas.')).toBeTruthy();
-  });
-
-  it('deshabilita el export mientras genera y cuando no hay filas', async () => {
-    const { bookings, customers } = seedSeven();
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
-
-    let finish: (() => void) | undefined;
-    api.downloadRecaudoXlsx.mockImplementation(
-      () => new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
+    expect(screen.getByText('1–12+')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Anterior' }) as HTMLButtonElement).disabled).toBe(
+      true,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+
+    expect(await screen.findByText('Cliente 13')).toBeTruthy();
+    expect(screen.getByText('13–13')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Siguiente' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByRole('button', { name: 'Anterior' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+
+    fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'cash' } });
+
+    await waitFor(() => {
+      expect(api.fetchPaymentsRecaudo).toHaveBeenLastCalledWith(
+        'est-1',
+        expect.objectContaining({ paymentMethod: 'cash', cursor: undefined }),
+      );
+    });
+    expect(await screen.findByText('Cliente 11')).toBeTruthy();
+    expect(screen.queryByText('Cliente 12')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'all' } });
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'cancelled' } });
+
+    await waitFor(() => {
+      expect(api.fetchPaymentsRecaudo).toHaveBeenLastCalledWith(
+        'est-1',
+        expect.objectContaining({ status: 'cancelled' }),
+      );
+    });
+    expect(await screen.findByText('Cliente 13')).toBeTruthy();
+    expect(screen.queryByText('Cliente 01')).toBeNull();
+  });
+
+  it('exporta la página visible y el rango completo', async () => {
     await renderWithRange();
-    fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }));
 
-    const busy = screen.getByRole('button', { name: /Generando/ }) as HTMLButtonElement;
-    expect(busy.disabled).toBe(true);
-    expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(1);
-    expect(api.downloadRecaudoXlsx.mock.calls[0]![0]).toHaveLength(7);
+    fireEvent.click(screen.getByRole('button', { name: 'Excel (página)' }));
 
-    finish?.();
-    await screen.findByRole('button', { name: /Exportar Excel/ });
+    await waitFor(() => expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(1));
+    const [pageRows, , pageName] = api.downloadRecaudoXlsx.mock.calls[0]!;
+    expect(pageRows).toHaveLength(12);
+    expect(pageName).toBe(
+      'recaudo-club-norte-2026-12-01-2026-12-10-pagina-1.xlsx',
+    );
+    expect(await screen.findByText('Se exportaron 12 reservas de esta página.')).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-01-01' } });
-    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-01-05' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Excel (todo el rango)' }));
 
-    expect(await screen.findByText('No hay reservas con los filtros seleccionados.')).toBeTruthy();
-    const empty = screen.getByRole('button', { name: /Exportar Excel/ }) as HTMLButtonElement;
-    expect(empty.disabled).toBe(true);
+    await waitFor(() => expect(api.fetchAllRecaudoMovements).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(2));
+    const [rangeRows, , rangeName] = api.downloadRecaudoXlsx.mock.calls[1]!;
+    expect(rangeRows).toHaveLength(13);
+    expect(rangeName).toBe('recaudo-club-norte-2026-12-01-2026-12-10-completo.xlsx');
+    expect(
+      await screen.findByText('Se exportaron 13 reservas del periodo filtrado.'),
+    ).toBeTruthy();
+  });
+
+  it('avisa del rango inválido y no consulta el recaudo', async () => {
+    await renderWithRange();
+    api.fetchPaymentsRecaudo.mockClear();
+
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-15' } });
+
+    expect(
+      await screen.findByText('La fecha inicial no puede ser posterior a la final.'),
+    ).toBeTruthy();
+    expect(screen.getByText('No hay reservas con los filtros seleccionados.')).toBeTruthy();
+    expect(api.fetchPaymentsRecaudo).not.toHaveBeenCalled();
   });
 
   it('muestra el error de carga y reintenta', async () => {
-    const { bookings, customers } = seedSeven();
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockRejectedValue(
+    api.fetchPaymentsRecaudo.mockRejectedValueOnce(
       new ApiError(400, { status: 400, code: 'BAD_REQUEST', message: 'No disponible' }),
     );
 
@@ -426,15 +327,9 @@ describe('CollectionsPage (Recaudo)', () => {
 
     expect(await screen.findByText('No disponible')).toBeTruthy();
 
-    api.fetchEstablishmentBookings.mockReset();
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
 
-    await screen.findByLabelText('Desde');
-    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: FROM } });
-    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: TO } });
-
-    expect(await screen.findByText('Ana Uno')).toBeTruthy();
+    expect(await screen.findByText('Cliente 01')).toBeTruthy();
   });
 
   it('cambia de sede con el selector de membresías', async () => {
@@ -442,19 +337,13 @@ describe('CollectionsPage (Recaudo)', () => {
       { id: 'est-1', name: 'Club Norte', status: 'active' },
       { id: 'est-2', name: 'Club Sur', status: 'active' },
     ];
-    const { bookings, customers } = seedSeven();
-    api.fetchEstablishmentCustomers.mockResolvedValue(customers);
-    api.fetchEstablishmentBookings.mockResolvedValue(bookings);
 
     await renderWithRange();
-    expect(screen.getByRole('heading', { name: 'Recaudo' })).toBeTruthy();
     expect(screen.getAllByText(/Club Norte/).length).toBeGreaterThan(0);
 
     fireEvent.change(screen.getByLabelText('Establecimiento'), { target: { value: 'est-2' } });
 
     await waitFor(() => expect(api.fetchEstablishment).toHaveBeenCalledWith('est-2'));
-    await waitFor(() =>
-      expect(screen.getAllByText(/Club Sur/).length).toBeGreaterThan(0),
-    );
+    expect((await screen.findAllByText(/Club Sur/)).length).toBeGreaterThan(0);
   });
 });
