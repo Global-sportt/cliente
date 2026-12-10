@@ -317,6 +317,11 @@ function persistRemoval(store: Storage, id: string): boolean {
 /** Otra pestaña cambió el almacenamiento: refresca la copia local. */
 function onStorage(event: StorageEvent): void {
   if (event.key === null) {
+    // Otra pestaña vació el almacenamiento: los pendientes de esta pestaña se
+    // descartan para no reescribir lo que allí se acaba de borrar.
+    unsavedEvents.clear();
+    removedEvents.clear();
+    unsavedSeeds.clear();
     refresh();
     emit();
     return;

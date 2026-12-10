@@ -810,6 +810,28 @@ describe('eventos de la sede', () => {
     ).toBeNull();
   });
 
+  it('no reescribe los pendientes cuando otra pestaña vacía el almacenamiento', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    let created;
+    try {
+      created = createEvent(draft('Alta pendiente'));
+    } finally {
+      setItem.mockRestore();
+    }
+
+    // Otra pestaña vacía el almacenamiento y avisa con `key: null`.
+    window.localStorage.clear();
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+
+    expect(listEvents(VENUE).map((event) => event.id)).not.toContain(created.id);
+    expect(
+      window.localStorage.getItem(`globalsport.owner-events.v2.event.${created.id}`),
+    ).toBeNull();
+  });
+
   it('migra el documento único de la v1 a una clave por evento', async () => {
     const legacyEvent = {
       id: 'legacy-1',
