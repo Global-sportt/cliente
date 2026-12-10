@@ -5,7 +5,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Agenda, Booking } from '../../api/venue';
 import { listEvents, resetOwnerEvents } from '../../mocks/ownerEventsStore';
-import * as ownerEventsStore from '../../mocks/ownerEventsStore';
 
 const api = vi.hoisted(() => ({
   fetchAgenda: vi.fn(),
@@ -233,19 +232,56 @@ describe('CalendarPage', () => {
   });
 
   it('avisa cuando la baja no se pudo guardar', async () => {
-    const spy = vi.spyOn(ownerEventsStore, 'removeEvent').mockReturnValue(false);
+    // La v1 trae un evento que la migración no puede copiar (cuota) y la
+    // marca de baja tampoco cabe: el store real devuelve una baja no durable.
+    window.localStorage.setItem(
+      'globalsport.owner-events.v1',
+      JSON.stringify({
+        events: [
+          {
+            id: 'legacy-1',
+            establishmentId: 'est-1',
+            spaceId: null,
+            title: 'Evento v1',
+            date: '2026-12-05',
+            startsAt: '09:00',
+            endsAt: '10:00',
+            notes: '',
+            kind: 'event',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        seeded: [],
+      }),
+    );
+
+    const originalSetItem = Storage.prototype.setItem;
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (String(key).endsWith('.migration')) {
+        originalSetItem.call(this, key, value);
+        return;
+      }
+      throw new Error('QuotaExceededError');
+    });
+
     try {
       renderPage();
-      await screen.findByText('Torneo relámpago');
+      await screen.findByText('Evento v1');
 
-      fireEvent.click(screen.getByRole('button', { name: 'Eliminar Torneo relámpago' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar Evento v1' }));
 
       expect(await screen.findByText('Baja solo en esta pestaña')).toBeTruthy();
       expect(
         screen.getByText(/la baja no se pudo guardar: al recargar podría reaparecer/),
       ).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText('Evento v1')).toBeNull());
     } finally {
-      spy.mockRestore();
+      setItem.mockRestore();
     }
   });
 
