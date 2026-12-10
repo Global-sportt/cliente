@@ -53,15 +53,22 @@ const venue = vi.hoisted(() => ({
 
 vi.mock('../../dashboard/useVenueData', async () => {
   const { useQuery } = await import('@tanstack/react-query');
+  const { venueKeys } = await import('../../api/venue');
   return {
     useVenueData: () => {
-      const base = venue.data as Record<string, unknown> & { establishmentId?: string | null };
+      const base = venue.data as Record<string, unknown> & {
+        establishmentId?: string | null;
+        today?: string | null;
+      };
       // Con `live`, los cierres salen de react-query para que la invalidación
       // que hace la página tras cerrar o reabrir el día se pueda observar.
+      // La clave se construye con la misma factoría que usa `useVenueData`.
+      const today = base.today ?? '';
+      const from = today ? `${today.slice(0, 7)}-01` : '';
       const liveCloses = useQuery({
-        queryKey: ['day-closes', base.establishmentId ?? 'none'],
+        queryKey: venueKeys.dayCloses(base.establishmentId ?? 'none', from, today),
         queryFn: () => Promise.resolve(venue.closes),
-        enabled: venue.live && Boolean(base.establishmentId),
+        enabled: venue.live && Boolean(base.establishmentId && today),
         retry: false,
       });
       return { ...base, dayCloses: venue.live ? liveCloses : base.dayCloses };
