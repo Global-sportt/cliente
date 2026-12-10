@@ -81,6 +81,7 @@ vi.mock('../../auth/usePermissions', () => ({
 
 import { ReportsPage } from './ReportsPage';
 import { ToastProvider } from '../../components/ToastProvider';
+import { ApiError } from '../../api/client';
 
 afterEach(cleanup);
 
@@ -445,6 +446,40 @@ describe('ReportsPage', () => {
     const courts = (rows as Array<{ court: string }>).map((row) => row.court);
     expect(courts).toContain('Cancha Ledger');
     expect(courts).not.toContain('Cancha Norte');
+  });
+
+  it('muestra el error del ledger y se recupera al reintentar', async () => {
+    perms.canViewRecaudo = true;
+    const entry: PaymentLedgerEntry = {
+      bookingId: 'ledger-1',
+      publicCode: 'L-1',
+      espacio: { id: 'space-9', name: 'Cancha Ledger' },
+      jugador: { id: 'player-9', displayName: 'Cliente Ledger' },
+      startsAt: '2026-12-05T15:00:00.000Z',
+      endsAt: '2026-12-05T16:00:00.000Z',
+      status: 'confirmed',
+      paymentMethod: 'cash',
+      totalMinor: '4500000',
+      currency: 'COP',
+      cancelledAt: null,
+    };
+    api.fetchLedger.mockRejectedValueOnce(
+      new ApiError(500, {
+        status: 500,
+        code: 'LEDGER_UNAVAILABLE',
+        message: 'No se pudo cargar el recaudo.',
+      }),
+    );
+    api.fetchLedger.mockResolvedValue([entry]);
+
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Ver en pantalla' }));
+
+    expect(await screen.findByText('No se pudo cargar el recaudo.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    expect(await screen.findByText('Cancha Ledger')).toBeTruthy();
   });
 
   it('refresca el cierre del día sin remontar la página', async () => {

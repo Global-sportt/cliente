@@ -269,7 +269,16 @@ export function ReportsPage() {
           </p>
         )}
         {ledgerMovementsError && (
-          <p className="dash-empty">{apiMessage(ledgerMovementsQuery.error)}</p>
+          <div className="dash-empty">
+            <p>{apiMessage(ledgerMovementsQuery.error)}</p>
+            <button
+              type="button"
+              className="button button-ghost"
+              onClick={() => void ledgerMovementsQuery.refetch()}
+            >
+              Reintentar
+            </button>
+          </div>
         )}
         <div className="dash-export-actions">
           <button
