@@ -837,6 +837,32 @@ describe('eventos de la sede', () => {
     ).toBeNull();
   });
 
+  it('reintenta la marca de baja que no se pudo guardar', () => {
+    ensureOwnerEvents(VENUE, TODAY);
+    const victim = listEvents(VENUE)[0]!;
+
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      expect(removeEvent(victim.id)).toBe(false);
+    } finally {
+      setItem.mockRestore();
+    }
+
+    expect(
+      window.localStorage.getItem(`globalsport.owner-events.v2.removed.${victim.id}`),
+    ).toBeNull();
+
+    // Con espacio de nuevo, cualquier refresco persiste la marca pendiente.
+    createEvent(draft('Después de la baja'));
+
+    expect(
+      window.localStorage.getItem(`globalsport.owner-events.v2.removed.${victim.id}`),
+    ).not.toBeNull();
+  });
+
   it('copia el documento v1 a una clave por evento y lo conserva', async () => {
     const legacyEvent = {
       id: 'legacy-1',

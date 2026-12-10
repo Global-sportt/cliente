@@ -210,6 +210,8 @@ function flushPending(store: Storage): void {
     }
   });
   removedEvents.forEach((id) => {
+    // Si la marca no se pudo guardar (cuota), se reintenta aquí.
+    persistRemoval(store, id);
     try {
       store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
     } catch {
