@@ -475,13 +475,75 @@ describe('eventos de la sede', () => {
     vi.resetModules();
     const reloaded = await import('./ownerEventsStore');
 
-    expect(reloaded.listEvents(VENUE).map((event) => event.id)).toEqual(
-      expect.arrayContaining(['legacy-A', 'legacy-B']),
-    );
+    expect(reloaded.listEvents(VENUE).map((event) => event.id).sort()).toEqual([
+      'legacy-A',
+      'legacy-B',
+    ]);
     expect(
       window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-B'),
     ).not.toBeNull();
     expect(window.localStorage.getItem('globalsport.owner-events.v2.migration')).toBe('done');
+  });
+
+  it('persiste la baja de un evento que solo estaba en la v1', async () => {
+    const legacyEvent = (id: string, title: string) => ({
+      id,
+      establishmentId: VENUE,
+      spaceId: null,
+      title,
+      date: TODAY,
+      startsAt: '09:00',
+      endsAt: '10:00',
+      notes: '',
+      kind: 'event',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+    window.localStorage.setItem(
+      'globalsport.owner-events.v1',
+      JSON.stringify({ events: [legacyEvent('legacy-A', 'A'), legacyEvent('legacy-B', 'B')], seeded: [] }),
+    );
+
+    // Copia parcial: A entra, B no cabe.
+    const originalSetItem = Storage.prototype.setItem;
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      const name = String(key);
+      if (
+        name.endsWith('.migration') ||
+        name.includes('.removed.') ||
+        name.endsWith('event.legacy-A')
+      ) {
+        originalSetItem.call(this, key, value);
+        return;
+      }
+      throw new Error('QuotaExceededError');
+    });
+
+    try {
+      removeEvent('inexistente');
+      // B solo existe en la v1: la baja tiene que persistirse igualmente.
+      removeEvent('legacy-B');
+    } finally {
+      setItem.mockRestore();
+    }
+
+    expect(
+      window.localStorage.getItem('globalsport.owner-events.v2.removed.legacy-B'),
+    ).not.toBeNull();
+
+    // Otra pestaña, con espacio de sobra, no debe resucitar B.
+    vi.resetModules();
+    const reloaded = await import('./ownerEventsStore');
+
+    expect(reloaded.listEvents(VENUE).map((event) => event.id)).toEqual(['legacy-A']);
+    expect(
+      window.localStorage.getItem('globalsport.owner-events.v2.event.legacy-B'),
+    ).toBeNull();
+    expect(window.localStorage.getItem('globalsport.owner-events.v1')).toBeNull();
   });
 
   it('migra el documento único de la v1 a una clave por evento', async () => {

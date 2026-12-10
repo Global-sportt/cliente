@@ -20,6 +20,8 @@ const LEGACY_STORAGE_KEY = 'globalsport.owner-events.v1';
 const STORAGE_PREFIX = 'globalsport.owner-events.v2';
 const EVENT_KEY_PREFIX = `${STORAGE_PREFIX}.event.`;
 const SEEDED_KEY_PREFIX = `${STORAGE_PREFIX}.seeded.`;
+/** Bajas persistidas: cualquier instancia las respeta al migrar la v1. */
+const REMOVED_KEY_PREFIX = `${STORAGE_PREFIX}.removed.`;
 /** Marca de migración: 'pending' mientras se copia, 'done' al terminar. */
 const MIGRATED_KEY = `${STORAGE_PREFIX}.migration`;
 const MIGRATION_PENDING = 'pending';
@@ -146,6 +148,8 @@ function readStorage(): OwnerEventsState | null {
         if (event) events.push(event);
       } else if (key.startsWith(SEEDED_KEY_PREFIX)) {
         seeded.push(key.slice(SEEDED_KEY_PREFIX.length));
+      } else if (key.startsWith(REMOVED_KEY_PREFIX)) {
+        removedEvents.add(key.slice(REMOVED_KEY_PREFIX.length));
       }
     }
     if (events.length === 0 && seeded.length === 0) return migrateLegacy(store);
@@ -262,22 +266,26 @@ function persistSeeded(establishmentId: string): void {
 
 function removeEventKey(id: string): void {
   unsavedEvents.delete(id);
+  removedEvents.add(id);
   const store = storage();
-  if (!store) {
-    // Sin almacenamiento no hay nada que borrar, pero si el acceso vuelve más
-    // tarde el refresco no debe resucitar el evento.
-    removedEvents.add(id);
-    return;
-  }
+  if (!store) return;
+  // La baja se persiste antes de tocar la clave: si el evento solo vivía en la
+  // v1 y otra pestaña migra más tarde, tiene que saber que se borró.
+  persistRemoval(store, id);
   try {
     store.removeItem(`${EVENT_KEY_PREFIX}${id}`);
-    // La baja se registra primero: si la migración sigue pendiente, la copia
-    // desde la v1 podría reintroducir la clave que acabamos de borrar.
-    removedEvents.add(id);
     clearTombstoneIfSettled(store, id);
   } catch {
-    // Almacenamiento bloqueado: la baja sigue en memoria.
-    removedEvents.add(id);
+    // Almacenamiento bloqueado: la baja sigue en memoria y se reintenta.
+  }
+}
+
+/** Guarda la marca de baja; si no cabe, queda solo en memoria. */
+function persistRemoval(store: Storage, id: string): void {
+  try {
+    store.setItem(`${REMOVED_KEY_PREFIX}${id}`, '1');
+  } catch {
+    // Cuota llena: la baja sigue en memoria.
   }
 }
 
@@ -289,6 +297,11 @@ function clearTombstoneIfSettled(store: Storage, id: string): void {
   if (store.getItem(MIGRATED_KEY) !== MIGRATION_DONE) return;
   if (store.getItem(`${EVENT_KEY_PREFIX}${id}`) !== null) return;
   removedEvents.delete(id);
+  try {
+    store.removeItem(`${REMOVED_KEY_PREFIX}${id}`);
+  } catch {
+    // La marca persistida se retira en otro refresco.
+  }
 }
 
 /** Otra pestaña cambió el almacenamiento: refresca la copia local. */
