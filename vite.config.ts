@@ -24,12 +24,13 @@ export default defineConfig({
       // organización y no se versiona en el repo. Cada mejora sube estos
       // números; nunca se bajan.
       thresholds: {
-        global: {
-          statements: 87,
-          branches: 81,
-          functions: 79,
-          lines: 88,
-        },
+        // Vitest trata cualquier clave que no sea una métrica como patrón glob,
+        // así que los mínimos agregados van en la raíz de `thresholds`; un
+        // bloque `global: {...}` sería un glob vacío y no gatearía nada.
+        statements: 87,
+        branches: 81,
+        functions: 79,
+        lines: 88,
         'src/api/**': {
           statements: 90,
           branches: 89,
