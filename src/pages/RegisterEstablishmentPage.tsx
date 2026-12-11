@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate, useLocation } from 'react-router-dom';
@@ -31,12 +31,28 @@ type AddVenueLocationState = {
   fromAddVenue?: boolean;
 };
 
+type SubmissionOutcome =
+  | { state: 'confirmed'; name: string }
+  | { state: 'failed'; error: Error };
+
 type Submission =
-  | { state: 'pending'; values: CreateEstablishmentValues }
-  | { state: 'confirmed'; name: string };
+  | { state: 'sending' | 'retryable'; values: CreateEstablishmentValues }
+  | SubmissionOutcome;
 
 // Keep unconfirmed request bodies in memory because they contain a transfer reference.
 const submissions = new Map<string, Submission>();
+const submissionListeners = new Set<() => void>();
+
+function subscribeToSubmissions(listener: () => void) {
+  submissionListeners.add(listener);
+  return () => { submissionListeners.delete(listener); };
+}
+
+function updateSubmission(userId: string, submission?: Submission) {
+  if (submission) submissions.set(userId, submission);
+  else submissions.delete(userId);
+  submissionListeners.forEach((listener) => listener());
+}
 
 export function RegisterEstablishmentPage() {
   const { user } = useAuth();
@@ -54,40 +70,42 @@ function RegisterEstablishmentForm() {
   } = useMemberships();
   const fromAddVenue = (location.state as AddVenueLocationState | null)?.fromAddVenue;
   const queryClient = useQueryClient();
-  const mounted = useRef(false);
-  const [problem, setProblem] = useState<unknown>(null);
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [restoredSubmission] = useState(() => user ? submissions.get(user.id) : undefined);
-  const [createdName, setCreatedName] = useState(
-    () => restoredSubmission?.state === 'confirmed' ? restoredSubmission.name : null,
+  const userId = user?.id;
+  const submission = useSyncExternalStore(
+    subscribeToSubmissions,
+    () => userId ? submissions.get(userId) : undefined,
   );
-  const [unconfirmedValues, setUnconfirmedValues] = useState(
-    () => restoredSubmission?.state === 'pending' ? restoredSubmission.values : undefined,
-  );
-  const unconfirmedSubmission = unconfirmedValues !== undefined;
-
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+  const pendingValues = submission?.state === 'sending' || submission?.state === 'retryable'
+    ? submission.values
+    : undefined;
+  const [slugTouched, setSlugTouched] = useState(Boolean(pendingValues));
+  const [lastOutcome, setLastOutcome] = useState<SubmissionOutcome>();
+  const currentOutcome = submission?.state === 'confirmed' || submission?.state === 'failed'
+    ? submission
+    : undefined;
+  const outcome = currentOutcome ?? lastOutcome;
+  const createdName = outcome?.state === 'confirmed' ? outcome.name : null;
+  const unconfirmedSubmission = submission?.state === 'retryable';
 
   useEffect(() => {
-    if (user && restoredSubmission?.state === 'confirmed' && submissions.get(user.id) === restoredSubmission) {
-      submissions.delete(user.id);
+    if (!userId || !currentOutcome || submissions.get(userId) !== currentOutcome) return;
+    if (lastOutcome !== currentOutcome) {
+      setLastOutcome(currentOutcome);
+      return;
     }
-  }, [user, restoredSubmission]);
+    updateSubmission(userId);
+  }, [userId, currentOutcome, lastOutcome]);
 
   const {
     register,
     handleSubmit,
     getValues,
     watch,
-    reset,
     setValue,
     formState: { errors, isSubmitting },
   } = useForm<CreateEstablishmentValues>({
     resolver: zodResolver(createEstablishmentSchema),
-    defaultValues: unconfirmedValues ?? {
+    defaultValues: pendingValues ?? {
       name: '',
       slug: '',
       address: '',
@@ -102,13 +120,15 @@ function RegisterEstablishmentForm() {
   });
 
   const nameValue = watch('name');
+  const sending = isSubmitting || submission?.state === 'sending';
+  const fieldsLocked = sending || unconfirmedSubmission;
 
   useEffect(() => {
-    if (slugTouched || unconfirmedSubmission) return;
+    if (slugTouched || fieldsLocked) return;
     setValue('slug', slugifyEstablishmentName(nameValue || ''), {
       shouldValidate: Boolean(nameValue?.trim()),
     });
-  }, [nameValue, slugTouched, unconfirmedSubmission, setValue]);
+  }, [nameValue, slugTouched, fieldsLocked, setValue]);
 
   useEffect(() => {
     if (!user?.email || getValues('contactEmail')) return;
@@ -121,7 +141,7 @@ function RegisterEstablishmentForm() {
   if (
     status === 'authenticated' &&
     !createdName &&
-    !unconfirmedSubmission &&
+    !pendingValues &&
     !fromAddVenue &&
     !routesPreviewOpen()
   ) {
@@ -174,14 +194,17 @@ function RegisterEstablishmentForm() {
   }
 
   const onSubmit = handleSubmit(async (formValues) => {
-    if (!user) return;
-    setProblem(null);
-    const values = unconfirmedValues ?? formValues;
-    const submission: Submission = { state: 'pending', values };
-    submissions.set(user.id, submission);
-    const forgetSubmission = () => {
-      if (submissions.get(user.id) === submission) {
-        submissions.delete(user.id);
+    if (!userId) return;
+    const previous = submissions.get(userId);
+    if (previous?.state === 'sending' || previous?.state === 'confirmed') return;
+
+    setLastOutcome(undefined);
+    const values = previous?.state === 'retryable' ? previous.values : formValues;
+    const attempt: Submission = { state: 'sending', values };
+    updateSubmission(userId, attempt);
+    const finish = (result: Submission) => {
+      if (submissions.get(userId) === attempt) {
+        updateSubmission(userId, result);
       }
     };
     const currency = values.currency?.trim();
@@ -199,33 +222,22 @@ function RegisterEstablishmentForm() {
         ...(timezone ? { timezone } : {}),
         ...(currency ? { currency: currency.toUpperCase() } : {}),
       });
-      if (mounted.current) {
-        forgetSubmission();
-        setCreatedName(created.name);
-      } else if (submissions.get(user.id) === submission) {
-        submissions.set(user.id, { state: 'confirmed', name: created.name });
-      }
+      finish({ state: 'confirmed', name: created.name });
       void queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
     } catch (error) {
       if (
         error instanceof ApiError &&
         (error.status === 0 || error.status >= 500 || error.code === 'SESSION_CHANGED')
       ) {
-        if (!mounted.current) return;
-        setUnconfirmedValues(values);
-        setSlugTouched(true);
-        reset(values);
-        setProblem(new Error('No recibimos la confirmación. Reintenta con los mismos datos para recuperar el resultado.'));
+        finish({ state: 'retryable', values });
         return;
       }
-      forgetSubmission();
-      if (!mounted.current) return;
-      setUnconfirmedValues(undefined);
-      setProblem(
-        error instanceof ApiError
+      finish({
+        state: 'failed',
+        error: error instanceof ApiError
           ? error
           : new Error('No pudimos crear el establecimiento. Intenta de nuevo.'),
-      );
+      });
     }
   });
 
@@ -234,8 +246,8 @@ function RegisterEstablishmentForm() {
       title="Crea tu establecimiento"
       subtitle="Registra la sede que administrarás en Global Sport"
     >
-      <Alert error={problem ?? (unconfirmedSubmission
-        ? new Error('Hay un registro pendiente de confirmar. Reintenta con los mismos datos para recuperar el resultado.')
+      <Alert error={outcome?.state === 'failed' ? outcome.error : (unconfirmedSubmission
+        ? new Error('No recibimos la confirmación. Reintenta con los mismos datos para recuperar el resultado.')
         : null)} />
 
       <form className="register-user-form" onSubmit={onSubmit} noValidate>
@@ -249,7 +261,7 @@ function RegisterEstablishmentForm() {
           type="text"
           placeholder="Ej. Cancha Norte"
           required
-          readOnly={unconfirmedSubmission}
+          readOnly={fieldsLocked}
           error={errors.name?.message}
           {...register('name')}
         />
@@ -265,7 +277,7 @@ function RegisterEstablishmentForm() {
           autoComplete="off"
           placeholder="cancha-norte"
           required
-          readOnly={unconfirmedSubmission}
+          readOnly={fieldsLocked}
           hint="Solo minúsculas, números y guiones."
           error={errors.slug?.message}
           {...register('slug', {
@@ -283,7 +295,7 @@ function RegisterEstablishmentForm() {
           type="text"
           autoComplete="street-address"
           required
-          readOnly={unconfirmedSubmission}
+          readOnly={fieldsLocked}
           placeholder="Calle, número, barrio"
           error={errors.address?.message}
           {...register('address')}
@@ -300,7 +312,7 @@ function RegisterEstablishmentForm() {
             type="text"
             autoComplete="address-level2"
             required
-            readOnly={unconfirmedSubmission}
+            readOnly={fieldsLocked}
             placeholder="Ej. Bogotá"
             error={errors.city?.message}
             {...register('city')}
@@ -314,7 +326,7 @@ function RegisterEstablishmentForm() {
             }
             error={errors.sport?.message}
             required
-            disabled={unconfirmedSubmission}
+            disabled={fieldsLocked}
             {...register('sport')}
           >
             {ESTABLISHMENT_SPORT_VALUES.map((value) => (
@@ -336,7 +348,7 @@ function RegisterEstablishmentForm() {
             type="email"
             autoComplete="email"
             required
-            readOnly={unconfirmedSubmission}
+            readOnly={fieldsLocked}
             placeholder="contacto@sede.com"
             error={errors.contactEmail?.message}
             {...register('contactEmail')}
@@ -351,7 +363,7 @@ function RegisterEstablishmentForm() {
             type="tel"
             autoComplete="tel"
             required
-            readOnly={unconfirmedSubmission}
+            readOnly={fieldsLocked}
             placeholder="+57 601 555 0101"
             error={errors.contactPhone?.message}
             {...register('contactPhone')}
@@ -369,7 +381,7 @@ function RegisterEstablishmentForm() {
           autoComplete="off"
           placeholder="Dato bancario o referencia (4 a 120 caracteres)"
           required
-          readOnly={unconfirmedSubmission}
+          readOnly={fieldsLocked}
           error={errors.transferKey?.message}
           {...register('transferKey')}
         />
@@ -379,7 +391,7 @@ function RegisterEstablishmentForm() {
             label="Zona horaria"
             type="text"
             placeholder="America/Bogota"
-            readOnly={unconfirmedSubmission}
+            readOnly={fieldsLocked}
             error={errors.timezone?.message}
             {...register('timezone')}
           />
@@ -388,7 +400,7 @@ function RegisterEstablishmentForm() {
             type="text"
             placeholder="COP"
             maxLength={3}
-            readOnly={unconfirmedSubmission}
+            readOnly={fieldsLocked}
             error={errors.currency?.message}
             {...register('currency')}
           />
@@ -405,12 +417,12 @@ function RegisterEstablishmentForm() {
         <button
           className="button button-primary register-user-submit"
           type="submit"
-          disabled={isSubmitting}
+          disabled={sending}
         >
-          {isSubmitting ? 'Enviando…' : unconfirmedSubmission ? 'Reintentar el registro' : 'Crear establecimiento'}
+          {sending ? 'Enviando…' : unconfirmedSubmission ? 'Reintentar el registro' : 'Crear establecimiento'}
         </button>
 
-        {!isSubmitting && (
+        {!sending && (
           <p className="register-user-footer">
             <Link className="text-link" to={fromAddVenue ? '/panel' : '/cuenta'}>
               {unconfirmedSubmission ? 'Salir del formulario' : 'Cancelar'}
