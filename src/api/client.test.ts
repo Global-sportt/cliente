@@ -1,5 +1,6 @@
+import { AxiosError } from "axios";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, readCookie, shouldRetry } from "./client";
+import { ApiError, readCookie, request, shouldRetry } from "./client";
 
 describe("ApiError", () => {
   it("expone code desde el problema", () => {
@@ -11,6 +12,23 @@ describe("ApiError", () => {
     expect(error.code).toBe("PERMISSION_DENIED");
     expect(error.status).toBe(403);
     expect(error.name).toBe("ApiError");
+  });
+});
+
+describe("normalización de errores de transporte", () => {
+  it.each([
+    ["ETIMEDOUT", "TIMEOUT"],
+    ["ECONNABORTED", "TIMEOUT"],
+    ["ERR_NETWORK", "NETWORK_ERROR"],
+  ])("convierte %s en %s", async (axiosCode, apiCode) => {
+    const result = request("/me", {
+      adapter: async (config) => {
+        throw new AxiosError("Error de transporte", axiosCode, config);
+      },
+    });
+
+    await expect(result).rejects.toBeInstanceOf(ApiError);
+    await expect(result).rejects.toMatchObject({ status: 0, code: apiCode });
   });
 });
 

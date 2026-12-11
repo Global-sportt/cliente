@@ -11,7 +11,7 @@ export function PostAuthRedirect() {
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
 
-  if (from === '/cuenta') {
+  if (from && /^\/cuenta\/?(?:[?#]|$)/i.test(from)) {
     return <Navigate to={from} replace />;
   }
   if (routesPreviewOpen()) {

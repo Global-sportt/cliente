@@ -1,10 +1,11 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { login } from '../api/client';
 import { clearPermissionsCache, readPermissionsCache, rememberPermissions } from '../api/permissionsCache';
-import { installTransport, type TransportHandler } from '../api/testTransport';
+import { installTransport, type TransportHandler, type TransportReply } from '../api/testTransport';
 import type { AuthSession } from '../api/types';
 import { RegisterEstablishmentPage } from '../pages/RegisterEstablishmentPage';
 import { AuthProvider, useAuth } from './AuthProvider';
@@ -83,7 +84,7 @@ function renderOnboarding(pathname = '/login', state?: { from?: string; fromAddV
             <Route path="/panel/reservas" element={<p>reservas solicitadas</p>} />
             <Route path="/panel/:establishmentId/espacios" element={<TenantDestination />} />
             <Route path="/panel/:establishmentId/recaudo" element={<TenantDestination />} />
-            <Route path="/cuenta" element={<p>cuenta solicitada</p>} />
+            <Route path="/cuenta" element={<TenantDestination />} />
             <Route path="/" element={<p>inicio de jugador</p>} />
           </Routes>
         </MemoryRouter>
@@ -186,12 +187,14 @@ describe('PostAuthRedirect', () => {
     expect(await screen.findByRole('button', { name: 'Crear establecimiento' })).toBeTruthy();
   });
 
-  it('permite entrar a la cuenta sin consultar membresías', async () => {
-    respond(() => ({ status: 500 }));
-    renderOnboarding('/login', { from: '/cuenta' });
-    expect(await screen.findByText('cuenta solicitada')).toBeTruthy();
-    expect(transport.requests.some(({ url }) => url === '/me/establishments')).toBe(false);
-  });
+  it.each(['/cuenta', '/cuenta?origen=correo', '/CUENTA/?origen=correo'])(
+    'conserva %s sin consultar membresías', async (from) => {
+      respond(() => ({ status: 500 }));
+      renderOnboarding('/login', { from });
+      expect(await screen.findByText(from)).toBeTruthy();
+      expect(transport.requests.some(({ url }) => url === '/me/establishments')).toBe(false);
+    },
+  );
 });
 
 function fillEstablishmentForm() {
@@ -249,9 +252,7 @@ describe('RegisterEstablishmentPage', () => {
     if (reload) {
       cleanup();
       renderOnboarding(CREATE_ESTABLISHMENT_PATH, { fromAddVenue: true });
-      const resubmit = await screen.findByRole('button', { name: 'Crear establecimiento' });
-      fillEstablishmentForm();
-      fireEvent.click(resubmit);
+      fireEvent.click(await screen.findByRole('button', { name: 'Reintentar el registro' }));
     } else {
       fireEvent.click(retry);
     }
@@ -261,5 +262,54 @@ describe('RegisterEstablishmentPage', () => {
     );
     expect(submitRequests.map(({ headers }) => headers.get('Idempotency-Key')))
       .toEqual([originalKey, originalKey]);
+  });
+
+  it('recupera un alta enviada antes del cambio de cuenta solo para quien la inició', async () => {
+    const original = { ...session, accessToken: 'original-token', user: { ...session.user, id: 'original', email: 'original@example.com' } };
+    const next = { ...session, accessToken: 'next-token', user: { ...session.user, id: 'next', email: 'next@example.com' } };
+    let finishCreation!: (reply: TransportReply) => void;
+    const firstReply = new Promise<TransportReply>((resolve) => { finishCreation = resolve; });
+    let markSent!: () => void;
+    const sent = new Promise<void>((resolve) => { markSent = resolve; });
+    const created = { ...owner, name: 'Sede recuperada' };
+    let firstSubmission = true;
+
+    transport.setHandler(({ url, method, data }) => {
+      if (url === '/auth/csrf') return { status: 200, data: { csrfToken: 'csrf' } };
+      if (url === '/auth/refresh') return { status: 200, data: original };
+      if (url === '/auth/login') {
+        return { status: 200, data: JSON.parse(data).email === next.user.email ? next : original };
+      }
+      if (url === '/me/establishments' && method === 'get') return { status: 200, data: [] };
+      if (url === '/me/establishments' && firstSubmission) {
+        firstSubmission = false;
+        markSent();
+        return firstReply;
+      }
+      if (url === '/me/establishments') return { status: 201, data: created };
+      throw new Error(`Solicitud inesperada: ${method} ${url}`);
+    });
+
+    renderOnboarding(CREATE_ESTABLISHMENT_PATH);
+    const create = await screen.findByRole('button', { name: 'Crear establecimiento' });
+    fillEstablishmentForm();
+    fireEvent.click(create);
+    await sent;
+    await act(async () => { await login(next.user.email, 'password'); });
+    await act(async () => { finishCreation({ status: 201, data: created }); });
+
+    expect(await screen.findByRole('button', { name: 'Crear establecimiento' })).toBeTruthy();
+    expect(screen.queryByDisplayValue('referencia bancaria')).toBeNull();
+    expect(screen.queryByText(created.name)).toBeNull();
+
+    await act(async () => { await login(original.user.email, 'password'); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar el registro' }));
+    expect(await screen.findByText(created.name)).toBeTruthy();
+
+    const posts = transport.requests.filter(({ url, method }) => url === '/me/establishments' && method === 'post');
+    expect(posts).toHaveLength(2);
+    expect(posts.map(({ headers }) => headers.get('Authorization'))).toEqual(['Bearer original-token', 'Bearer original-token']);
+    expect(posts[1].data).toBe(posts[0].data);
+    expect(posts[1].headers.get('Idempotency-Key')).toBe(posts[0].headers.get('Idempotency-Key'));
   });
 });

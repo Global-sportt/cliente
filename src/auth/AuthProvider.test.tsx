@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { restoreSession } from '../api/client';
+import { PREVIEW_USER } from './routePreview';
 
 let preview = true;
 
@@ -54,6 +56,8 @@ function renderProvider() {
 }
 
 describe('AuthProvider', () => {
+  afterEach(cleanup);
+
   it('entra en vista previa autenticada cuando no hay sesión', async () => {
     preview = true;
     renderProvider();
@@ -68,5 +72,29 @@ describe('AuthProvider', () => {
     await waitFor(() => {
       expect(screen.getByText('anonymous:sin-usuario')).toBeTruthy();
     });
+  });
+
+  it('permite reintentar la restauración tras fallos y recupera la sesión', async () => {
+    preview = false;
+    const restore = vi.mocked(restoreSession);
+    restore
+      .mockRejectedValueOnce(new Error('Sin conexión'))
+      .mockRejectedValueOnce(new Error('Servicio no disponible'))
+      .mockResolvedValueOnce({
+        accessToken: 'token',
+        tokenType: 'Bearer',
+        expiresIn: 900,
+        accessTokenExpiresAt: '2026-12-11T00:00:00Z',
+        user: { ...PREVIEW_USER, email: 'jugador@example.com' },
+      });
+    renderProvider();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('No pudimos restaurar tu sesión');
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+
+    expect(await screen.findByText('authenticated:jugador@example.com')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

@@ -30,6 +30,10 @@ type AddVenueLocationState = {
   fromAddVenue?: boolean;
 };
 
+// An account can retry an interrupted submission with the same request body.
+// Keep this in memory because the form contains a transfer reference.
+const pendingSubmissions = new Map<string, { values: CreateEstablishmentValues }>();
+
 export function RegisterEstablishmentPage() {
   const { user } = useAuth();
   return <RegisterEstablishmentForm key={user?.id} />;
@@ -49,18 +53,22 @@ function RegisterEstablishmentForm() {
   const [problem, setProblem] = useState<unknown>(null);
   const [slugTouched, setSlugTouched] = useState(false);
   const [createdName, setCreatedName] = useState<string | null>(null);
-  const [unconfirmedSubmission, setUnconfirmedSubmission] = useState(false);
+  const [unconfirmedValues, setUnconfirmedValues] = useState(
+    () => user ? pendingSubmissions.get(user.id)?.values : undefined,
+  );
+  const unconfirmedSubmission = unconfirmedValues !== undefined;
 
   const {
     register,
     handleSubmit,
+    getValues,
     watch,
     reset,
     setValue,
     formState: { errors, isSubmitting },
   } = useForm<CreateEstablishmentValues>({
     resolver: zodResolver(createEstablishmentSchema),
-    defaultValues: {
+    defaultValues: unconfirmedValues ?? {
       name: '',
       slug: '',
       address: '',
@@ -77,16 +85,16 @@ function RegisterEstablishmentForm() {
   const nameValue = watch('name');
 
   useEffect(() => {
-    if (slugTouched) return;
+    if (slugTouched || unconfirmedSubmission) return;
     setValue('slug', slugifyEstablishmentName(nameValue || ''), {
       shouldValidate: Boolean(nameValue?.trim()),
     });
-  }, [nameValue, slugTouched, setValue]);
+  }, [nameValue, slugTouched, unconfirmedSubmission, setValue]);
 
   useEffect(() => {
-    if (!user?.email) return;
+    if (!user?.email || getValues('contactEmail')) return;
     setValue('contactEmail', user.email, { shouldValidate: false });
-  }, [user?.email, setValue]);
+  }, [user?.email, getValues, setValue]);
 
   if (status === 'loading') return <FullPageLoader />;
 
@@ -145,9 +153,17 @@ function RegisterEstablishmentForm() {
     return <Navigate to="/login" replace state={{ from: '/registro/establecimiento' }} />;
   }
 
-  const onSubmit = handleSubmit(async (values) => {
+  const onSubmit = handleSubmit(async (formValues) => {
     if (!user) return;
     setProblem(null);
+    const values = unconfirmedValues ?? formValues;
+    const submission = { values };
+    pendingSubmissions.set(user.id, submission);
+    const forgetSubmission = () => {
+      if (pendingSubmissions.get(user.id) === submission) {
+        pendingSubmissions.delete(user.id);
+      }
+    };
     const currency = values.currency?.trim();
     const timezone = values.timezone?.trim();
     try {
@@ -163,17 +179,22 @@ function RegisterEstablishmentForm() {
         ...(timezone ? { timezone } : {}),
         ...(currency ? { currency: currency.toUpperCase() } : {}),
       });
+      forgetSubmission();
       setCreatedName(created.name);
       void queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
-        setUnconfirmedSubmission(true);
+      if (
+        error instanceof ApiError &&
+        (error.status === 0 || error.status >= 500 || error.code === 'SESSION_CHANGED')
+      ) {
+        setUnconfirmedValues(values);
         setSlugTouched(true);
         reset(values);
         setProblem(new Error('No recibimos la confirmación. Reintenta con los mismos datos para recuperar el resultado.'));
         return;
       }
-      setUnconfirmedSubmission(false);
+      forgetSubmission();
+      setUnconfirmedValues(undefined);
       setProblem(
         error instanceof ApiError
           ? error
@@ -187,7 +208,9 @@ function RegisterEstablishmentForm() {
       title="Crea tu establecimiento"
       subtitle="Registra la sede que administrarás en Global Sport"
     >
-      <Alert error={problem} />
+      <Alert error={problem ?? (unconfirmedSubmission
+        ? new Error('Hay un registro pendiente de confirmar. Reintenta con los mismos datos para recuperar el resultado.')
+        : null)} />
 
       <form className="register-user-form" onSubmit={onSubmit} noValidate>
         <Field
@@ -200,6 +223,7 @@ function RegisterEstablishmentForm() {
           type="text"
           placeholder="Ej. Cancha Norte"
           required
+          readOnly={unconfirmedSubmission}
           error={errors.name?.message}
           {...register('name')}
         />
@@ -233,6 +257,7 @@ function RegisterEstablishmentForm() {
           type="text"
           autoComplete="street-address"
           required
+          readOnly={unconfirmedSubmission}
           placeholder="Calle, número, barrio"
           error={errors.address?.message}
           {...register('address')}
@@ -249,6 +274,7 @@ function RegisterEstablishmentForm() {
             type="text"
             autoComplete="address-level2"
             required
+            readOnly={unconfirmedSubmission}
             placeholder="Ej. Bogotá"
             error={errors.city?.message}
             {...register('city')}
@@ -262,6 +288,7 @@ function RegisterEstablishmentForm() {
             }
             error={errors.sport?.message}
             required
+            disabled={unconfirmedSubmission}
             {...register('sport')}
           >
             {ESTABLISHMENT_SPORT_VALUES.map((value) => (
@@ -283,6 +310,7 @@ function RegisterEstablishmentForm() {
             type="email"
             autoComplete="email"
             required
+            readOnly={unconfirmedSubmission}
             placeholder="contacto@sede.com"
             error={errors.contactEmail?.message}
             {...register('contactEmail')}
@@ -297,6 +325,7 @@ function RegisterEstablishmentForm() {
             type="tel"
             autoComplete="tel"
             required
+            readOnly={unconfirmedSubmission}
             placeholder="+57 601 555 0101"
             error={errors.contactPhone?.message}
             {...register('contactPhone')}
@@ -314,6 +343,7 @@ function RegisterEstablishmentForm() {
           autoComplete="off"
           placeholder="Dato bancario o referencia (4 a 120 caracteres)"
           required
+          readOnly={unconfirmedSubmission}
           error={errors.transferKey?.message}
           {...register('transferKey')}
         />
@@ -323,6 +353,7 @@ function RegisterEstablishmentForm() {
             label="Zona horaria"
             type="text"
             placeholder="America/Bogota"
+            readOnly={unconfirmedSubmission}
             error={errors.timezone?.message}
             {...register('timezone')}
           />
@@ -331,6 +362,7 @@ function RegisterEstablishmentForm() {
             type="text"
             placeholder="COP"
             maxLength={3}
+            readOnly={unconfirmedSubmission}
             error={errors.currency?.message}
             {...register('currency')}
           />
@@ -353,7 +385,11 @@ function RegisterEstablishmentForm() {
         </button>
 
         <p className="register-user-footer">
-          <Link className="text-link" to={fromAddVenue ? '/panel' : '/cuenta'}>
+          <Link
+            className="text-link"
+            to={fromAddVenue ? '/panel' : '/cuenta'}
+            onClick={() => { if (user) pendingSubmissions.delete(user.id); }}
+          >
             Cancelar
           </Link>
         </p>
