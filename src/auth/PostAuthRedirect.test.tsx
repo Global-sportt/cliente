@@ -253,7 +253,7 @@ describe('RegisterEstablishmentPage', () => {
     expect(await screen.findByRole('button', { name: 'Crear establecimiento' })).toBeTruthy();
   });
 
-  it('muestra la confirmación al volver al formulario tras salir antes de la respuesta', async () => {
+  it.each([true, false])('muestra la confirmación al volver al formulario (antes del 201: %s)', async (returnBeforeResponse) => {
     let finishCreation!: (reply: TransportReply) => void;
     const reply = new Promise<TransportReply>((resolve) => { finishCreation = resolve; });
     let markSent!: () => void;
@@ -272,8 +272,15 @@ describe('RegisterEstablishmentPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Atrás' }));
     expect(screen.getByText('panel general')).toBeTruthy();
 
+    if (returnBeforeResponse) {
+      fireEvent.click(screen.getByRole('link', { name: 'Agregar establecimiento' }));
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Enviando…' }).disabled).toBe(true);
+      expect(screen.queryByRole('button', { name: 'Reintentar el registro' })).toBeNull();
+    }
     await act(async () => { finishCreation({ status: 201, data: { ...owner, name: 'Sede confirmada al volver' } }); });
-    fireEvent.click(screen.getByRole('link', { name: 'Agregar establecimiento' }));
+    if (!returnBeforeResponse) {
+      fireEvent.click(screen.getByRole('link', { name: 'Agregar establecimiento' }));
+    }
     expect(await screen.findByText('Sede confirmada al volver')).toBeTruthy();
     expect(transport.requests.filter(({ method, url }) =>
       method === 'post' && url === '/me/establishments',
