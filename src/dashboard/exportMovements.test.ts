@@ -304,18 +304,53 @@ describe('movementRows', () => {
     expect(filterMovements(rows, { date: '2026-12-07' })).toEqual([]);
   });
 
-  it('genera el Excel de movimientos con sus 9 columnas', async () => {
+  it('genera el Excel de movimientos con la primera fila exportada', async () => {
     const rows = movementRows([booking({})], courts, customers, 'America/Bogota');
 
     await downloadMovementsXlsx(rows, 'movimientos.xlsx');
 
     expect(toFile).toHaveBeenCalledWith('movimientos.xlsx');
-    const options = writeXlsxFile.mock.calls.at(-1)?.[1] as { columns: unknown[] };
+    expect(writeXlsxFile.mock.calls.at(-1)?.[0]).toEqual(rows);
+    const options = writeXlsxFile.mock.calls.at(-1)?.[1] as {
+      columns: Array<{ header: string; cell: (row: unknown) => unknown }>;
+    };
     expect(options.columns).toHaveLength(9);
+    expect(options.columns.map((column) => column.cell(rows[0]))).toEqual([
+      '2026-12-05',
+      '18:30',
+      'Cancha Fútbol 5',
+      'Daniela Restrepo',
+      'Confirmada',
+      'Efectivo',
+      { value: 90000, type: Number, format: '#,##0.00' },
+      'COP',
+      'MCK-000001',
+    ]);
   });
 
-  it('genera Recaudo con las hojas Movimientos y Resumen', async () => {
-    const source = [booking({}), booking({ id: 'b-2', publicCode: 'MCK-2' })];
+  it('exporta centavos sin perder precisión (10050 → 100,50)', () => {
+    const rows = movementRows(
+      [booking({ totalMinor: '10050' })],
+      courts,
+      customers,
+      'America/Bogota',
+    );
+
+    expect(rows[0]?.amount).toBe(100.5);
+    expect(recaudoSummary([booking({ totalMinor: '10050' })]).total).toBe(100.5);
+  });
+
+  it.each([
+    { status: 'confirmed' as const, total: 180000, count: 2, cancelled: 0, cancelledCount: 0 },
+    { status: 'cancelled' as const, total: 90000, count: 1, cancelled: 90000, cancelledCount: 1 },
+  ])('genera Recaudo con las hojas Movimientos y Resumen ($status)', async ({
+    status,
+    total,
+    count,
+    cancelled,
+    cancelledCount,
+  }) => {
+    const source = [booking({}), booking({ id: 'b-2', publicCode: 'MCK-2', status })];
     const rows = movementRows(source, courts, customers, 'America/Bogota');
     const summary = recaudoSummary(source);
 
@@ -337,25 +372,37 @@ describe('movementRows', () => {
       'Estado',
     ]);
     expect(sheets[0]?.data).toHaveLength(3);
-    expect(sheets[0]?.data[1]?.[4]).toEqual({
-      value: 90000,
-      type: Number,
-      format: '#,##0.00',
-    });
+    expect(sheets[0]?.data[1]).toEqual([
+      '2026-12-05',
+      'Cancha Fútbol 5',
+      '18:30 – 19:30',
+      'Daniela Restrepo',
+      { value: 90000, type: Number, format: '#,##0.00' },
+      'Efectivo',
+      'Confirmada',
+    ]);
+    expect(sheets[1]?.data.map((row) => row[0])).toEqual([
+      'Concepto',
+      'Total recaudado',
+      'Efectivo',
+      'Transferencia',
+      'Tarjeta',
+      'Canceladas',
+    ]);
     expect(sheets[1]?.data[1]).toEqual([
       'Total recaudado',
-      { value: 180000, type: Number, format: '#,##0.00' },
-      2,
+      { value: total, type: Number, format: '#,##0.00' },
+      count,
     ]);
     expect(sheets[1]?.data[2]).toEqual([
       'Efectivo',
-      { value: 180000, type: Number, format: '#,##0.00' },
-      2,
+      { value: total, type: Number, format: '#,##0.00' },
+      count,
     ]);
     expect(sheets[1]?.data[5]).toEqual([
       'Canceladas',
-      { value: 0, type: Number, format: '#,##0.00' },
-      0,
+      { value: cancelled, type: Number, format: '#,##0.00' },
+      cancelledCount,
     ]);
   });
 });

@@ -6,6 +6,8 @@ import {
   fetchPaymentsList,
   fetchPaymentsRecaudo,
   fetchPaymentsSummary,
+  paymentKeys,
+  sortMovementsNewestFirst,
 } from './payments';
 import { installTransport } from './testTransport';
 
@@ -234,5 +236,29 @@ describe('payments API', () => {
     expect(view.collectedCount).toBe(3);
     expect(view.movements).toHaveLength(1);
     expect(view.periodFrom).toBe('2026-11-01');
+  });
+
+  it('arma las claves de consulta y ordena del movimiento más reciente al más antiguo', () => {
+    expect(paymentKeys.list('est-1', { limit: 2 })).toEqual([
+      'payments',
+      'list',
+      'est-1',
+      { limit: 2 },
+    ]);
+    expect(paymentKeys.summary('est-1', { from: '2026-11-01' })).toEqual([
+      'payments',
+      'summary',
+      'est-1',
+      { from: '2026-11-01' },
+    ]);
+
+    const older = { ...recaudoPayload.movements[0]!, bookingId: 'older', startsAt: '2026-11-10T15:00:00.000Z' };
+    const newer = { ...recaudoPayload.movements[0]!, bookingId: 'newer', startsAt: '2026-11-12T15:00:00.000Z' };
+    const movements = [older, newer];
+    expect(sortMovementsNewestFirst(movements).map((row) => row.bookingId)).toEqual([
+      'newer',
+      'older',
+    ]);
+    expect(movements.map((row) => row.bookingId)).toEqual(['older', 'newer']);
   });
 });

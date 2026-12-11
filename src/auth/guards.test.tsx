@@ -1,0 +1,219 @@
+/** @vitest-environment jsdom */
+import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+
+const auth = vi.hoisted(() => ({ status: 'authenticated' as 'authenticated' | 'anonymous' | 'loading' }));
+const perms = vi.hoisted(() => ({
+  current: {
+    isLoading: false,
+    error: null as unknown,
+    membershipStatus: 'active' as string | null,
+    permissions: {} as Record<string, string>,
+    requirePermission: ((_code: string, _options?: { scope?: string }) =>
+      true) as (code: string, options?: { scope?: string }) => boolean,
+    refetch: vi.fn(),
+  },
+}));
+const owner = vi.hoisted(() => ({
+  pendingEstablishments: false,
+  establishmentsError: false,
+  establishmentsStatus: null as number | null,
+  canManage: true,
+}));
+const master = vi.hoisted(() => ({ isMaster: false, checking: false }));
+const preview = vi.hoisted(() => ({ open: false }));
+
+vi.mock('./AuthProvider', () => ({ useAuth: () => ({ status: auth.status }) }));
+vi.mock('./usePermissions', () => ({ usePermissions: () => perms.current }));
+vi.mock('./guardMode', () => ({ authzGuardEnabled: true }));
+vi.mock('./routePreview', () => ({ routesPreviewOpen: () => preview.open }));
+vi.mock('../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner }));
+vi.mock('../dashboard/useMasterAccess', () => ({ useMasterAccess: () => master }));
+
+import { ApiError } from '../api/client';
+import { OwnerRoute } from './OwnerRoute';
+import { ProtectedRoute, PermissionRoute } from './ProtectedRoute';
+
+afterEach(cleanup);
+
+function LoginProbe() {
+  const location = useLocation();
+  return <p>login desde {(location.state as { from?: string } | null)?.from}</p>;
+}
+
+function renderGuard(element: ReactNode, path = '/panel/est-1/reportes') {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/login" element={<LoginProbe />} />
+        <Route element={element}>
+          <Route path="/panel/:establishmentId/reportes" element={<p>contenido permitido</p>} />
+          <Route path="/panel" element={<p>inicio del panel</p>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  auth.status = 'authenticated';
+  perms.current = {
+    isLoading: false,
+    error: null,
+    membershipStatus: 'active',
+    permissions: {},
+    requirePermission: () => true,
+    refetch: vi.fn(),
+  };
+  owner.pendingEstablishments = false;
+  owner.establishmentsError = false;
+  owner.establishmentsStatus = null;
+  owner.canManage = true;
+  master.isMaster = false;
+  master.checking = false;
+  preview.open = false;
+});
+
+describe('ProtectedRoute', () => {
+  it('espera la sesión y deja pasar al autenticado', () => {
+    auth.status = 'loading';
+    renderGuard(<ProtectedRoute />);
+    expect(screen.getByText('Cargando tu sesión…')).toBeTruthy();
+
+    cleanup();
+    auth.status = 'authenticated';
+    renderGuard(<ProtectedRoute />);
+    expect(screen.getByText('contenido permitido')).toBeTruthy();
+  });
+
+  it('sin sesión redirige al login guardando el destino', () => {
+    auth.status = 'anonymous';
+    renderGuard(<ProtectedRoute />);
+
+    expect(screen.getByText('login desde /panel/est-1/reportes')).toBeTruthy();
+  });
+});
+
+describe('PermissionRoute', () => {
+  it('deja pasar cuando la clave está concedida', () => {
+    perms.current.requirePermission = (code, options) => {
+      expect(code).toBe('report:read');
+      expect(options?.scope).toBe('tenant');
+      return true;
+    };
+
+    renderGuard(<PermissionRoute permission="report:read" />);
+
+    expect(screen.getByText('contenido permitido')).toBeTruthy();
+  });
+
+  it('niega con la pantalla de acceso cuando falta la clave', () => {
+    perms.current.requirePermission = () => false;
+
+    renderGuard(<PermissionRoute permission="report:read" />);
+
+    expect(screen.getByRole('heading', { name: 'No tienes permiso para esta pantalla' })).toBeTruthy();
+    expect(screen.getByText('report:read')).toBeTruthy();
+    expect(screen.queryByText('contenido permitido')).toBeNull();
+  });
+
+  it('bloquea una membresía invitada aunque tenga la clave', () => {
+    perms.current.membershipStatus = 'invited';
+
+    renderGuard(<PermissionRoute permission="report:read" />);
+
+    expect(screen.getByRole('heading', { name: 'Tu invitación está pendiente' })).toBeTruthy();
+  });
+
+  it('deja pasar a un permiso de plataforma con membresía suspendida', () => {
+    perms.current.membershipStatus = 'suspended';
+    perms.current.permissions = { 'report:read': 'platform' };
+
+    renderGuard(<PermissionRoute permission="report:read" />);
+
+    expect(screen.getByText('contenido permitido')).toBeTruthy();
+  });
+
+  it('muestra el cargador de permisos y redirige cuando un 401 termina la sesión', () => {
+    perms.current.isLoading = true;
+    renderGuard(<PermissionRoute permission="report:read" />);
+    expect(screen.getByText('Comprobando tu acceso…')).toBeTruthy();
+
+    cleanup();
+    perms.current.isLoading = false;
+    perms.current.error = new ApiError(401, {
+      status: 401,
+      code: 'UNAUTHENTICATED',
+      message: 'Sesión vencida',
+    });
+    auth.status = 'anonymous';
+    renderGuard(<PermissionRoute permission="report:read" />);
+    expect(screen.getByText('login desde /panel/est-1/reportes')).toBeTruthy();
+  });
+
+  it('muestra el error de permisos y permite reintentar', () => {
+    perms.current.error = new ApiError(500, {
+      status: 500,
+      code: 'INTERNAL',
+      message: 'No pudimos validar tu acceso',
+    });
+
+    renderGuard(<PermissionRoute permission="report:read" />);
+
+    expect(screen.getByRole('alert').textContent).toBe('No pudimos validar tu acceso');
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
+    screen.getByRole('button', { name: 'Reintentar' }).click();
+    expect(perms.current.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('con vista previa activa deja pasar', () => {
+    preview.open = true;
+    auth.status = 'anonymous';
+
+    renderGuard(<PermissionRoute permission="report:read" />);
+
+    expect(screen.getByText('contenido permitido')).toBeTruthy();
+  });
+});
+
+describe('OwnerRoute', () => {
+  it('espera las sedes y deja pasar al dueño', () => {
+    owner.pendingEstablishments = true;
+    renderGuard(<OwnerRoute />);
+    expect(screen.getByText('Cargando tus sedes…')).toBeTruthy();
+
+    cleanup();
+    owner.pendingEstablishments = false;
+    renderGuard(<OwnerRoute />);
+    expect(screen.getByText('contenido permitido')).toBeTruthy();
+  });
+
+  it('redirige al login cuando la sesión expiró', () => {
+    owner.establishmentsStatus = 401;
+    renderGuard(<OwnerRoute />);
+
+    expect(screen.getByText('login desde /panel/est-1/reportes')).toBeTruthy();
+  });
+
+  it('explica cuando no hay sedes o falló la carga', () => {
+    owner.canManage = false;
+    renderGuard(<OwnerRoute />);
+    expect(screen.getByRole('heading', { name: 'No tienes sedes' })).toBeTruthy();
+
+    cleanup();
+    owner.establishmentsError = true;
+    renderGuard(<OwnerRoute />);
+    expect(screen.getByRole('heading', { name: 'No pudimos cargar tus sedes' })).toBeTruthy();
+  });
+
+  it('deja pasar al administrador maestro sin sedes', () => {
+    owner.canManage = false;
+    master.isMaster = true;
+
+    renderGuard(<OwnerRoute />);
+
+    expect(screen.getByText('contenido permitido')).toBeTruthy();
+  });
+});

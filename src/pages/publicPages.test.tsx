@@ -1,0 +1,247 @@
+/** @vitest-environment jsdom */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import type { Booking } from '../api/venue';
+
+const auth = vi.hoisted(() => ({ status: 'anonymous' as 'anonymous' | 'authenticated' | 'loading' }));
+const api = vi.hoisted(() => ({
+  resolveBookingForPayment: vi.fn(),
+  resolvePublicBookingForPayment: vi.fn(),
+  fetchEstablishment: vi.fn(),
+}));
+
+vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: auth.status }) }));
+vi.mock('../auth/useMemberships', () => ({
+  useMemberships: () => ({ memberships: [{ status: 'active', groups: ['player'] }], isLoading: false }),
+}));
+vi.mock('../api/resolveBooking', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/resolveBooking')>();
+  return {
+    ...actual,
+    resolveBookingForPayment: api.resolveBookingForPayment,
+    resolvePublicBookingForPayment: api.resolvePublicBookingForPayment,
+  };
+});
+vi.mock('../api/establishments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/establishments')>();
+  return { ...actual, fetchEstablishment: api.fetchEstablishment };
+});
+
+import { ToastProvider } from '../components/ToastProvider';
+import { AuthCallbackPage } from './AuthCallbackPage';
+import { BookingPaymentReturnPage } from './BookingPaymentReturnPage';
+import { NotFoundPage } from './NotFoundPage';
+import { PublicBookingPaymentPage } from './PublicBookingPaymentPage';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+const bookingId = '00000000-0000-4000-8000-000000000001';
+
+const booking: Booking = {
+  id: bookingId,
+  publicCode: 'R-1',
+  establishmentId: 'est-1',
+  spaceId: 'space-1',
+  playerId: 'player-1',
+  createdByUserId: 'user-1',
+  startsAt: '2026-12-05T15:00:00.000Z',
+  endsAt: '2026-12-05T16:00:00.000Z',
+  status: 'pending_payment',
+  paymentMethod: 'card',
+  totalMinor: '4500000',
+  currency: 'COP',
+  expiresAt: null,
+  createdAt: '2026-12-01T12:00:00.000Z',
+  updatedAt: '2026-12-01T12:00:00.000Z',
+};
+
+function renderPublic(element: ReactElement, path = `/reservas/${bookingId}`) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <Routes>
+            <Route path="/" element={<p>inicio</p>} />
+            <Route path="/reservas/:bookingId" element={element} />
+            <Route path="/pagar/reserva/:bookingId" element={<p>pago público</p>} />
+            <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            <Route element={element}>
+              <Route path="/pagar/reserva-publica/:bookingId" element={<p>pago</p>} />
+            </Route>
+          </Routes>
+        </ToastProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('NotFoundPage', () => {
+  it('muestra el 404 con enlace al inicio', () => {
+    render(
+      <MemoryRouter>
+        <NotFoundPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Esta página no existe' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Volver al inicio' })).toBeTruthy();
+  });
+});
+
+describe('AuthCallbackPage', () => {
+  beforeEach(() => {
+    auth.status = 'anonymous';
+  });
+
+  it('traduce el motivo del error de Google', () => {
+    renderPublic(<AuthCallbackPage />, '/auth/callback?oauth=error&reason=access_denied');
+
+    expect(
+      screen.getByRole('heading', { name: 'No pudimos iniciar sesión' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Cancelaste el inicio de sesión con Google.')).toBeTruthy();
+  });
+
+  it('usa un mensaje genérico para un motivo desconocido', () => {
+    renderPublic(<AuthCallbackPage />, '/auth/callback?oauth=error&reason=raro');
+
+    expect(
+      screen.getByText('Ocurrió un error al autenticar con Google.'),
+    ).toBeTruthy();
+  });
+
+  it('espera la sesión y redirige al autenticado', async () => {
+    vi.stubEnv('VITE_ROUTES_UNPROTECTED', '0');
+    auth.status = 'loading';
+    renderPublic(<AuthCallbackPage />, '/auth/callback');
+    expect(screen.getByText('Entrando con Google…')).toBeTruthy();
+
+    cleanup();
+    auth.status = 'authenticated';
+    renderPublic(<AuthCallbackPage />, '/auth/callback');
+    expect(await screen.findByText('inicio')).toBeTruthy();
+
+    cleanup();
+    auth.status = 'anonymous';
+    renderPublic(<AuthCallbackPage />, '/auth/callback');
+    expect(
+      screen.getByRole('heading', { name: 'No encontramos una sesión activa' }),
+    ).toBeTruthy();
+  });
+});
+
+describe('BookingPaymentReturnPage', () => {
+  beforeEach(() => {
+    api.resolveBookingForPayment.mockReset();
+  });
+
+  it('pide un id válido cuando la URL no lo trae', () => {
+    renderPublic(<BookingPaymentReturnPage />, '/reservas/no-es-uuid');
+
+    expect(screen.getByText('Falta un id de reserva válido en la URL.')).toBeTruthy();
+    expect(api.resolveBookingForPayment).not.toHaveBeenCalled();
+  });
+
+  it('confirma el pago cuando la reserva ya está liquidada', async () => {
+    api.resolveBookingForPayment.mockResolvedValue({ ...booking, status: 'confirmed' });
+
+    renderPublic(<BookingPaymentReturnPage />);
+
+    expect(await screen.findByRole('heading', { name: 'Pago confirmado' })).toBeTruthy();
+    expect(screen.getByText('R-1')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Gestionar pago' })).toBeTruthy();
+  });
+
+  it('mantiene el estado pendiente y ofrece reintentar', async () => {
+    api.resolveBookingForPayment.mockResolvedValue(booking);
+
+    renderPublic(<BookingPaymentReturnPage />);
+
+    expect(await screen.findByRole('heading', { name: 'Estado de tu pago' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Reintentar pago' }).getAttribute('href')).toBe(
+      `/pagar/reserva/${bookingId}`,
+    );
+    expect(screen.getByText(/la reserva sigue pendiente/)).toBeTruthy();
+  });
+
+  it('informa cuando no encuentra la reserva', async () => {
+    api.resolveBookingForPayment.mockRejectedValue(new Error('No existe'));
+
+    renderPublic(<BookingPaymentReturnPage />);
+
+    expect(
+      await screen.findByText('No encontramos esa reserva.', {}, { timeout: 4000 }),
+    ).toBeTruthy();
+    expect(screen.getByText('No pudimos completar la solicitud.')).toBeTruthy();
+  });
+});
+
+describe('PublicBookingPaymentPage', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
+    api.resolvePublicBookingForPayment.mockReset();
+    api.fetchEstablishment.mockReset();
+    api.fetchEstablishment.mockResolvedValue({
+      id: 'est-1',
+      name: 'Sede Norte',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+    });
+  });
+
+  it('rechaza un enlace sin id válido', () => {
+    renderPublic(<PublicBookingPaymentPage />, '/pagar/reserva-publica/nope');
+
+    expect(screen.getByText('El enlace no tiene un id de reserva válido.')).toBeTruthy();
+  });
+
+  it('muestra el pago embebido de una reserva pendiente con tarjeta', async () => {
+    api.resolvePublicBookingForPayment.mockResolvedValue(booking);
+
+    renderPublic(<PublicBookingPaymentPage />, `/pagar/reserva-publica/${bookingId}`);
+
+    expect(await screen.findByRole('heading', { name: 'Pago de tu reserva' })).toBeTruthy();
+    expect(screen.getByText('R-1')).toBeTruthy();
+    expect(screen.getByText(/Total reserva/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continuar al pago' })).toBeTruthy();
+  });
+
+  it('muestra el éxito cuando la reserva ya se pagó', async () => {
+    api.resolvePublicBookingForPayment.mockResolvedValue({ ...booking, status: 'confirmed' });
+
+    renderPublic(<PublicBookingPaymentPage />, `/pagar/reserva-publica/${bookingId}`);
+
+    expect(await screen.findByRole('heading', { name: 'Pago exitoso' })).toBeTruthy();
+    expect(screen.getByText('$ 45.000')).toBeTruthy();
+  });
+
+  it('explica cuando la reserva no tiene pago digital pendiente', async () => {
+    api.resolvePublicBookingForPayment.mockResolvedValue({
+      ...booking,
+      status: 'confirmed',
+      paymentMethod: 'cash',
+    });
+
+    renderPublic(<PublicBookingPaymentPage />, `/pagar/reserva-publica/${bookingId}`);
+
+    expect(await screen.findByRole('heading', { name: 'Reserva R-1' })).toBeTruthy();
+    expect(screen.getByText('Esta reserva no tiene pago digital pendiente.')).toBeTruthy();
+  });
+
+  it('muestra el error cuando la reserva no existe', async () => {
+    api.resolvePublicBookingForPayment.mockRejectedValue(new Error('No existe'));
+
+    renderPublic(<PublicBookingPaymentPage />, `/pagar/reserva-publica/${bookingId}`);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Pago de reserva' }, { timeout: 4000 }),
+    ).toBeTruthy();
+    expect(screen.getByText(/No encontramos esa reserva/)).toBeTruthy();
+  });
+});
