@@ -43,6 +43,7 @@ vi.mock('../components/GoogleButton', () => ({ GoogleButton: () => null }));
 vi.mock('../components/ProviderDivider', () => ({ ProviderDivider: () => null }));
 
 import { ApiError } from '../api/client';
+import { installTransport } from '../api/testTransport';
 import { ForgotPasswordPage } from './ForgotPasswordPage';
 import { LoginPage } from './LoginPage';
 import { RegisterPage } from './RegisterPage';
@@ -254,6 +255,36 @@ describe('RegisterPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
 
     expect(await screen.findByText('Ese correo ya está registrado')).toBeTruthy();
+  });
+
+  it('envía los datos de registro por HTTP y muestra el error si la solicitud expira', async () => {
+    const client = await vi.importActual<typeof import('../api/client')>('../api/client');
+    api.register.mockImplementation(client.register);
+    const transport = installTransport(() => ({ error: 'timeout' }));
+    try {
+      renderRoute(<RegisterPage />, '/registro');
+      fillRegistration();
+      fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain('La solicitud tardó demasiado. Intenta de nuevo.');
+      expect(transport.requests).toHaveLength(1);
+      const [request] = transport.requests;
+      expect(request).toMatchObject({ method: 'post', url: '/auth/register' });
+      expect(JSON.parse(request.data)).toEqual({
+        email: 'ana@mock.test',
+        password: 'frase-segura-123',
+        firstName: 'Ana',
+        lastName: 'Pérez',
+        nationalId: '1234567890',
+        residenceAddress: 'Calle 10',
+        residenceCity: 'Bogotá',
+        birthDate: '1990-05-17',
+        sex: 'femenino',
+      });
+    } finally {
+      transport.restore();
+    }
   });
 });
 

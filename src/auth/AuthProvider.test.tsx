@@ -1,7 +1,13 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LoginPage } from '../pages/LoginPage';
+import { RegisterPage } from '../pages/RegisterPage';
+import { ResetPasswordPage } from '../pages/ResetPasswordPage';
+import { ProtectedRoute } from './ProtectedRoute';
 import { PREVIEW_USER } from './routePreview';
 
 let preview = true;
@@ -20,6 +26,8 @@ vi.mock('../api/client', () => ({
   logout: vi.fn(),
   logoutAll: vi.fn(),
   fetchMe: vi.fn(),
+  getAuthProviders: vi.fn().mockResolvedValue({ password: true, google: false }),
+  resetPassword: vi.fn(),
 }));
 
 vi.mock('./routePreview', () => ({
@@ -44,7 +52,7 @@ vi.mock('./routePreview', () => ({
 }));
 
 import { AuthProvider, useAuth } from './AuthProvider';
-import { restoreSession } from '../api/client';
+import { resetPassword, restoreSession } from '../api/client';
 import {
   clearPermissionsCache,
   readPermissionsCache,
@@ -56,11 +64,11 @@ function Status() {
   return <p>{`${status}:${user?.email ?? 'sin-usuario'}`}</p>;
 }
 
-function renderProvider(client = new QueryClient()) {
+function renderProvider(client = new QueryClient(), children: ReactNode = <Status />) {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <Status />
+        {children}
       </AuthProvider>
     </QueryClientProvider>,
   );
@@ -104,7 +112,15 @@ describe('AuthProvider', () => {
         accessTokenExpiresAt: '2026-12-11T00:00:00Z',
         user: { ...PREVIEW_USER, email: 'jugador@example.com' },
       });
-    renderProvider();
+    renderProvider(undefined, (
+      <MemoryRouter initialEntries={['/cuenta?origen=correo']}>
+        <Routes>
+          <Route element={<ProtectedRoute />}>
+            <Route path="/cuenta" element={<Status />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    ));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('No pudimos restaurar tu sesión');
@@ -113,6 +129,43 @@ describe('AuthProvider', () => {
 
     expect(await screen.findByText('authenticated:jugador@example.com')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    { path: '/login', element: <LoginPage />, button: 'Iniciar sesión' },
+    { path: '/registro', element: <RegisterPage />, button: 'Crear usuario' },
+  ])('mantiene disponible $path cuando falla la restauración', async ({ path, element, button }) => {
+    preview = false;
+    vi.mocked(restoreSession).mockRejectedValueOnce(new Error('Sin conexión'));
+    renderProvider(undefined, (
+      <MemoryRouter initialEntries={[path]}>
+        <Status />
+        {element}
+      </MemoryRouter>
+    ));
+
+    expect(await screen.findByText('restore-error:sin-usuario')).toBeTruthy();
+    expect(screen.getByRole('button', { name: button })).toBeTruthy();
+  });
+
+  it('permite cambiar la contraseña con un enlace válido aunque falle el refresh', async () => {
+    preview = false;
+    vi.mocked(restoreSession).mockRejectedValueOnce(new Error('Servicio no disponible'));
+    vi.mocked(resetPassword).mockResolvedValueOnce({ message: 'Contraseña actualizada' });
+    renderProvider(undefined, (
+      <MemoryRouter initialEntries={['/reset-password?token=reset-token']}>
+        <Status />
+        <ResetPasswordPage />
+      </MemoryRouter>
+    ));
+
+    expect(await screen.findByText('restore-error:sin-usuario')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Contraseña nueva'), { target: { value: 'frase-segura-123' } });
+    fireEvent.change(screen.getByLabelText('Repite la contraseña'), { target: { value: 'frase-segura-123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar contraseña' }));
+
+    expect(await screen.findByRole('heading', { name: 'Contraseña actualizada' })).toBeTruthy();
+    expect(resetPassword).toHaveBeenCalledWith('reset-token', 'frase-segura-123');
   });
 
   it('exige el provider para leer la sesión', () => {

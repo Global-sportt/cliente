@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createMyEstablishment, establishmentKeys } from '../api/establishments';
 import { ApiError } from '../api/client';
 import { registerEstablishmentSkipRedirect } from '../auth/managedEstablishments';
+import { SessionRestoreError } from '../auth/SessionRestoreError';
 import { routesPreviewOpen } from '../auth/routePreview';
 import { useAuth } from '../auth/AuthProvider';
 import { useMemberships } from '../auth/useMemberships';
@@ -97,6 +98,7 @@ function RegisterEstablishmentForm() {
   }, [user?.email, getValues, setValue]);
 
   if (status === 'loading') return <FullPageLoader />;
+  if (status === 'restore-error') return <SessionRestoreError />;
 
   if (
     status === 'authenticated' &&

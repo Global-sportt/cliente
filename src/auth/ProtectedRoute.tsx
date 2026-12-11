@@ -3,6 +3,7 @@ import { Alert } from '../components/Alert';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { AccessDeniedPage } from '../pages/AccessDeniedPage';
 import { useAuth } from './AuthProvider';
+import { SessionRestoreError } from './SessionRestoreError';
 import { authzGuardEnabled } from './guardMode';
 import type { PermissionScopeRequirement } from './permissionScope';
 import { usePermissions } from './usePermissions';
@@ -12,6 +13,8 @@ import { routesPreviewOpen } from './routePreview';
 export function ProtectedRoute() {
   const { status } = useAuth();
   const location = useLocation();
+
+  if (status === 'restore-error') return <SessionRestoreError />;
 
   if (routesPreviewOpen()) {
     return <Outlet />;
@@ -54,6 +57,8 @@ export function PermissionRoute({
   const { establishmentId } = useParams();
   const permissions = usePermissions(establishmentId);
   const location = useLocation();
+
+  if (status === 'restore-error') return <SessionRestoreError />;
 
   if (routesPreviewOpen()) {
     return <Outlet />;

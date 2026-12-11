@@ -27,7 +27,7 @@ export function hasActiveVenueMembership(memberships: MyEstablishment[]): boolea
   return memberships.some((membership) => membership.status === 'active');
 }
 
-/** Cuenta nueva sin ninguna membresía activa en una sede. */
+/** Las membresías activas de jugador también permiten omitir el alta inicial. */
 export function needsEstablishmentOnboarding(memberships: MyEstablishment[]): boolean {
   return !hasActiveVenueMembership(memberships);
 }

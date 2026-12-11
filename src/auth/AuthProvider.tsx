@@ -19,7 +19,6 @@ import {
 } from '../api/client';
 import { clearPermissionsCache } from '../api/permissionsCache';
 import type { AuthSession, PublicUser } from '../api/types';
-import { AuthLayout } from '../components/AuthLayout';
 import { PREVIEW_USER, routesPreviewOpen } from './routePreview';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'restore-error';
@@ -31,6 +30,7 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
   refreshUser: () => Promise<PublicUser>;
+  retryRestore: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -115,33 +115,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return me;
   }, []);
 
-  const value = useMemo<AuthContextValue>(
-    () => ({ status, user, login, logout, logoutAll, refreshUser }),
-    [status, user, login, logout, logoutAll, refreshUser],
-  );
+  const retryRestore = useCallback(() => {
+    setStatus('loading');
+    setRestoreAttempt((attempt) => attempt + 1);
+  }, []);
 
-  if (status === 'restore-error') {
-    return (
-      <AuthLayout>
-        <div className="card-heading" role="alert">
-          <h2>No pudimos restaurar tu sesión</h2>
-          <p>Comprueba tu conexión e intenta de nuevo.</p>
-        </div>
-        <div className="stack">
-          <button
-            className="button button-primary"
-            type="button"
-            onClick={() => {
-              setStatus('loading');
-              setRestoreAttempt((attempt) => attempt + 1);
-            }}
-          >
-            Reintentar
-          </button>
-        </div>
-      </AuthLayout>
-    );
-  }
+  const value = useMemo<AuthContextValue>(
+    () => ({ status, user, login, logout, logoutAll, refreshUser, retryRestore }),
+    [status, user, login, logout, logoutAll, refreshUser, retryRestore],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
