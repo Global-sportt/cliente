@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { login } from '../api/client';
 import { clearPermissionsCache, readPermissionsCache, rememberPermissions } from '../api/permissionsCache';
@@ -68,6 +68,11 @@ function TenantDestination() {
   return <p>{pathname}{search}</p>;
 }
 
+function HistoryBack() {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(-1)}>Atrás</button>;
+}
+
 function renderOnboarding(pathname = '/login', state?: { from?: string; fromAddVenue?: boolean }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0, gcTime: Infinity } },
@@ -77,10 +82,16 @@ function renderOnboarding(pathname = '/login', state?: { from?: string; fromAddV
     <QueryClientProvider client={client}>
       <AuthProvider>
         <MemoryRouter initialEntries={[{ pathname, state }]}>
+          <HistoryBack />
           <Routes>
             <Route path="/login" element={<LoginDestination />} />
             <Route path={CREATE_ESTABLISHMENT_PATH} element={<RegisterEstablishmentPage />} />
-            <Route path="/panel" element={<p>panel general</p>} />
+            <Route path="/panel" element={(
+              <>
+                <p>panel general</p>
+                <Link to={CREATE_ESTABLISHMENT_PATH} state={{ fromAddVenue: true }}>Agregar establecimiento</Link>
+              </>
+            )} />
             <Route path="/panel/reservas" element={<p>reservas solicitadas</p>} />
             <Route path="/panel/:establishmentId/espacios" element={<TenantDestination />} />
             <Route path="/panel/:establishmentId/recaudo" element={<TenantDestination />} />
@@ -106,7 +117,7 @@ describe('PostAuthRedirect', () => {
   });
 
   it.each([401, 403])('limpia usuario y cachés tras un %s definitivo de membresías', async (status) => {
-    respond(() => ({ status }), { rejectRefresh: true });
+    respond(() => ({ status, data: status === 403 ? { code: 'ACCOUNT_SUSPENDED' } : undefined }), { rejectRefresh: true });
     rememberPermissions({
       version: 'test',
       establishmentId: null,
@@ -120,6 +131,18 @@ describe('PostAuthRedirect', () => {
     expect(transport.requests.filter(({ url }) => url === '/auth/refresh')).toHaveLength(status === 401 ? 2 : 1);
     expect(client.getQueryData(['private'])).toBeUndefined();
     expect(readPermissionsCache()).toBeUndefined();
+  });
+
+  it('mantiene la sesión cuando solo se deniega la lectura de membresías', async () => {
+    respond(() => ({ status: 403 }));
+    const client = renderOnboarding();
+    const retry = await screen.findByRole('button', { name: 'Reintentar' });
+    expect(client.getQueryData(['private'])).toBe('account data');
+    expect(screen.queryByText('formulario de inicio de sesión')).toBeNull();
+
+    respond(() => ({ status: 200, data: [owner] }));
+    fireEvent.click(retry);
+    expect(await screen.findByText('panel general')).toBeTruthy();
   });
 
   it('redirige a onboarding sin sedes', async () => {
@@ -141,11 +164,13 @@ describe('PostAuthRedirect', () => {
     expect(transport.requests.some(({ url }) => url === '/admin/users')).toBe(false);
   });
 
-  it('conserva la ruta del panel para un operador autorizado sin membresías', async () => {
-    respond(() => ({ status: 200, data: [] }), { masterStatus: 200 });
-    renderOnboarding('/login', { from: '/panel/reservas' });
-    expect(await screen.findByText('reservas solicitadas')).toBeTruthy();
-  });
+  it.each(['/panel/reservas', '/p%61nel/reservas?origen=correo'])(
+    'conserva %s para un operador autorizado sin membresías', async (from) => {
+      respond(() => ({ status: 200, data: [] }), { masterStatus: 200 });
+      renderOnboarding('/login', { from });
+      expect(await screen.findByText('reservas solicitadas')).toBeTruthy();
+    },
+  );
 
   it('reintenta la comprobación maestra y conserva la ruta aunque fallen las membresías', async () => {
     respond(() => ({ status: 500 }), { masterStatus: 503 });
@@ -170,16 +195,18 @@ describe('PostAuthRedirect', () => {
     expect(transport.requests.filter(({ url }) => url === '/admin/users').length).toBeGreaterThan(masterAttempts);
   });
 
-  it.each(['espacios', 'recaudo'])('devuelve el enlace de %s al guardián de la sede', async (section) => {
-    respond(() => ({ status: 200, data: [{ ...owner, groups: ['player'] }] }));
-    const from = `/panel/e1/${section}?vista=detalle`;
-    renderOnboarding('/login', { from });
+  it.each(['/panel/e1/espacios', '/panel/e1/recaudo', '/p%61nel/e1/espacios//'])(
+    'devuelve el enlace de %s al guardián de la sede', async (path) => {
+      respond(() => ({ status: 200, data: [{ ...owner, groups: ['player'] }] }));
+      const from = `${path}?vista=detalle`;
+      renderOnboarding('/login', { from });
 
-    expect(await screen.findByText(from)).toBeTruthy();
-    expect(transport.requests.some(({ url }) =>
-      url === '/me/establishments' || url === '/admin/users',
-    )).toBe(false);
-  });
+      expect(await screen.findByText(from.replace(/\/{2,}(?=\?)/, '/'))).toBeTruthy();
+      expect(transport.requests.some(({ url }) =>
+        url === '/me/establishments' || url === '/admin/users',
+      )).toBe(false);
+    },
+  );
 
   it('redirige a onboarding cuando la API confirma que no hay acceso maestro', async () => {
     respond(() => ({ status: 200, data: [] }), { masterStatus: 403 });
@@ -187,11 +214,11 @@ describe('PostAuthRedirect', () => {
     expect(await screen.findByRole('button', { name: 'Crear establecimiento' })).toBeTruthy();
   });
 
-  it.each(['/cuenta', '/cuenta?origen=correo', '/CUENTA/?origen=correo'])(
+  it.each(['/cuenta', '/cuenta?origen=correo', '/CUENTA/?origen=correo', '/cuenta//?origen=correo'])(
     'conserva %s sin consultar membresías', async (from) => {
       respond(() => ({ status: 500 }));
       renderOnboarding('/login', { from });
-      expect(await screen.findByText(from)).toBeTruthy();
+      expect(await screen.findByText(from.replace(/\/{2,}(?=\?)/, '/'))).toBeTruthy();
       expect(transport.requests.some(({ url }) => url === '/me/establishments')).toBe(false);
     },
   );
@@ -224,6 +251,33 @@ describe('RegisterEstablishmentPage', () => {
     respond(() => ({ status: 500 }));
     renderOnboarding(CREATE_ESTABLISHMENT_PATH, { fromAddVenue: true });
     expect(await screen.findByRole('button', { name: 'Crear establecimiento' })).toBeTruthy();
+  });
+
+  it('muestra la confirmación al volver al formulario tras salir antes de la respuesta', async () => {
+    let finishCreation!: (reply: TransportReply) => void;
+    const reply = new Promise<TransportReply>((resolve) => { finishCreation = resolve; });
+    let markSent!: () => void;
+    const sent = new Promise<void>((resolve) => { markSent = resolve; });
+    respond(({ method }) => {
+      if (method !== 'post') return { status: 200, data: [owner] };
+      markSent();
+      return reply;
+    });
+
+    renderOnboarding('/panel');
+    fireEvent.click(await screen.findByRole('link', { name: 'Agregar establecimiento' }));
+    fillEstablishmentForm();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear establecimiento' }));
+    await sent;
+    fireEvent.click(screen.getByRole('button', { name: 'Atrás' }));
+    expect(screen.getByText('panel general')).toBeTruthy();
+
+    await act(async () => { finishCreation({ status: 201, data: { ...owner, name: 'Sede confirmada al volver' } }); });
+    fireEvent.click(screen.getByRole('link', { name: 'Agregar establecimiento' }));
+    expect(await screen.findByText('Sede confirmada al volver')).toBeTruthy();
+    expect(transport.requests.filter(({ method, url }) =>
+      method === 'post' && url === '/me/establishments',
+    )).toHaveLength(1);
   });
 
   it.each([true, false])('recupera el alta con la misma clave tras un fallo (nuevo montaje: %s)', async (reload) => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate, useLocation } from 'react-router-dom';
@@ -31,9 +31,12 @@ type AddVenueLocationState = {
   fromAddVenue?: boolean;
 };
 
-// An account can retry an interrupted submission with the same request body.
-// Keep this in memory because the form contains a transfer reference.
-const pendingSubmissions = new Map<string, { values: CreateEstablishmentValues }>();
+type Submission =
+  | { state: 'pending'; values: CreateEstablishmentValues }
+  | { state: 'confirmed'; name: string };
+
+// Keep unconfirmed request bodies in memory because they contain a transfer reference.
+const submissions = new Map<string, Submission>();
 
 export function RegisterEstablishmentPage() {
   const { user } = useAuth();
@@ -51,13 +54,28 @@ function RegisterEstablishmentForm() {
   } = useMemberships();
   const fromAddVenue = (location.state as AddVenueLocationState | null)?.fromAddVenue;
   const queryClient = useQueryClient();
+  const mounted = useRef(false);
   const [problem, setProblem] = useState<unknown>(null);
   const [slugTouched, setSlugTouched] = useState(false);
-  const [createdName, setCreatedName] = useState<string | null>(null);
+  const [restoredSubmission] = useState(() => user ? submissions.get(user.id) : undefined);
+  const [createdName, setCreatedName] = useState(
+    () => restoredSubmission?.state === 'confirmed' ? restoredSubmission.name : null,
+  );
   const [unconfirmedValues, setUnconfirmedValues] = useState(
-    () => user ? pendingSubmissions.get(user.id)?.values : undefined,
+    () => restoredSubmission?.state === 'pending' ? restoredSubmission.values : undefined,
   );
   const unconfirmedSubmission = unconfirmedValues !== undefined;
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (user && restoredSubmission?.state === 'confirmed' && submissions.get(user.id) === restoredSubmission) {
+      submissions.delete(user.id);
+    }
+  }, [user, restoredSubmission]);
 
   const {
     register,
@@ -159,11 +177,11 @@ function RegisterEstablishmentForm() {
     if (!user) return;
     setProblem(null);
     const values = unconfirmedValues ?? formValues;
-    const submission = { values };
-    pendingSubmissions.set(user.id, submission);
+    const submission: Submission = { state: 'pending', values };
+    submissions.set(user.id, submission);
     const forgetSubmission = () => {
-      if (pendingSubmissions.get(user.id) === submission) {
-        pendingSubmissions.delete(user.id);
+      if (submissions.get(user.id) === submission) {
+        submissions.delete(user.id);
       }
     };
     const currency = values.currency?.trim();
@@ -181,14 +199,19 @@ function RegisterEstablishmentForm() {
         ...(timezone ? { timezone } : {}),
         ...(currency ? { currency: currency.toUpperCase() } : {}),
       });
-      forgetSubmission();
-      setCreatedName(created.name);
+      if (mounted.current) {
+        forgetSubmission();
+        setCreatedName(created.name);
+      } else if (submissions.get(user.id) === submission) {
+        submissions.set(user.id, { state: 'confirmed', name: created.name });
+      }
       void queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
     } catch (error) {
       if (
         error instanceof ApiError &&
         (error.status === 0 || error.status >= 500 || error.code === 'SESSION_CHANGED')
       ) {
+        if (!mounted.current) return;
         setUnconfirmedValues(values);
         setSlugTouched(true);
         reset(values);
@@ -196,6 +219,7 @@ function RegisterEstablishmentForm() {
         return;
       }
       forgetSubmission();
+      if (!mounted.current) return;
       setUnconfirmedValues(undefined);
       setProblem(
         error instanceof ApiError

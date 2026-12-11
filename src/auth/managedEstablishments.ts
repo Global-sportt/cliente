@@ -4,12 +4,26 @@ const MANAGER_GROUPS = ['owner', 'staff'] as const;
 
 export const CREATE_ESTABLISHMENT_PATH = '/registro/establecimiento';
 
+function routePathname(path: string): string {
+  const [pathname] = path.split(/[?#]/, 1);
+  try {
+    // Decode segment text while preserving encoded URL separators.
+    return decodeURI(pathname);
+  } catch {
+    return pathname;
+  }
+}
+
+export function isAccountPath(path: string): boolean {
+  return /^\/cuenta\/*$/i.test(routePathname(path));
+}
+
 export function isPanelPath(path?: string | null): boolean {
-  return /^\/panel(?:[/?#]|$)/i.test(path ?? '');
+  return /^\/panel(?:\/|$)/i.test(routePathname(path ?? ''));
 }
 
 export function isTenantPanelPath(path: string): boolean {
-  return /^\/panel\/[^/?#]+\/(?:espacios|recaudo)\/?(?:[?#]|$)/i.test(path);
+  return /^\/panel\/[^/]+\/(?:espacios|recaudo)\/*$/i.test(routePathname(path));
 }
 
 export function isActiveManagerMembership(membership: MyEstablishment): boolean {
