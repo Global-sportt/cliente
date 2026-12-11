@@ -250,6 +250,8 @@ describe('RegisterEstablishmentPage', () => {
     expect(originalKey).toBe('establishment-onboarding-v1:cancha-norte');
 
     if (reload) {
+      fireEvent.click(screen.getByRole('link', { name: 'Salir del formulario' }));
+      expect(await screen.findByText('panel general')).toBeTruthy();
       cleanup();
       renderOnboarding(CREATE_ESTABLISHMENT_PATH, { fromAddVenue: true });
       fireEvent.click(await screen.findByRole('button', { name: 'Reintentar el registro' }));
@@ -295,6 +297,9 @@ describe('RegisterEstablishmentPage', () => {
     fillEstablishmentForm();
     fireEvent.click(create);
     await sent;
+    expect(await screen.findByRole('button', { name: 'Enviando…' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Cancelar' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Salir del formulario' })).toBeNull();
     await act(async () => { await login(next.user.email, 'password'); });
     await act(async () => { finishCreation({ status: 201, data: created }); });
 

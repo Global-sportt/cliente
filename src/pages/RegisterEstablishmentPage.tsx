@@ -386,15 +386,13 @@ function RegisterEstablishmentForm() {
           {isSubmitting ? 'Enviando…' : unconfirmedSubmission ? 'Reintentar el registro' : 'Crear establecimiento'}
         </button>
 
-        <p className="register-user-footer">
-          <Link
-            className="text-link"
-            to={fromAddVenue ? '/panel' : '/cuenta'}
-            onClick={() => { if (user) pendingSubmissions.delete(user.id); }}
-          >
-            Cancelar
-          </Link>
-        </p>
+        {!isSubmitting && (
+          <p className="register-user-footer">
+            <Link className="text-link" to={fromAddVenue ? '/panel' : '/cuenta'}>
+              {unconfirmedSubmission ? 'Salir del formulario' : 'Cancelar'}
+            </Link>
+          </p>
+        )}
       </form>
     </RegisterUserLayout>
   );

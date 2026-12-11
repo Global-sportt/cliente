@@ -145,7 +145,7 @@ describe('AuthProvider', () => {
     ));
 
     expect(await screen.findByText('restore-error:sin-usuario')).toBeTruthy();
-    expect(screen.getByRole('button', { name: button })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: button }).disabled).toBe(false);
   });
 
   it('permite cambiar la contraseña con un enlace válido aunque falle el refresh', async () => {
