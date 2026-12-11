@@ -1,4 +1,6 @@
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { PostAuthRedirect } from '../auth/PostAuthRedirect';
+import { SessionRestoreError } from '../auth/SessionRestoreError';
 import { useAuth } from '../auth/AuthProvider';
 import { AuthLayout } from '../components/AuthLayout';
 import { FullPageLoader } from '../components/FullPageLoader';
@@ -40,12 +42,14 @@ export function AuthCallbackPage() {
     );
   }
 
+  if (status === 'restore-error') return <SessionRestoreError />;
+
   if (status === 'loading') {
     return <FullPageLoader label="Entrando con Google…" />;
   }
 
   if (status === 'authenticated') {
-    return <Navigate to="/" replace />;
+    return <PostAuthRedirect />;
   }
 
   return (

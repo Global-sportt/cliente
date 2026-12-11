@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { PAYMENT_REMINDER_MESSAGE_MAX_LEN } from './paymentReminderMessage';
+import { ESTABLISHMENT_SPORT_VALUES } from './establishmentSport';
+import { PROFILE_SEX_VALUES } from './profileSex';
 
 export const emailSchema = z
   .string()
@@ -21,16 +23,75 @@ export const loginSchema = z.object({
     .max(128, 'La contraseña no puede superar 128 caracteres.'),
 });
 
+const namePartSchema = z
+  .string()
+  .trim()
+  .min(1, 'Este campo es obligatorio.')
+  .max(80, 'No puede superar 80 caracteres.');
+
+const nationalIdSchema = z
+  .string()
+  .trim()
+  .transform((value) => value.replace(/\D/g, ''))
+  .refine((value) => /^[0-9]{6,10}$/.test(value), {
+    message: 'Ingresa una cédula de 6 a 10 dígitos.',
+  });
+
+const birthDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Elige una fecha válida.')
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    );
+  }, 'Elige una fecha válida.')
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number);
+    const birth = new Date(Date.UTC(year, month - 1, day));
+    const today = new Date();
+    const todayUtc = Date.UTC(
+      today.getUTCFullYear(),
+      today.getUTCMonth(),
+      today.getUTCDate(),
+    );
+    return birth.getTime() < todayUtc;
+  }, 'La fecha debe ser anterior a hoy.')
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number);
+    const today = new Date();
+    let age = today.getUTCFullYear() - year;
+    const monthDiff = today.getUTCMonth() - (month - 1);
+    const dayDiff = today.getUTCDate() - day;
+    if (monthDiff < 0 || (monthDiff === 0 && dayDiff < 0)) age -= 1;
+    return age >= 13;
+  }, 'Debes tener al menos 13 años.');
+
 export const registerSchema = z
   .object({
-    displayName: z
+    firstName: namePartSchema,
+    lastName: namePartSchema,
+    nationalId: nationalIdSchema,
+    email: emailSchema,
+    residenceAddress: z
       .string()
       .trim()
-      .max(80, 'El nombre no puede superar 80 caracteres.')
-      .optional(),
-    email: emailSchema,
+      .min(1, 'Ingresa la dirección.')
+      .max(300, 'La dirección es demasiado larga.'),
+    residenceCity: z
+      .string()
+      .trim()
+      .min(1, 'Ingresa la ciudad.')
+      .max(120, 'La ciudad es demasiado larga.'),
+    birthDate: birthDateSchema,
+    sex: z.enum(PROFILE_SEX_VALUES, {
+      message: 'Selecciona una opción.',
+    }),
     password: passwordSchema,
-    confirmPassword: z.string().min(1, 'Repite la contraseña.'),
+    confirmPassword: z.string().min(1, 'Confirma la contraseña.'),
   })
   .refine((values) => values.password === values.confirmPassword, {
     path: ['confirmPassword'],
@@ -66,6 +127,57 @@ export const resetPasswordSchema = z
 
 export type LoginValues = z.infer<typeof loginSchema>;
 export type RegisterValues = z.infer<typeof registerSchema>;
+
+const establishmentSlugSchema = z
+  .string()
+  .trim()
+  .min(1, 'Ingresa un identificador para la URL.')
+  .max(80, 'El identificador es demasiado largo.')
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
+    message: 'Solo minúsculas, números y guiones entre palabras.',
+  });
+
+export const createEstablishmentSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'El nombre de la sede es obligatorio.')
+    .max(120, 'El nombre no puede superar 120 caracteres.'),
+  slug: establishmentSlugSchema,
+  address: z
+    .string()
+    .trim()
+    .min(1, 'La dirección es obligatoria.')
+    .max(300, 'La dirección es demasiado larga.'),
+  city: z
+    .string()
+    .trim()
+    .min(1, 'La ciudad es obligatoria.')
+    .max(120, 'La ciudad es demasiado larga.'),
+  contactEmail: emailSchema,
+  contactPhone: z
+    .string()
+    .trim()
+    .min(1, 'El teléfono de contacto es obligatorio.')
+    .max(40, 'El teléfono es demasiado largo.'),
+  sport: z.enum(ESTABLISHMENT_SPORT_VALUES, {
+    message: 'Elige el deporte principal de la sede.',
+  }),
+  transferKey: z
+    .string()
+    .trim()
+    .min(4, 'La llave debe tener al menos 4 caracteres.')
+    .max(120, 'La llave no puede superar 120 caracteres.'),
+  timezone: z.string().trim().max(64).optional(),
+  currency: z
+    .string()
+    .trim()
+    .refine((value) => value === '' || /^[A-Za-z]{3}$/.test(value), {
+      message: 'Usa el código de 3 letras (ej. COP).',
+    }),
+});
+
+export type CreateEstablishmentValues = z.infer<typeof createEstablishmentSchema>;
 export type ForgotPasswordValues = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordValues = z.infer<typeof resetPasswordSchema>;
 

@@ -1,0 +1,23 @@
+query {
+  repository(owner: "Global-sportt", name: "cliente") {
+    pullRequest(number: 17) {
+      headRefOid
+      reviewThreads(first: 50) {
+        nodes {
+          id
+          isResolved
+          path
+          line
+          comments(last: 1) {
+            nodes {
+              author {
+                login
+              }
+              body
+            }
+          }
+        }
+      }
+    }
+  }
+}

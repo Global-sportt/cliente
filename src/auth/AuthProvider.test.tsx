@@ -1,7 +1,14 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LoginPage } from '../pages/LoginPage';
+import { RegisterPage } from '../pages/RegisterPage';
+import { ResetPasswordPage } from '../pages/ResetPasswordPage';
+import { ProtectedRoute } from './ProtectedRoute';
+import { PREVIEW_USER } from './routePreview';
 
 let preview = true;
 
@@ -19,6 +26,8 @@ vi.mock('../api/client', () => ({
   logout: vi.fn(),
   logoutAll: vi.fn(),
   fetchMe: vi.fn(),
+  getAuthProviders: vi.fn().mockResolvedValue({ password: true, google: false }),
+  resetPassword: vi.fn(),
 }));
 
 vi.mock('./routePreview', () => ({
@@ -29,6 +38,13 @@ vi.mock('./routePreview', () => ({
     status: 'active',
     emailVerified: true,
     displayName: 'Vista previa',
+    firstName: 'Vista',
+    lastName: 'previa',
+    nationalId: null,
+    residenceAddress: null,
+    residenceCity: null,
+    birthDate: null,
+    sex: null,
     avatarUrl: null,
     locale: 'es-CO',
     createdAt: new Date(0).toISOString(),
@@ -36,7 +52,7 @@ vi.mock('./routePreview', () => ({
 }));
 
 import { AuthProvider, useAuth } from './AuthProvider';
-import { restoreSession } from '../api/client';
+import { resetPassword, restoreSession } from '../api/client';
 import {
   clearPermissionsCache,
   readPermissionsCache,
@@ -48,11 +64,11 @@ function Status() {
   return <p>{`${status}:${user?.email ?? 'sin-usuario'}`}</p>;
 }
 
-function renderProvider(client = new QueryClient()) {
+function renderProvider(client = new QueryClient(), children: ReactNode = <Status />) {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <Status />
+        {children}
       </AuthProvider>
     </QueryClientProvider>,
   );
@@ -83,6 +99,75 @@ describe('AuthProvider', () => {
     });
   });
 
+  it('permite reintentar la restauración tras fallos y recupera la sesión', async () => {
+    preview = false;
+    const restore = vi.mocked(restoreSession);
+    restore
+      .mockRejectedValueOnce(new Error('Sin conexión'))
+      .mockRejectedValueOnce(new Error('Servicio no disponible'))
+      .mockResolvedValueOnce({
+        accessToken: 'token',
+        tokenType: 'Bearer',
+        expiresIn: 900,
+        accessTokenExpiresAt: '2026-12-11T00:00:00Z',
+        user: { ...PREVIEW_USER, email: 'jugador@example.com' },
+      });
+    renderProvider(undefined, (
+      <MemoryRouter initialEntries={['/cuenta?origen=correo']}>
+        <Routes>
+          <Route element={<ProtectedRoute />}>
+            <Route path="/cuenta" element={<Status />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    ));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('No pudimos restaurar tu sesión');
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+
+    expect(await screen.findByText('authenticated:jugador@example.com')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    { path: '/login', element: <LoginPage />, button: 'Iniciar sesión' },
+    { path: '/registro', element: <RegisterPage />, button: 'Crear usuario' },
+  ])('mantiene disponible $path cuando falla la restauración', async ({ path, element, button }) => {
+    preview = false;
+    vi.mocked(restoreSession).mockRejectedValueOnce(new Error('Sin conexión'));
+    renderProvider(undefined, (
+      <MemoryRouter initialEntries={[path]}>
+        <Status />
+        {element}
+      </MemoryRouter>
+    ));
+
+    expect(await screen.findByText('restore-error:sin-usuario')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: button }).disabled).toBe(false);
+  });
+
+  it('permite cambiar la contraseña con un enlace válido aunque falle el refresh', async () => {
+    preview = false;
+    vi.mocked(restoreSession).mockRejectedValueOnce(new Error('Servicio no disponible'));
+    vi.mocked(resetPassword).mockResolvedValueOnce({ message: 'Contraseña actualizada' });
+    renderProvider(undefined, (
+      <MemoryRouter initialEntries={['/reset-password?token=reset-token']}>
+        <Status />
+        <ResetPasswordPage />
+      </MemoryRouter>
+    ));
+
+    expect(await screen.findByText('restore-error:sin-usuario')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Contraseña nueva'), { target: { value: 'frase-segura-123' } });
+    fireEvent.change(screen.getByLabelText('Repite la contraseña'), { target: { value: 'frase-segura-123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar contraseña' }));
+
+    expect(await screen.findByRole('heading', { name: 'Contraseña actualizada' })).toBeTruthy();
+    expect(resetPassword).toHaveBeenCalledWith('reset-token', 'frase-segura-123');
+  });
+
   it('exige el provider para leer la sesión', () => {
     expect(() => renderHook(() => useAuth())).toThrow(
       'useAuth debe usarse dentro de AuthProvider',
@@ -97,6 +182,7 @@ describe('AuthProvider', () => {
       expiresIn: 3600,
       accessTokenExpiresAt: '2026-12-10T07:00:00.000Z',
       user: {
+        ...PREVIEW_USER,
         id: 'user-1',
         email: 'ana@mock.test',
         status: 'active',

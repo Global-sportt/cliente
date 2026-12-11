@@ -302,12 +302,12 @@ describe('refreshSession y ensureCsrf', () => {
     await expect(refreshSession()).resolves.toBeNull();
   });
 
-  it('rechaza el error no recuperable del refresh', async () => {
+  it('propaga el fallo temporal del refresh', async () => {
     state.httpPost.mockRejectedValue(
       new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Falla' }),
     );
 
-    await expect(refreshSession()).resolves.toBeNull();
+    await expect(refreshSession()).rejects.toMatchObject({ status: 500, code: 'INTERNAL' });
   });
 });
 

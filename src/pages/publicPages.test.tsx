@@ -14,6 +14,9 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: auth.status }) }));
+vi.mock('../auth/useMemberships', () => ({
+  useMemberships: () => ({ memberships: [{ status: 'active', groups: ['player'] }], isLoading: false }),
+}));
 vi.mock('../api/resolveBooking', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/resolveBooking')>();
   return {
@@ -114,6 +117,7 @@ describe('AuthCallbackPage', () => {
   });
 
   it('espera la sesión y redirige al autenticado', async () => {
+    vi.stubEnv('VITE_ROUTES_UNPROTECTED', '0');
     auth.status = 'loading';
     renderPublic(<AuthCallbackPage />, '/auth/callback');
     expect(screen.getByText('Entrando con Google…')).toBeTruthy();

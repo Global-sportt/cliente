@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PublicUser } from '../../api/types';
+import { PREVIEW_USER } from '../../auth/routePreview';
 
 const auth = vi.hoisted(() => ({ user: { id: 'user-1', displayName: 'Ana', email: 'ana@mock.test' } }));
 const master = vi.hoisted(() => ({
@@ -28,6 +29,7 @@ afterEach(cleanup);
 
 const users: PublicUser[] = [
   {
+    ...PREVIEW_USER,
     id: 'user-1',
     email: 'ana@mock.test',
     displayName: 'Ana Pérez',
@@ -38,6 +40,7 @@ const users: PublicUser[] = [
     createdAt: '2026-01-01T00:00:00.000Z',
   },
   {
+    ...PREVIEW_USER,
     id: 'user-2',
     email: 'beto@mock.test',
     displayName: 'Beto Ruiz',

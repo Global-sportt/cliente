@@ -31,8 +31,12 @@ export function OwnerRoute() {
     );
   }
 
-  if (!master.isMaster && (establishmentsError || !canManage)) {
-    return <NoVenues failed={establishmentsError} />;
+  if (!master.isMaster && !establishmentsError && !canManage) {
+    return <NoVenues failed={false} />;
+  }
+
+  if (!master.isMaster && establishmentsError) {
+    return <NoVenues failed />;
   }
 
   return <Outlet />;

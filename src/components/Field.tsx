@@ -1,7 +1,7 @@
 import type { InputHTMLAttributes, ReactNode } from 'react';
 
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
-  label: string;
+  label: ReactNode;
   error?: string;
   hint?: string;
   leading?: ReactNode;
@@ -20,7 +20,8 @@ export function Field({
   hideLabel,
   ...props
 }: FieldProps) {
-  const inputId = id ?? name ?? label.toLowerCase().replace(/\s+/g, '-');
+  const labelText = typeof label === 'string' ? label : name ?? 'field';
+  const inputId = id ?? name ?? labelText.toLowerCase().replace(/\s+/g, '-');
   const describedBy = error
     ? `${inputId}-error`
     : hint

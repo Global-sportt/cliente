@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, request, requestForCurrentSession } from './client';
 
 export type MembershipStatus = 'invited' | 'active' | 'suspended' | 'removed';
 export type EstablishmentStatus = 'pending' | 'active' | 'suspended';
@@ -88,7 +88,45 @@ export const establishmentKeys = {
 };
 
 export function fetchMyEstablishments(): Promise<MyEstablishment[]> {
-  return request<MyEstablishment[]>('/me/establishments');
+  return requestForCurrentSession<MyEstablishment[]>('/me/establishments', {
+    clearSessionOnStatus: [401],
+  });
+}
+
+export interface CreatedEstablishmentDefaultSpace {
+  id: string;
+  name: string;
+  slug: string;
+  sport: string;
+  presentationImageUrl: string;
+}
+
+export interface CreatedEstablishment {
+  id: string;
+  name: string;
+  slug: string;
+  defaultSpace: CreatedEstablishmentDefaultSpace;
+}
+
+export function createMyEstablishment(input: {
+  name: string;
+  slug: string;
+  address: string;
+  city: string;
+  contactEmail: string;
+  contactPhone: string;
+  sport: string;
+  transferKey: string;
+  timezone?: string;
+  currency?: string;
+}): Promise<CreatedEstablishment> {
+  return requestForCurrentSession<CreatedEstablishment>('/me/establishments', {
+    method: 'POST',
+    // La API separa las claves por cuenta. El mismo slug conserva la clave
+    // incluso si el envío se repite desde otra pestaña o tras recargar.
+    headers: { 'Idempotency-Key': `establishment-onboarding-v1:${input.slug}` },
+    data: input,
+  });
 }
 
 export function fetchEstablishment(

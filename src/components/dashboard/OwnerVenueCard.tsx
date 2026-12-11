@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { formatCount } from '../../dashboard/model';
 import type { DashboardVenue } from '../../dashboard/useOwnerDashboard';
@@ -47,20 +46,18 @@ export function OwnerVenueCard({ venue }: { venue: DashboardVenue }) {
 }
 
 export function AddVenueCard() {
-  const descriptionId = useId();
   return (
-    <button
-      type="button"
+    <Link
       className="odash-venue odash-venue-add"
-      disabled
-      aria-describedby={descriptionId}
+      to="/registro/establecimiento"
+      state={{ fromAddVenue: true }}
     >
       <span className="odash-add-circle" aria-hidden="true">
         <PlusGlyph />
       </span>
       <strong>Agregar establecimiento</strong>
-      <small id={descriptionId}>Próximamente</small>
-    </button>
+      <small>Registrar una nueva sede</small>
+    </Link>
   );
 }
 

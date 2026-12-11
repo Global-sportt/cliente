@@ -48,18 +48,24 @@ describe('esquemas de formularios', () => {
   });
 
   it('valida el registro y que las contraseñas coincidan', () => {
-    const valid = registerSchema.safeParse({
-      displayName: '  Ana  ',
+    const registration = {
+      firstName: '  Ana  ',
+      lastName: 'Pérez',
+      nationalId: '1234567890',
       email: 'ana@mock.test',
+      residenceAddress: 'Calle 10',
+      residenceCity: 'Bogotá',
+      birthDate: '1990-05-17',
+      sex: 'femenino',
       password: '123456789012',
       confirmPassword: '123456789012',
-    });
+    };
+    const valid = registerSchema.safeParse(registration);
     expect(valid.success).toBe(true);
-    expect(valid.data?.displayName).toBe('Ana');
+    expect(valid.data?.firstName).toBe('Ana');
 
     const mismatch = registerSchema.safeParse({
-      email: 'ana@mock.test',
-      password: '123456789012',
+      ...registration,
       confirmPassword: 'otra-cosa-123',
     });
     expect(mismatch.success).toBe(false);
@@ -68,13 +74,11 @@ describe('esquemas de formularios', () => {
     expect(
       firstError(
         registerSchema.safeParse({
-          displayName: 'x'.repeat(81),
-          email: 'ana@mock.test',
-          password: '123456789012',
-          confirmPassword: '123456789012',
+          ...registration,
+          firstName: 'x'.repeat(81),
         }),
       ),
-    ).toBe('El nombre no puede superar 80 caracteres.');
+    ).toBe('No puede superar 80 caracteres.');
   });
 
   it('valida el correo de recuperación', () => {

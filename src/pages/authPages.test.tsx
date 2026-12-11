@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
@@ -23,6 +24,9 @@ vi.mock('../auth/AuthProvider', () => ({
     logout: auth.logout,
   }),
 }));
+vi.mock('../auth/useMemberships', () => ({
+  useMemberships: () => ({ memberships: [{ status: 'active', groups: ['player'] }], isLoading: false }),
+}));
 
 vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>();
@@ -39,6 +43,7 @@ vi.mock('../components/GoogleButton', () => ({ GoogleButton: () => null }));
 vi.mock('../components/ProviderDivider', () => ({ ProviderDivider: () => null }));
 
 import { ApiError } from '../api/client';
+import { installTransport } from '../api/testTransport';
 import { ForgotPasswordPage } from './ForgotPasswordPage';
 import { LoginPage } from './LoginPage';
 import { RegisterPage } from './RegisterPage';
@@ -60,6 +65,7 @@ const memoryStorage = {
 afterEach(() => {
   cleanup();
   memoryStore.clear();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -72,20 +78,23 @@ function renderRoute(
   const [pathname, search] = (initialEntry ?? path).split('?');
   const entry = { pathname, search: search ? `?${search}` : '', state };
   render(
-    <MemoryRouter initialEntries={[entry]}>
-      <Routes>
-        <Route path={path} element={element} />
-        <Route path="/" element={<p>inicio de la cuenta</p>} />
-        <Route path="/panel/destino" element={<p>panel destino</p>} />
-        <Route path="/login" element={<p>página de login</p>} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path={path} element={element} />
+          <Route path="/" element={<p>inicio de la cuenta</p>} />
+          <Route path="/panel/est-1/espacios" element={<p>panel destino</p>} />
+          <Route path="/login" element={<p>página de login</p>} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 describe('LoginPage', () => {
   beforeEach(() => {
+    vi.stubEnv('VITE_ROUTES_UNPROTECTED', '0');
     auth.status = 'anonymous';
     auth.login.mockReset();
     auth.login.mockResolvedValue(undefined);
@@ -102,13 +111,14 @@ describe('LoginPage', () => {
   });
 
   it('inicia sesión, recuerda el correo y navega al destino', async () => {
+    auth.login.mockImplementation(async () => { auth.status = 'authenticated'; });
     vi.stubGlobal('localStorage', memoryStorage);
     memoryStorage.setItem('globalsport.email', 'ana@mock.test');
     renderRoute(
       <LoginPage />,
       '/login',
       '/login',
-      { from: '/panel/destino' },
+      { from: '/panel/est-1/espacios' },
     );
 
     const email = screen.getByLabelText('Correo electrónico') as HTMLInputElement;
@@ -168,6 +178,23 @@ describe('LoginPage', () => {
   });
 });
 
+function fillRegistration(password = 'frase-segura-123', confirmPassword = password) {
+  for (const [label, value] of [
+    [/^Nombres/, '  Ana  '],
+    [/^Apellidos/, 'Pérez'],
+    [/^Cédula/, '1234567890'],
+    [/^Correo del usuario/, 'ana@mock.test'],
+    [/^Fecha de nacimiento/, '1990-05-17'],
+    [/^Sexo/, 'femenino'],
+    [/^Dirección de residencia/, 'Calle 10'],
+    [/^Ciudad de residencia/, 'Bogotá'],
+    [/^Contraseña/, password],
+    [/^Confirmar contraseña/, confirmPassword],
+  ] as const) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+}
+
 describe('RegisterPage', () => {
   beforeEach(() => {
     auth.status = 'anonymous';
@@ -177,16 +204,8 @@ describe('RegisterPage', () => {
   it('valida la contraseña y su confirmación', async () => {
     renderRoute(<RegisterPage />, '/registro');
 
-    fireEvent.change(screen.getByLabelText('Correo'), {
-      target: { value: 'ana@mock.test' },
-    });
-    fireEvent.change(screen.getByLabelText('Contraseña'), {
-      target: { value: 'corta' },
-    });
-    fireEvent.change(screen.getByLabelText('Repite la contraseña'), {
-      target: { value: 'otra' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Crear cuenta' }));
+    fillRegistration('corta', 'otra');
+    fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
 
     expect(
       await screen.findByText('La contraseña debe tener al menos 12 caracteres.'),
@@ -201,25 +220,20 @@ describe('RegisterPage', () => {
     });
     renderRoute(<RegisterPage />, '/registro');
 
-    fireEvent.change(screen.getByLabelText('Nombre'), {
-      target: { value: '  Ana Pérez  ' },
-    });
-    fireEvent.change(screen.getByLabelText('Correo'), {
-      target: { value: 'ana@mock.test' },
-    });
-    fireEvent.change(screen.getByLabelText('Contraseña'), {
-      target: { value: 'frase-segura-123' },
-    });
-    fireEvent.change(screen.getByLabelText('Repite la contraseña'), {
-      target: { value: 'frase-segura-123' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Crear cuenta' }));
+    fillRegistration();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
 
-    expect(await screen.findByRole('heading', { name: 'Revisa tu correo' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Revisa el correo del usuario' })).toBeTruthy();
     expect(api.register).toHaveBeenCalledWith({
       email: 'ana@mock.test',
       password: 'frase-segura-123',
-      displayName: 'Ana Pérez',
+      firstName: 'Ana',
+      lastName: 'Pérez',
+      nationalId: '1234567890',
+      residenceAddress: 'Calle 10',
+      residenceCity: 'Bogotá',
+      birthDate: '1990-05-17',
+      sex: 'femenino',
     });
     expect(screen.getByText('ana@mock.test')).toBeTruthy();
     expect(
@@ -237,18 +251,40 @@ describe('RegisterPage', () => {
     );
     renderRoute(<RegisterPage />, '/registro');
 
-    fireEvent.change(screen.getByLabelText('Correo'), {
-      target: { value: 'ana@mock.test' },
-    });
-    fireEvent.change(screen.getByLabelText('Contraseña'), {
-      target: { value: 'frase-segura-123' },
-    });
-    fireEvent.change(screen.getByLabelText('Repite la contraseña'), {
-      target: { value: 'frase-segura-123' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Crear cuenta' }));
+    fillRegistration();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
 
     expect(await screen.findByText('Ese correo ya está registrado')).toBeTruthy();
+  });
+
+  it('envía los datos de registro por HTTP y muestra el error si la solicitud expira', async () => {
+    const client = await vi.importActual<typeof import('../api/client')>('../api/client');
+    api.register.mockImplementation(client.register);
+    const transport = installTransport(() => ({ error: 'timeout' }));
+    try {
+      renderRoute(<RegisterPage />, '/registro');
+      fillRegistration();
+      fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain('La solicitud tardó demasiado. Intenta de nuevo.');
+      expect(transport.requests).toHaveLength(1);
+      const [request] = transport.requests;
+      expect(request).toMatchObject({ method: 'post', url: '/auth/register' });
+      expect(JSON.parse(request.data)).toEqual({
+        email: 'ana@mock.test',
+        password: 'frase-segura-123',
+        firstName: 'Ana',
+        lastName: 'Pérez',
+        nationalId: '1234567890',
+        residenceAddress: 'Calle 10',
+        residenceCity: 'Bogotá',
+        birthDate: '1990-05-17',
+        sex: 'femenino',
+      });
+    } finally {
+      transport.restore();
+    }
   });
 });
 

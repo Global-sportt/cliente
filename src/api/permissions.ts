@@ -1,5 +1,5 @@
 import { rememberPermissions } from './permissionsCache';
-import { ApiError, request } from './client';
+import { ApiError, requestForCurrentSession } from './client';
 import type { MembershipStatus } from './establishments';
 
 /** Alcance con el que la API concede una clave. */
@@ -95,8 +95,9 @@ export async function fetchPermissions(
   establishmentId?: string,
 ): Promise<PermissionsSnapshot> {
   const snapshot = normalize(
-    await request<PermissionsSnapshot>('/auth/me/permissions', {
+    await requestForCurrentSession<PermissionsSnapshot>('/auth/me/permissions', {
       params: establishmentId ? { establishmentId } : undefined,
+      clearSessionOnStatus: [401],
     }),
   );
 

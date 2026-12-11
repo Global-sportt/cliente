@@ -136,7 +136,7 @@ describe('PermissionRoute', () => {
     expect(screen.getByText('contenido permitido')).toBeTruthy();
   });
 
-  it('muestra el cargador de permisos y redirige en 401', () => {
+  it('muestra el cargador de permisos y redirige cuando un 401 termina la sesión', () => {
     perms.current.isLoading = true;
     renderGuard(<PermissionRoute permission="report:read" />);
     expect(screen.getByText('Comprobando tu acceso…')).toBeTruthy();
@@ -148,6 +148,7 @@ describe('PermissionRoute', () => {
       code: 'UNAUTHENTICATED',
       message: 'Sesión vencida',
     });
+    auth.status = 'anonymous';
     renderGuard(<PermissionRoute permission="report:read" />);
     expect(screen.getByText('login desde /panel/est-1/reportes')).toBeTruthy();
   });

@@ -2,7 +2,7 @@ import axios, {
   AxiosError,
   type AxiosRequestConfig,
   type InternalAxiosRequestConfig,
-} from 'axios';
+} from "axios";
 import type {
   AuthProviders,
   AuthSession,
@@ -11,47 +11,57 @@ import type {
   ProblemDetails,
   PublicUser,
   RegisterResult,
-} from './types';
+} from "./types";
 
-const API_BASE = (
-  import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
-).replace(/\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "/api/v1").replace(
+  /\/$/,
+  "",
+);
 
 export const API_BASE_URL = API_BASE;
 
-const CSRF_COOKIE = 'reservas_csrf';
-const CSRF_HEADER = 'X-CSRF-Token';
-const SAFE_METHODS = new Set(['get', 'head', 'options']);
+const CSRF_COOKIE = "reservas_csrf";
+const CSRF_HEADER = "X-CSRF-Token";
+const SAFE_METHODS = new Set(["get", "head", "options"]);
 
 /**
  * Rutas que no deben intentar renovar la sesión: si fallan con 401/403 el
  * problema es la credencial que se está enviando, no un access token vencido.
  */
 const NON_REFRESHABLE_PATHS = [
-  '/auth/login',
-  '/auth/register',
-  '/auth/refresh',
-  '/auth/verify-email',
-  '/auth/password/forgot',
-  '/auth/password/reset',
-  '/auth/csrf',
-  '/auth/providers',
-  '/auth/oauth',
+  "/auth/login",
+  "/auth/register",
+  "/auth/refresh",
+  "/auth/verify-email",
+  "/auth/password/forgot",
+  "/auth/password/reset",
+  "/auth/csrf",
+  "/auth/providers",
+  "/auth/oauth",
 ];
 
-declare module 'axios' {
+declare module "axios" {
   interface AxiosRequestConfig {
     /** Desactiva el reintento automático tras un 401. */
     skipAuthRefresh?: boolean;
     /** Desactiva el reintento automático tras un CSRF inválido. */
     skipCsrfRetry?: boolean;
+    /** Impide enviar, reintentar o entregar el resultado bajo otra sesión. */
+    sessionVersion?: number;
+    /** Respuestas definitivas que invalidan la sesión de esta solicitud. */
+    clearSessionOnStatus?: readonly (401 | 403)[];
     _retry?: boolean;
     _csrfRetried?: boolean;
   }
 }
 
 let accessToken: string | null = null;
-let refreshPromise: Promise<AuthSession | null> | null = null;
+let userId: string | null = null;
+let sessionVersion = 0;
+let pendingRefresh: {
+  version: number;
+  promise: Promise<AuthSession | null>;
+} | null = null;
 let sessionListener: ((session: AuthSession | null) => void) | null = null;
 
 export class ApiError extends Error {
@@ -60,7 +70,7 @@ export class ApiError extends Error {
     readonly problem: ProblemDetails,
   ) {
     super(problem.message);
-    this.name = 'ApiError';
+    this.name = "ApiError";
   }
 
   get code(): string {
@@ -90,18 +100,22 @@ export function setSessionListener(
 }
 
 function applySession(session: AuthSession): void {
+  if (userId !== session.user.id) sessionVersion++;
+  userId = session.user.id;
   accessToken = session.accessToken;
   sessionListener?.(session);
 }
 
 function clearLocalSession(): void {
+  sessionVersion++;
+  userId = null;
   accessToken = null;
   sessionListener?.(null);
 }
 
 export function readCookie(name: string): string | undefined {
   const prefix = `${name}=`;
-  for (const part of document.cookie.split(';')) {
+  for (const part of document.cookie.split(";")) {
     const value = part.trim();
     if (value.startsWith(prefix)) {
       return decodeURIComponent(value.slice(prefix.length));
@@ -113,31 +127,35 @@ export function readCookie(name: string): string | undefined {
 function defaultCode(status: number): string {
   switch (status) {
     case 400:
-      return 'BAD_REQUEST';
+      return "BAD_REQUEST";
     case 401:
-      return 'UNAUTHENTICATED';
+      return "UNAUTHENTICATED";
     case 403:
-      return 'FORBIDDEN';
+      return "FORBIDDEN";
     case 404:
-      return 'NOT_FOUND';
+      return "NOT_FOUND";
     case 409:
-      return 'CONFLICT';
+      return "CONFLICT";
     case 422:
-      return 'UNPROCESSABLE_ENTITY';
+      return "UNPROCESSABLE_ENTITY";
     case 429:
-      return 'RATE_LIMITED';
+      return "RATE_LIMITED";
     default:
-      return 'ERROR';
+      return "ERROR";
   }
 }
 
-function toProblem(data: unknown, status: number, statusText?: string): ProblemDetails {
-  if (data && typeof data === 'object') {
+function toProblem(
+  data: unknown,
+  status: number,
+  statusText?: string,
+): ProblemDetails {
+  if (data && typeof data === "object") {
     const body = data as Partial<ProblemDetails>;
     return {
       status: body.status ?? status,
       code: body.code ?? defaultCode(status),
-      message: body.message ?? 'Ocurrió un error.',
+      message: body.message ?? "Ocurrió un error.",
       details: body.details,
       trace_id: body.trace_id,
     };
@@ -147,7 +165,7 @@ function toProblem(data: unknown, status: number, statusText?: string): ProblemD
     status,
     code: defaultCode(status),
     message:
-      statusText || 'No pudimos completar la solicitud. Intenta de nuevo.',
+      statusText || "No pudimos completar la solicitud. Intenta de nuevo.",
   };
 }
 
@@ -163,21 +181,43 @@ export const http = axios.create({
   baseURL: API_BASE,
   timeout: 30_000,
   withCredentials: true,
-  headers: { Accept: 'application/json' },
+  headers: { Accept: "application/json" },
 });
 
+function assertSameSession(config: AxiosRequestConfig): void {
+  if (
+    config.sessionVersion !== undefined &&
+    config.sessionVersion !== sessionVersion
+  ) {
+    throw new ApiError(401, {
+      status: 401,
+      code: "SESSION_CHANGED",
+      message: "La sesión cambió durante la solicitud.",
+    });
+  }
+}
+
 http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const path = config.url ?? '';
-  const method = (config.method ?? 'get').toLowerCase();
+  assertSameSession(config);
+  const path = config.url ?? "";
+  const method = (config.method ?? "get").toLowerCase();
 
-  config.headers.set('Accept', 'application/json');
+  config.headers.set("Accept", "application/json");
 
-  if (accessToken && !path.startsWith('/auth/login') && !path.startsWith('/auth/refresh')) {
-    config.headers.set('Authorization', `Bearer ${accessToken}`);
+  if (
+    accessToken &&
+    !path.startsWith("/auth/login") &&
+    !path.startsWith("/auth/refresh")
+  ) {
+    config.headers.set("Authorization", `Bearer ${accessToken}`);
   }
 
-  if (config.data !== undefined && config.data !== null && !config.headers.has('Content-Type')) {
-    config.headers.set('Content-Type', 'application/json');
+  if (
+    config.data !== undefined &&
+    config.data !== null &&
+    !config.headers.has("Content-Type")
+  ) {
+    config.headers.set("Content-Type", "application/json");
   }
 
   if (!SAFE_METHODS.has(method)) {
@@ -190,16 +230,23 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 });
 
 http.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    assertSameSession(response.config);
+    return response;
+  },
   async (error: AxiosError) => {
+    if (error instanceof ApiError) throw error;
+    if (error.config) assertSameSession(error.config);
     if (!error.response) {
+      const isTimeout =
+        error.code === "ECONNABORTED" || error.code === "ETIMEDOUT";
+
       throw new ApiError(0, {
         status: 0,
-        code: error.code === 'ECONNABORTED' ? 'TIMEOUT' : 'NETWORK_ERROR',
-        message:
-          error.code === 'ECONNABORTED'
-            ? 'La solicitud tardó demasiado. Intenta de nuevo.'
-            : 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.',
+        code: isTimeout ? "TIMEOUT" : "NETWORK_ERROR",
+        message: isTimeout
+          ? "La solicitud tardó demasiado. Intenta de nuevo."
+          : "No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.",
       });
     }
 
@@ -209,17 +256,12 @@ http.interceptors.response.use(
       response.status,
       response.statusText,
     );
-    const config = error.config as (InternalAxiosRequestConfig & {
-      skipAuthRefresh?: boolean;
-      skipCsrfRetry?: boolean;
-      _retry?: boolean;
-      _csrfRetried?: boolean;
-    }) | undefined;
+    const config = error.config;
 
     if (!config) throw new ApiError(response.status, problem);
 
-    const path = config.url ?? '';
-    const method = (config.method ?? 'get').toLowerCase();
+    const path = config.url ?? "";
+    const method = (config.method ?? "get").toLowerCase();
 
     if (
       response.status === 401 &&
@@ -229,13 +271,11 @@ http.interceptors.response.use(
     ) {
       config._retry = true;
       const session = await refreshSession();
+      assertSameSession(config);
       if (session) return http.request(config);
     }
 
-    if (
-      response.status === 403 &&
-      problem.code === 'ACCOUNT_SUSPENDED'
-    ) {
+    if (response.status === 403 && problem.code === "ACCOUNT_SUSPENDED") {
       // El access token puede seguir vivo, pero la cuenta ya no puede operar.
       clearLocalSession();
       throw new ApiError(response.status, problem);
@@ -243,7 +283,7 @@ http.interceptors.response.use(
 
     if (
       response.status === 403 &&
-      problem.code === 'CSRF_TOKEN_INVALID' &&
+      problem.code === "CSRF_TOKEN_INVALID" &&
       !config._csrfRetried &&
       !config.skipCsrfRetry &&
       !SAFE_METHODS.has(method)
@@ -253,6 +293,13 @@ http.interceptors.response.use(
       return http.request(config);
     }
 
+    if (
+      (response.status === 401 || response.status === 403) &&
+      config.clearSessionOnStatus?.includes(response.status) &&
+      config.sessionVersion === sessionVersion
+    ) {
+      clearLocalSession();
+    }
     throw new ApiError(response.status, problem);
   },
 );
@@ -262,7 +309,7 @@ export async function ensureCsrf(force = false): Promise<string | undefined> {
   if (existing && !force) return existing;
 
   try {
-    const response = await http.get<{ csrfToken?: string }>('/auth/csrf', {
+    const response = await http.get<{ csrfToken?: string }>("/auth/csrf", {
       skipAuthRefresh: true,
       skipCsrfRetry: true,
     });
@@ -289,20 +336,29 @@ export async function request<T>(
   return response.data;
 }
 
-export async function refreshSession(): Promise<AuthSession | null> {
-  if (refreshPromise) return refreshPromise;
+export function requestForCurrentSession<T>(
+  path: string,
+  config: AxiosRequestConfig = {},
+): Promise<T> {
+  return request<T>(path, { ...config, sessionVersion });
+}
 
-  refreshPromise = (async () => {
+export async function refreshSession(): Promise<AuthSession | null> {
+  const version = sessionVersion;
+  if (pendingRefresh?.version === version) return pendingRefresh.promise;
+
+  const promise = (async () => {
     try {
       const csrf = await ensureCsrf();
 
       const attempt = () =>
         http.post<AuthSession>(
-          '/auth/refresh',
+          "/auth/refresh",
           {},
           {
             skipAuthRefresh: true,
             skipCsrfRetry: true,
+            sessionVersion: version,
             headers: csrf ? { [CSRF_HEADER]: csrf } : undefined,
           },
         );
@@ -314,15 +370,16 @@ export async function refreshSession(): Promise<AuthSession | null> {
         if (
           error instanceof ApiError &&
           error.status === 403 &&
-          error.code === 'CSRF_TOKEN_INVALID'
+          error.code === "CSRF_TOKEN_INVALID"
         ) {
           const freshCsrf = await ensureCsrf(true);
           response = await http.post<AuthSession>(
-            '/auth/refresh',
+            "/auth/refresh",
             {},
             {
               skipAuthRefresh: true,
               skipCsrfRetry: true,
+              sessionVersion: version,
               headers: freshCsrf ? { [CSRF_HEADER]: freshCsrf } : undefined,
             },
           );
@@ -331,19 +388,27 @@ export async function refreshSession(): Promise<AuthSession | null> {
         }
       }
 
+      if (version !== sessionVersion) return null;
       applySession(response.data);
       return response.data;
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      if (version !== sessionVersion) return null;
+
+      if (
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 403)
+      ) {
         clearLocalSession();
+        return null;
       }
-      return null;
+      throw error;
     }
   })().finally(() => {
-    refreshPromise = null;
+    if (pendingRefresh?.promise === promise) pendingRefresh = null;
   });
 
-  return refreshPromise;
+  pendingRefresh = { version, promise };
+  return promise;
 }
 
 export async function restoreSession(): Promise<AuthSession | null> {
@@ -355,8 +420,8 @@ export async function login(
   email: string,
   password: string,
 ): Promise<AuthSession> {
-  const session = await request<AuthSession>('/auth/login', {
-    method: 'POST',
+  const session = await request<AuthSession>("/auth/login", {
+    method: "POST",
     data: { email, password },
   });
   applySession(session);
@@ -366,24 +431,30 @@ export async function login(
 export function register(input: {
   email: string;
   password: string;
-  displayName?: string;
+  firstName: string;
+  lastName: string;
+  nationalId: string;
+  residenceAddress: string;
+  residenceCity: string;
+  birthDate: string;
+  sex: string;
 }): Promise<RegisterResult> {
-  return request<RegisterResult>('/auth/register', {
-    method: 'POST',
+  return request<RegisterResult>("/auth/register", {
+    method: "POST",
     data: input,
   });
 }
 
 export function verifyEmail(token: string): Promise<MessageResult> {
-  return request<MessageResult>('/auth/verify-email', {
-    method: 'POST',
+  return request<MessageResult>("/auth/verify-email", {
+    method: "POST",
     data: { token },
   });
 }
 
 export function forgotPassword(email: string): Promise<ForgotPasswordResult> {
-  return request<ForgotPasswordResult>('/auth/password/forgot', {
-    method: 'POST',
+  return request<ForgotPasswordResult>("/auth/password/forgot", {
+    method: "POST",
     data: { email },
   });
 }
@@ -392,34 +463,34 @@ export function resetPassword(
   token: string,
   password: string,
 ): Promise<MessageResult> {
-  return request<MessageResult>('/auth/password/reset', {
-    method: 'POST',
+  return request<MessageResult>("/auth/password/reset", {
+    method: "POST",
     data: { token, password },
   });
 }
 
 export function fetchMe(): Promise<PublicUser> {
-  return request<PublicUser>('/auth/me');
+  return request<PublicUser>("/auth/me");
 }
 
 export function changePassword(input: {
   currentPassword: string;
   newPassword: string;
 }): Promise<MessageResult> {
-  return request<MessageResult>('/auth/password/change', {
-    method: 'POST',
+  return request<MessageResult>("/auth/password/change", {
+    method: "POST",
     data: input,
   });
 }
 
 export function getAuthProviders(): Promise<AuthProviders> {
-  return request<AuthProviders>('/auth/providers', { skipAuthRefresh: true });
+  return request<AuthProviders>("/auth/providers", { skipAuthRefresh: true });
 }
 
 export async function logout(): Promise<void> {
   try {
-    await request<void>('/auth/logout', {
-      method: 'POST',
+    await request<void>("/auth/logout", {
+      method: "POST",
       data: {},
       skipAuthRefresh: true,
     });
@@ -430,8 +501,8 @@ export async function logout(): Promise<void> {
 
 export async function logoutAll(): Promise<MessageResult> {
   try {
-    return await request<MessageResult>('/auth/logout-all', {
-      method: 'POST',
+    return await request<MessageResult>("/auth/logout-all", {
+      method: "POST",
       data: {},
     });
   } finally {
@@ -440,7 +511,7 @@ export async function logoutAll(): Promise<MessageResult> {
 }
 
 export function startGoogleOAuth(): void {
-  const returnTo = encodeURIComponent('/auth/callback');
+  const returnTo = encodeURIComponent("/auth/callback");
   window.location.assign(
     `${API_BASE}/auth/oauth/google/start?return_to=${returnTo}`,
   );

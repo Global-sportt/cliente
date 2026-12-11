@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -20,7 +21,7 @@ import { clearPermissionsCache } from '../api/permissionsCache';
 import type { AuthSession, PublicUser } from '../api/types';
 import { PREVIEW_USER, routesPreviewOpen } from './routePreview';
 
-export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
+export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'restore-error';
 
 interface AuthContextValue {
   status: AuthStatus;
@@ -29,6 +30,7 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
   refreshUser: () => Promise<PublicUser>;
+  retryRestore: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -36,36 +38,45 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<PublicUser | null>(null);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const currentUserId = useRef<string | null>(null);
   const queryClient = useQueryClient();
 
   useEffect(() => {
     const removeListener = setSessionListener((session) => {
-      if (!session) {
+      if (!session || (currentUserId.current && currentUserId.current !== session.user.id)) {
         clearPermissionsCache();
         queryClient.clear();
       }
+      currentUserId.current = session?.user.id ?? null;
       setUser(session?.user ?? null);
       setStatus(session ? 'authenticated' : 'anonymous');
     });
 
     let cancelled = false;
     void (async () => {
-      const session = await restoreSession();
-      if (cancelled) return;
-      if (!session && routesPreviewOpen()) {
-        setUser(PREVIEW_USER);
-        setStatus('authenticated');
-        return;
+      try {
+        const session = await restoreSession();
+        if (cancelled || (!session && currentUserId.current)) return;
+        if (!session && routesPreviewOpen()) {
+          setUser(PREVIEW_USER);
+          setStatus('authenticated');
+          return;
+        }
+        setUser(session?.user ?? null);
+        setStatus(session ? 'authenticated' : 'anonymous');
+      } catch {
+        if (!cancelled) {
+          setStatus((current) => current === 'loading' ? 'restore-error' : current);
+        }
       }
-      setUser(session?.user ?? null);
-      setStatus(session ? 'authenticated' : 'anonymous');
     })();
 
     return () => {
       cancelled = true;
       removeListener();
     };
-  }, []);
+  }, [queryClient, restoreAttempt]);
 
   const login = useCallback(async (email: string, password: string) => {
     const session = await apiLogin(email, password);
@@ -104,9 +115,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return me;
   }, []);
 
+  const retryRestore = useCallback(() => {
+    setStatus('loading');
+    setRestoreAttempt((attempt) => attempt + 1);
+  }, []);
+
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, login, logout, logoutAll, refreshUser }),
-    [status, user, login, logout, logoutAll, refreshUser],
+    () => ({ status, user, login, logout, logoutAll, refreshUser, retryRestore }),
+    [status, user, login, logout, logoutAll, refreshUser, retryRestore],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
