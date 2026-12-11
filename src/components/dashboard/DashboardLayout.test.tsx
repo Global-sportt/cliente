@@ -1,0 +1,159 @@
+/** @vitest-environment jsdom */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const auth = vi.hoisted(() => ({
+  user: { displayName: 'Ana Pérez', email: 'ana@mock.test' },
+  logout: vi.fn(),
+}));
+const owner = vi.hoisted(() => ({
+  owner: true,
+  staff: false,
+  venues: [{ id: 'est-1', name: 'Sede Norte' }],
+}));
+const master = vi.hoisted(() => ({ isMaster: false }));
+const perms = vi.hoisted(() => ({
+  allowed: new Set<string>(),
+  calls: [] as Array<{ code: string; scope?: string }>,
+}));
+
+vi.mock('../../auth/AuthProvider', () => ({
+  useAuth: () => ({ user: auth.user, logout: auth.logout }),
+}));
+vi.mock('../../dashboard/useMasterAccess', () => ({ useMasterAccess: () => master }));
+vi.mock('../../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner }));
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({
+    requirePermission: (code: string, options?: { scope?: string }) => {
+      perms.calls.push({ code, scope: options?.scope });
+      return perms.allowed.has(code);
+    },
+  }),
+}));
+vi.mock('../../auth/routePreview', () => ({ routesPreviewOpen: () => false }));
+
+import { DashboardLayout } from './DashboardLayout';
+
+afterEach(cleanup);
+
+function setViewport(matches: boolean) {
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia;
+}
+
+function renderLayout() {
+  return render(
+    <MemoryRouter initialEntries={['/panel']}>
+      <Routes>
+        <Route path="/panel" element={<DashboardLayout />}>
+          <Route index element={<p>contenido del panel</p>} />
+        </Route>
+        <Route path="/login" element={<p>página de login</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('DashboardLayout', () => {
+  beforeEach(() => {
+    auth.logout.mockReset();
+    auth.logout.mockResolvedValue(undefined);
+    auth.user = { displayName: 'Ana Pérez', email: 'ana@mock.test' };
+    owner.owner = true;
+    owner.staff = false;
+    master.isMaster = false;
+    perms.allowed = new Set(['report:read']);
+    perms.calls = [];
+    setViewport(false);
+  });
+
+  it('muestra Recaudo solo con report:read de alcance tenant', () => {
+    const first = renderLayout();
+
+    const link = screen.getByRole('link', { name: /Recaudo/ });
+    expect(link.getAttribute('href')).toBe('/panel/est-1/recaudo');
+    expect(perms.calls).toContainEqual({ code: 'report:read', scope: 'tenant' });
+
+    first.unmount();
+
+    perms.allowed = new Set();
+    renderLayout();
+
+    expect(screen.queryByRole('link', { name: /Recaudo/ })).toBeNull();
+  });
+
+  it('pinta la navegación, el usuario y el contenido de la ruta', () => {
+    renderLayout();
+
+    expect(screen.getByText('contenido del panel')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Bienvenido, Propietario' })).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: 'Panel del propietario' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Reservas/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Calendario/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Ana Pérez/ })).toBeTruthy();
+    expect(screen.getByText('AP')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Contraseñas/ })).toBeNull();
+  });
+
+  it('abre el menú de usuario y lo cierra al hacer clic fuera', () => {
+    renderLayout();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ana Pérez/ }));
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Configuración' })).toBeTruthy();
+
+    fireEvent.mouseDown(document.body);
+
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('muestra Contraseñas solo para el administrador maestro', () => {
+    master.isMaster = true;
+    renderLayout();
+
+    expect(screen.getByRole('link', { name: /Contraseñas/ })).toBeTruthy();
+  });
+
+  it('etiqueta al equipo cuando no es propietario', () => {
+    owner.owner = false;
+    owner.staff = true;
+    renderLayout();
+
+    expect(screen.getByRole('heading', { name: 'Bienvenido, Equipo' })).toBeTruthy();
+  });
+
+  it('cierra la sesión y navega al login', async () => {
+    renderLayout();
+
+    fireEvent.click(screen.getByRole('button', { name: /Cerrar sesión/ }));
+
+    await waitFor(() => expect(auth.logout).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('página de login')).toBeTruthy();
+  });
+
+  it('en móvil abre y cierra el menú lateral', () => {
+    setViewport(true);
+    renderLayout();
+
+    const toggle = screen.getByRole('button', { name: 'Abrir menú' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(toggle);
+
+    expect(screen.getByRole('button', { name: 'Cerrar menú' })).toBeTruthy();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar menú' }));
+
+    expect(screen.queryByRole('button', { name: 'Cerrar menú' })).toBeNull();
+  });
+});

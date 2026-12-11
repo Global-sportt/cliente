@@ -114,7 +114,7 @@ export function NoticiasPage() {
     });
     document
       .getElementById('news-form')
-      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
 
   const reset = () => {

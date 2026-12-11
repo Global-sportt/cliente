@@ -268,8 +268,17 @@ export function ReportsPage() {
             Cargando movimientos del recaudo…
           </p>
         )}
-        {ledgerMovementsError && (
-          <p className="dash-empty">{apiMessage(ledgerMovementsQuery.error)}</p>
+        {ledgerMovementsError && movementsView === null && (
+          <div className="dash-empty">
+            <p>{apiMessage(ledgerMovementsQuery.error)}</p>
+            <button
+              type="button"
+              className="button button-ghost"
+              onClick={() => void ledgerMovementsQuery.refetch()}
+            >
+              Reintentar
+            </button>
+          </div>
         )}
         <div className="dash-export-actions">
           <button
@@ -389,6 +398,8 @@ export function ReportsPage() {
         referencesReady={
           canViewRecaudo ? !ledgerMovementsBusy && exportReady : exportReady
         }
+        error={ledgerMovementsError ? apiMessage(ledgerMovementsQuery.error) : null}
+        onRetry={() => void ledgerMovementsQuery.refetch()}
         exporting={exporting}
         onClose={() => setMovementsView(null)}
         onExport={(rows, date) => void exportRows(rows, date)}
@@ -403,6 +414,8 @@ function MovementsDialog({
   initialDate,
   closeTotalMinor,
   referencesReady,
+  error,
+  onRetry,
   exporting,
   onClose,
   onExport,
@@ -412,6 +425,8 @@ function MovementsDialog({
   initialDate: string;
   closeTotalMinor: string | null;
   referencesReady: boolean;
+  error: string | null;
+  onRetry: () => void;
   exporting: boolean;
   onClose: () => void;
   onExport: (rows: readonly MovementRow[], date: string) => void;
@@ -508,12 +523,22 @@ function MovementsDialog({
               cierre.
             </p>
           )}
+          {error && (
+            <div className="dash-empty" role="alert">
+              <p>{error}</p>
+              <button type="button" className="button button-ghost" onClick={onRetry}>
+                Reintentar
+              </button>
+            </div>
+          )}
           {filtered.length === 0 ? (
-            <p className="dash-empty">
-              {!referencesReady
-                ? 'Cargando movimientos del recaudo…'
-                : 'No hay movimientos con esos filtros.'}
-            </p>
+            error ? null : (
+              <p className="dash-empty">
+                {!referencesReady
+                  ? 'Cargando movimientos del recaudo…'
+                  : 'No hay movimientos con esos filtros.'}
+              </p>
+            )
           ) : (
             <div className="content-table-wrap movements-table">
               <table className="content-table">
