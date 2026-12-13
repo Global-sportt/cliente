@@ -13,6 +13,7 @@ const NAV = [
   { to: '/panel/establecimientos', label: 'Mis Establecimientos', icon: 'store' },
   { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
   { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
+  { to: '/panel/chat', label: 'Mensajes', icon: 'chat' },
   { to: '/panel/notificaciones', label: 'Notificaciones', icon: 'bell' },
   { to: '/panel/noticias', label: 'Noticias', icon: 'news' },
   { to: '/panel/promociones', label: 'Promociones', icon: 'tag' },
@@ -44,6 +45,9 @@ export function DashboardLayout() {
     establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
       ? `/panel/${establishmentId}/recaudo`
       : null;
+  const chatAllowed =
+    Boolean(establishmentId) &&
+    permissions.requirePermission('chat:read', { scope: 'tenant' });
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -113,7 +117,7 @@ export function DashboardLayout() {
           <img src={logo} alt="" />
         </NavLink>
         <nav className="dash-nav" aria-label="Panel del propietario">
-          {NAV.map((item) => (
+          {NAV.filter((item) => item.to !== '/panel/chat' || chatAllowed).map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -292,6 +296,14 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <circle cx="8" cy="14" r="3.2" />
         <path d="M11 14h9l-2 2M16 14l2-2" />
+      </svg>
+    );
+  }
+  if (name === 'chat') {
+    return (
+      <svg {...common}>
+        <path d="M4 5.5h16v10H9l-4 3v-3H4Z" />
+        <path d="M8 9h8M8 12.5h5" />
       </svg>
     );
   }
