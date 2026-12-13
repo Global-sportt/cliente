@@ -198,3 +198,31 @@ Campos: `code` (único por sede), `discountType`, `discountValue`, `expiresAt`, 
 2. Implementar en la API: `city`, noticias, promociones, códigos con canjes transaccionales y entrega por correo; push cuando exista proveedor.
 3. Reemplazar `ownerContentStore` por los módulos HTTP (la firma de `useOwnerContent` ya está separada para ese cambio).
 4. Construir el feed público del jugador cuando exista la superficie (web/app).
+
+## 10. Actualización: promociones y códigos contra la API
+
+Fecha: 13 de diciembre de 2026 · rama `feature/cu-reservas`.
+
+`/panel/promociones` y `/panel/codigos` dejaron de usar `ownerContentStore` y
+consumen `src/modules/discounts` de `api-cu-reservas`:
+
+| Vista | Endpoints | Permiso |
+| --- | --- | --- |
+| Promociones | `GET/POST /establishments/:id/promotions`, `PATCH .../:promotionId` | `price:read`, `price:manage` |
+| Códigos | `GET/POST /establishments/:id/discount-codes`, `POST .../:id/deactivate` | `price:read`, `price:manage` |
+
+- El código de descuento es opcional al crear y editar; solo se ofrecen los que
+  no usa otra promoción. El detalle funciona sin códigos.
+- La vigencia se escribe como fecha local de la sede y se envía como instante
+  ISO (`dayStartIso`/`dayEndIso`), igual que espera el DTO.
+- Los errores de la API se mapean al campo (`VALIDATION_ERROR`,
+  `PROMOTION_NAME_EXISTS`, `DISCOUNT_CODE_EXISTS`) y el formulario conserva lo
+  escrito para corregir sin reescribirlo.
+- Noticias y los KPI de promociones/códigos del inicio siguen leyendo el store
+  local: la API no expone noticias y el tablero aún no suma los endpoints
+  nuevos por sede.
+
+Brechas de contrato que quedan del lado de la API: no hay valor fijo ni cupo
+máximo de reclamos (el código es de un solo uso), no hay asociación a un
+cliente, no hay borrado de promociones y la imagen/categoría de la promoción no
+existe en el modelo.

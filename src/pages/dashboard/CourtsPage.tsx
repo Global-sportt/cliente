@@ -1,8 +1,17 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { CourtForm } from '../../components/dashboard/CourtForm';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
 
 export function CourtsPage() {
   const { courts, courtsStatus, venue, venues } = useOwnerCourts();
+  const [creating, setCreating] = useState(false);
+  const [targetVenueId, setTargetVenueId] = useState('');
+
+  const openCreate = () => {
+    setTargetVenueId((current) => current || venue?.id || venues[0]?.id || '');
+    setCreating(true);
+  };
 
   return (
     <section className="dash-page">
@@ -11,11 +20,22 @@ export function CourtsPage() {
           <h2>Mis Canchas</h2>
           <p>Estado y acceso de cada espacio deportivo.</p>
         </div>
-        {venue && (
-          <Link className="dash-lime dash-lime-compact" to={`/panel/${venue.id}/espacios`}>
-            Gestionar espacios
-          </Link>
-        )}
+        <div className="dash-page-actions">
+          {venues.length > 0 && (
+            <button
+              type="button"
+              className="dash-lime dash-lime-compact"
+              onClick={openCreate}
+            >
+              Nueva cancha
+            </button>
+          )}
+          {venue && (
+            <Link className="dash-lime dash-lime-compact" to={`/panel/${venue.id}/espacios`}>
+              Gestionar espacios
+            </Link>
+          )}
+        </div>
       </header>
       {venues.length > 1 && (
         <ul className="dash-venue-list">
@@ -56,6 +76,35 @@ export function CourtsPage() {
           );
         })}
       </div>
+      {creating && targetVenueId && (
+        <div className="dash-modal" role="dialog" aria-label="Nueva cancha">
+          <div className="dash-modal-card court-modal-card">
+            {venues.length > 1 && (
+              <label className="dash-field">
+                Sede
+                <select
+                  value={targetVenueId}
+                  onChange={(event) => setTargetVenueId(event.target.value)}
+                >
+                  {venues.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <CourtForm
+              key={targetVenueId}
+              establishmentId={targetVenueId}
+              currency="COP"
+              space={null}
+              onClose={() => setCreating(false)}
+              onSaved={() => setCreating(false)}
+            />
+          </div>
+        </div>
+      )}
     </section>
   );
 }

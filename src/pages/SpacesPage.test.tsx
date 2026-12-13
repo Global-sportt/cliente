@@ -12,6 +12,8 @@ const api = vi.hoisted(() => ({
   fetchSpaceAvailability: vi.fn(),
   createSpace: vi.fn(),
   updateSpace: vi.fn(),
+  replaceOperatingHours: vi.fn(),
+  fetchOperatingHours: vi.fn(),
 }));
 
 vi.mock('../api/establishments', async (importOriginal) => {
@@ -24,6 +26,8 @@ vi.mock('../api/establishments', async (importOriginal) => {
     fetchSpaceAvailability: api.fetchSpaceAvailability,
     createSpace: api.createSpace,
     updateSpace: api.updateSpace,
+    replaceOperatingHours: api.replaceOperatingHours,
+    fetchOperatingHours: api.fetchOperatingHours,
   };
 });
 
@@ -45,6 +49,7 @@ const space1: SpaceSummary = {
   bufferMinutes: 10,
   basePriceMinor: '4500000',
   status: 'active',
+  presentationImageUrl: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
   operatingHours: [],
@@ -119,6 +124,7 @@ describe('SpacesPage', () => {
       (_id: string, spaceId: string, input: Partial<SpaceSummary>) =>
         Promise.resolve({ ...space1, ...input, id: spaceId }),
     );
+    api.replaceOperatingHours.mockResolvedValue([]);
   });
 
   it('lista las canchas y muestra las franjas libres de la primera', async () => {

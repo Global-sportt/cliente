@@ -307,6 +307,52 @@ describe('ReservationsPage', () => {
     expect(await screen.findByText('La reserva fue agendada correctamente.')).toBeTruthy();
   });
 
+  it('envía el código de descuento cuando hay una sola franja', async () => {
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.change(screen.getByLabelText(/Código de descuento/), {
+      target: { value: ' VERANO10 ' },
+    });
+    pickSlot();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
+    const [, input] = api.createTenantBooking.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(input.discountCode).toBe('VERANO10');
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText(/Código de descuento/) as HTMLInputElement).value,
+      ).toBe(''),
+    );
+  });
+
+  it('exige una sola franja cuando se usa un código de descuento', async () => {
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.change(screen.getByLabelText(/Código de descuento/), {
+      target: { value: 'VERANO10' },
+    });
+    const container = document.querySelector('.dash-slots') as HTMLElement;
+    const slotButtons = within(container).getAllByRole('button');
+    fireEvent.click(slotButtons[0]);
+    fireEvent.click(slotButtons[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    expect(
+      await screen.findByText('El código se consume una sola vez: selecciona una franja.'),
+    ).toBeTruthy();
+    expect(api.createTenantBooking).not.toHaveBeenCalled();
+  });
+
   it('avisa cuando faltan cancha, jugador o franja', async () => {
     renderPage();
 

@@ -496,6 +496,26 @@ export function setPromotionStatus(id: string, status: ContentStatus): void {
   updatePromotion(id, { status });
 }
 
+/**
+ * Asocia (o desasocia con `null`) un código a una promoción de su misma sede.
+ * La reserva sigue aplicando el código por su valor, no por la promoción.
+ */
+export function setPromoCodePromotion(
+  establishmentId: string,
+  codeId: string,
+  promotionId: string | null,
+): void {
+  load();
+  commit({
+    ...state,
+    codes: state.codes.map((item) =>
+      item.id === codeId && item.establishmentId === establishmentId
+        ? { ...item, promotionId }
+        : item,
+    ),
+  });
+}
+
 export interface PromoCodeInput extends Omit<PromoCodeDraft, 'discountValue' | 'maxRedemptions'> {
   establishmentId: string;
   discountValue: number;

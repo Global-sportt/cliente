@@ -68,6 +68,7 @@ export function ReservationsPage() {
   const [playerDraft, setPlayerDraft] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [discountCode, setDiscountCode] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
   const [createdCardBookings, setCreatedCardBookings] = useState<Booking[]>([]);
   const [createdCardPlayerEmail, setCreatedCardPlayerEmail] = useState<string | null>(null);
@@ -244,7 +245,11 @@ export function ReservationsPage() {
   const customers = data.customers.data ?? [];
 
   const create = useMutation({
-    mutationFn: async (slots: AvailabilitySlot[]) => {
+    mutationFn: async (input: {
+      slots: AvailabilitySlot[];
+      discountCode: string;
+    }) => {
+      const { slots, discountCode: code } = input;
       const playerId =
         resolvePlayer(playerDraft, customerId, customers) ??
         (paymentFlowMockEnabled() ? MOCK_PLAYER_ID : null);
@@ -296,6 +301,9 @@ export function ReservationsPage() {
             paymentMethod,
             startsAt: slot.startsAt,
             endsAt: slot.endsAt,
+            // El código lo valida y consume el servidor dentro de la tx de
+            // esta reserva; por eso solo se envía cuando hay una franja.
+            ...(code ? { discountCode: code } : {}),
           },
           crypto.randomUUID(),
         );
@@ -347,6 +355,9 @@ export function ReservationsPage() {
               : `${result.count} reservas agendadas correctamente.`,
       });
       setChosen([]);
+      // El código queda consumido por el servidor: no se reutiliza en la
+      // siguiente reserva del formulario.
+      setDiscountCode('');
     },
     onSettled: async () => {
       if (!data.establishmentId) return;
@@ -511,7 +522,15 @@ export function ReservationsPage() {
         return;
       }
     }
-    create.mutate(slots);
+    const code = discountCode.trim();
+    if (code && slots.length > 1) {
+      toast.error({
+        title: 'Un código por reserva',
+        message: 'El código se consume una sola vez: selecciona una franja.',
+      });
+      return;
+    }
+    create.mutate({ slots, discountCode: code });
   }
 
   return (
@@ -652,6 +671,20 @@ export function ReservationsPage() {
             />
           </label>
           <ReservationPaymentMethods value={paymentMethod} onChange={setPaymentMethod} />
+          <label className="dash-field">
+            Código de descuento (opcional)
+            <input
+              value={discountCode}
+              onChange={(event) => setDiscountCode(event.target.value)}
+              placeholder="VERANO10"
+              autoComplete="off"
+              maxLength={32}
+            />
+            <span className="field-hint">
+              Solo con una franja seleccionada; el servidor valida vigencia y
+              aplica el porcentaje.
+            </span>
+          </label>
           <div className="dash-slots">
             {!courtId || !date ? <p className="dash-empty">Selecciona cancha y fecha para ver franjas.</p> : null}
             {availability.isPending && courtId && date && <p className="dash-empty">Cargando disponibilidad…</p>}

@@ -79,6 +79,59 @@ describe('OwnerEventDialog', () => {
     expect(document.activeElement).toBe(screen.getByLabelText(/Fin/));
   });
 
+  it('acepta un inicio y fin propios y muestra la duración', async () => {
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/Título/), {
+      target: { value: 'Clínica de saque' },
+    });
+    fireEvent.change(screen.getByLabelText(/Inicio/), {
+      target: { value: '08:15' },
+    });
+    fireEvent.change(screen.getByLabelText(/Fin/), {
+      target: { value: '09:45' },
+    });
+
+    // La duración se calcula antes de guardar: 90 minutos son 1 h 30 min.
+    expect(screen.getByRole('status').textContent).toBe('Duración: 1 h 30 min.');
+
+    fireEvent.submit(document.querySelector('form.event-form')!);
+
+    await waitFor(() => expect(listEvents('est-1')).toHaveLength(1));
+    expect(listEvents('est-1')[0]).toMatchObject({
+      title: 'Clínica de saque',
+      startsAt: '08:15',
+      endsAt: '09:45',
+    });
+  });
+
+  it('avisa cuando el fin no es posterior al inicio y no crea el evento', async () => {
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/Título/), {
+      target: { value: 'Bloqueo inválido' },
+    });
+    fireEvent.change(screen.getByLabelText(/Inicio/), {
+      target: { value: '10:00' },
+    });
+    fireEvent.change(screen.getByLabelText(/Fin/), {
+      target: { value: '09:00' },
+    });
+
+    expect(screen.getByRole('status').textContent).toBe(
+      'La hora de fin debe ser posterior al inicio.',
+    );
+
+    fireEvent.submit(document.querySelector('form.event-form')!);
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(
+        'La hora de fin debe ser posterior al inicio.',
+      ),
+    );
+    expect(listEvents('est-1')).toHaveLength(0);
+  });
+
   it('permite un horario contiguo sin solaparse', async () => {
     renderDialog([EXISTING]);
 
