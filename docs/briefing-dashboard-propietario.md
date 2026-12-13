@@ -61,19 +61,24 @@ Las cuatro vistas están en el menú lateral y respetan el layout del panel. Ade
 
 ## 3. Qué está mockeado (y por qué)
 
-Todo el contenido de noticias, promociones y códigos vive en `src/mocks/ownerContentStore.ts` y se persiste en `localStorage` bajo `globalsport.owner-content.v1`. Se siembra una sola vez por sede con datos de demostración (5 noticias, 5 promociones, 5 códigos).
+El contenido del panel ya no vive en `localStorage`: noticias, promociones y
+códigos se leen y escriben contra la API (`src/api/news.ts`,
+`src/api/discounts.ts`), con la sede activa como ámbito. `src/mocks/ownerContentStore.ts`
+quedó solo como semilla de demo sin consumidores en las pantallas.
 
 | Mock | Detalle | Qué haría falta |
 | --- | --- | --- |
-| Persistencia | Solo en este navegador; no se comparte entre usuarios ni equipos | Tablas y endpoints en la API |
 | Ciudad | Fija en `Barranquilla` (`MOCK_CITY`) | `establishment.city` + ciudad del jugador |
 | Clientes | Tres clientes demo para el código atado | `GET /establishments/:id/customers` real |
 | Entrega del código | Se marca `deliveredAt`, pero **no se envía correo ni push** | `MailerService` + proveedor push |
-| Reglas de canje | Se aplican en el store local (`redeemPromoCode`) | Validación transaccional en el servidor |
+| Reglas de canje | Las valida la API; el cliente solo muestra el 4xx | Nada: la API es la autoridad |
 | Imágenes | Se reducen en el navegador y se guardan como data URL | Subida a S3/presigned o URL externa |
-| Promociones/códigos del KPI | Se cuentan del store mock por sede | Endpoints de listado reales |
+| KPIs de promociones/códigos | Se cuentan del listado real de la sede | Nada: `GET /establishments/:id/{promotions,discount-codes}` |
 
-Para reiniciar la demo: borrar la clave `globalsport.owner-content.v1` del `localStorage`.
+Los borradores de contenido (promoción, código, noticia) viven en memoria y
+pertenecen a la sede donde se escribieron: al cambiar de sede se descartan, y
+una respuesta tardía de la sede anterior invalida su listado sin tocar el
+borrador de la nueva.
 
 ## 4. Reglas del código: dónde deben vivir
 
