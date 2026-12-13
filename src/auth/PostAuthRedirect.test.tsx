@@ -236,6 +236,19 @@ describe('PostAuthRedirect', () => {
       expect(screen.queryByRole('button', { name: 'Crear sede' })).toBeNull();
     },
   );
+
+  it.each(['//evil.test/panel', '/..//evil.test', '/\\evil.test/panel'])(
+    'no sigue el destino externo %s que llega en el estado de navegación',
+    async (from) => {
+      // El callback de Google pasa `from` por la URL: una ruta que el navegador
+      // resuelve contra otro host no puede ser el destino del login. Con
+      // membresías activas el destino por defecto es el panel.
+      respond(() => ({ status: 200, data: [owner] }));
+      renderOnboarding('/login', { from });
+
+      expect(await screen.findByText('panel general')).toBeTruthy();
+    },
+  );
 });
 
 describe('CreateEstablishmentPage', () => {

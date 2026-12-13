@@ -2,6 +2,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { PostAuthRedirect } from '../auth/PostAuthRedirect';
 import { SessionRestoreError } from '../auth/SessionRestoreError';
 import { useAuth } from '../auth/AuthProvider';
+import { safeInternalPath } from '../auth/safeRedirect';
 import { AuthLayout } from '../components/AuthLayout';
 import { FullPageLoader } from '../components/FullPageLoader';
 
@@ -15,12 +16,6 @@ const REASON_MESSAGES: Record<string, string> = {
   email_unverified: 'Google no confirmó el correo de tu cuenta.',
   oauth_not_configured: 'El inicio de sesión con Google no está configurado.',
 };
-
-function safeInternalPath(value: string | null): string | undefined {
-  return value && value.startsWith('/') && !value.startsWith('//')
-    ? value
-    : undefined;
-}
 
 export function AuthCallbackPage() {
   const { status } = useAuth();
