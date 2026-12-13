@@ -123,7 +123,7 @@ beforeEach(() => {
   api.fetchTeamJoinRequests.mockReset().mockResolvedValue([]);
   api.resolveTeamJoinRequest.mockReset().mockResolvedValue({});
   api.registerIndividual.mockReset().mockResolvedValue(registration);
-  provider.openDavipayCheckout.mockReset().mockResolvedValue(undefined);
+  provider.openDavipayCheckout.mockReset().mockResolvedValue(true);
   api.startRegistrationCardPayment.mockReset().mockResolvedValue({
     paymentId: 'p1',
     reference: 'ref',
@@ -242,6 +242,8 @@ describe('EventoJugadorPage: pago DaviPay con el contrato real', () => {
           },
         }),
         'onpage',
+        // La sesión que pidió el pago: si cambia (logout), no se abre.
+        { identity: expect.any(Function) },
       ),
     );
     expect(await screen.findByText('Pago en verificación')).toBeTruthy();
@@ -254,7 +256,7 @@ describe('EventoJugadorPage: pago DaviPay con el contrato real', () => {
   it('si la pasarela falla muestra el error y permite reintentar', async () => {
     provider.openDavipayCheckout
       .mockRejectedValueOnce(new Error('No se pudo cargar el checkout de DaviPay.'))
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce(true);
     renderWithPendingPayment();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Pagar con tarjeta' }));
@@ -298,5 +300,44 @@ describe('EventoJugadorPage: pago DaviPay con el contrato real', () => {
     ).toBeTruthy();
     expect(provider.openDavipayCheckout).not.toHaveBeenCalled();
     expect(screen.getByText('Pendiente de pago')).toBeTruthy();
+  });
+
+  it('paga la inscripción personal aunque el detalle omita el estado', async () => {
+    // El detalle del jugador puede no traer `myRegistrationStatus`: la
+    // inscripción personal es la que decide y evita reinscribir.
+    api.fetchPlayerCompetition.mockResolvedValue({
+      ...base,
+      modality: 'individual',
+      myRegistrationStatus: undefined,
+    });
+    api.fetchMyRegistrations.mockResolvedValue([registration]);
+    renderPage();
+
+    expect(await screen.findByText('Pago pendiente')).toBeTruthy();
+    expect(screen.getByText('Pendiente de pago')).toBeTruthy();
+
+    const pay = screen.getByRole('button', { name: 'Pagar con tarjeta' }) as HTMLButtonElement;
+    expect(pay.disabled).toBe(false);
+    const enroll = screen.getByRole('button', { name: 'Ya estás inscrito' }) as HTMLButtonElement;
+    expect(enroll.disabled).toBe(true);
+    expect(api.registerIndividual).not.toHaveBeenCalled();
+
+    fireEvent.click(pay);
+    await waitFor(() => expect(api.startRegistrationCardPayment).toHaveBeenCalledWith('r1'));
+  });
+
+  it('si la sesión cambió no anuncia el pago que no se abrió', async () => {
+    provider.openDavipayCheckout.mockResolvedValue(false);
+    renderWithPendingPayment();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar con tarjeta' }));
+    await waitFor(() => expect(provider.openDavipayCheckout).toHaveBeenCalledTimes(1));
+    // El checkout no se abrió: el botón deja de estar en curso y no se avisa nada.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Pagar con tarjeta' }).textContent,
+      ).toBe('Pagar con tarjeta'),
+    );
+    expect(screen.queryByText('Pago en verificación')).toBeNull();
   });
 });
