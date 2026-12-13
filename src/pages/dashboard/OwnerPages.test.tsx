@@ -16,7 +16,10 @@ const api = vi.hoisted(() => ({ changePassword: vi.fn() }));
 vi.mock('../../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner.current }));
 vi.mock('../../dashboard/useOwnerDashboard', () => ({ useOwnerDashboard: () => dashboard.current }));
 vi.mock('../../dashboard/useVenueContext', () => ({ useVenueContext: () => venueContext.current }));
-vi.mock('../../auth/AuthProvider', () => ({ useAuth: () => ({ user: auth.user }) }));
+vi.mock('../../auth/AuthProvider', () => ({
+  useAuth: () => ({ user: auth.user }),
+  useOptionalAuth: () => ({ status: 'authenticated', user: auth.user }),
+}));
 vi.mock('../../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/client')>();
   return { ...actual, changePassword: api.changePassword };
@@ -117,7 +120,8 @@ describe('EstablecimientosPage', () => {
     renderPage(<EstablecimientosPage />);
 
     expect(screen.getByText('Sede Norte')).toBeTruthy();
-    expect(screen.getByText(/La ciudad de las tarjetas es de demostración/)).toBeTruthy();
+    // La sede se edita desde el checklist: la tarjeta ya no es de demostración.
+    expect(screen.getByRole('button', { name: 'Editar datos de la sede' })).toBeTruthy();
   });
 
   it('muestra carga y el caso sin sedes', () => {

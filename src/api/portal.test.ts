@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError } from './client';
 import {
   createPortalEstablishment,
+  establishmentIdempotencyKey,
   isAccountAlreadyExists,
   isIdempotencyKeyReused,
   isSlugTaken,
@@ -73,27 +74,34 @@ describe('onboardOwner', () => {
 });
 
 describe('createPortalEstablishment', () => {
-  it('usa la sesión y la clave de idempotencia del slug', async () => {
+  it('usa la sesión y una clave de idempotencia con la huella del cuerpo', async () => {
     transport = installTransport(() => ({
       status: 201,
       data: { id: 'est-2', name: 'Sede Nueva', slug: 'sede-nueva' },
     }));
 
-    const created = await createPortalEstablishment({
+    const input = {
       name: 'Sede Nueva',
       slug: 'sede-nueva',
       timezone: 'America/Bogota',
       currency: 'COP',
       transferKey: 'llave-segura-2026',
-    });
+    };
+    const created = await createPortalEstablishment(input);
 
     expect(created.id).toBe('est-2');
     const [request] = transport.requests;
     expect(request.method).toBe('post');
     expect(request.url).toBe('/portal/establishments');
-    expect(request.headers.get('Idempotency-Key')).toBe(
-      `${PORTAL_ESTABLISHMENT_IDEMPOTENCY_PREFIX}:sede-nueva`,
-    );
+    // Prefijo + slug + huella: reintentar los mismos datos reusa la clave, pero
+    // corregir cualquier campo (aunque el slug se mantenga) estrena una.
+    const key = String(request.headers.get('Idempotency-Key') ?? '');
+    expect(key).toBe(establishmentIdempotencyKey(input));
+    expect(key.startsWith(`${PORTAL_ESTABLISHMENT_IDEMPOTENCY_PREFIX}:sede-nueva:`)).toBe(true);
+    expect(key.length).toBeLessThanOrEqual(200);
+    expect(
+      establishmentIdempotencyKey({ ...input, name: 'Sede Nueva 2' }),
+    ).not.toBe(key);
     expect(JSON.parse(String(request.data))).toMatchObject({
       name: 'Sede Nueva',
       slug: 'sede-nueva',
