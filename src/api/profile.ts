@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, requestForCurrentSession } from './client';
 
 /**
  * Perfil propio del cliente (mtuf): fecha de nacimiento y foto.
@@ -121,7 +121,7 @@ export function presignAvatar(input: {
   contentType: string;
   sizeBytes: number;
 }): Promise<AvatarUploadTicket> {
-  return request<AvatarUploadTicket>('/me/uploads/avatar', {
+  return requestForCurrentSession<AvatarUploadTicket>('/me/uploads/avatar', {
     method: 'POST',
     data: input,
   });
@@ -167,7 +167,7 @@ export function updateMyProfile(input: {
   birthDate?: string | null;
   avatarUrl?: string | null;
 }): Promise<MyProfileSummary> {
-  return request<MyProfileSummary>('/me/profile', {
+  return requestForCurrentSession<MyProfileSummary>('/me/profile', {
     method: 'PATCH',
     data: input,
   });

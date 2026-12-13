@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { login, logout } from './client';
 import {
   AVATAR_MAX_BYTES,
   avatarFileProblem,
@@ -9,7 +10,8 @@ import {
   uploadAvatarFile,
   type AvatarUploadTicket,
 } from './profile';
-import { installTransport } from './testTransport';
+import { installTransport, type TransportReply } from './testTransport';
+import { PREVIEW_USER } from '../auth/routePreview';
 
 const TICKET: AvatarUploadTicket = {
   uploadUrl: 'https://media.mock/users/u1/avatar/a1.png?X-Amz-Signature=abc',
@@ -118,6 +120,61 @@ describe('perfil propio (mtuf)', () => {
     expect(request.url).toBe('/me/profile');
     expect(request.method).toBe('patch');
     expect(request.data).toBe(JSON.stringify({ birthDate: '1995-04-23' }));
+  });
+
+  it('no escribe el perfil si la cuenta cambia mientras el PATCH está en vuelo', async () => {
+    let sendReply!: (reply: TransportReply) => void;
+    const reply = new Promise<TransportReply>((resolve) => {
+      sendReply = resolve;
+    });
+    let markSent!: () => void;
+    const sent = new Promise<void>((resolve) => {
+      markSent = resolve;
+    });
+    let userId = 'first';
+    transport.setHandler(({ url, method }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: userId }, accessToken: userId },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      if (url === '/me/profile' && method === 'patch') {
+        markSent();
+        return reply;
+      }
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      const patch = updateMyProfile({ birthDate: '1995-04-23' });
+      const result = expect(patch).rejects.toMatchObject({
+        code: 'SESSION_CHANGED',
+      });
+      await sent;
+      userId = 'second';
+      await login('second@example.test', 'password');
+      sendReply({
+        status: 200,
+        data: {
+          userId: 'first',
+          displayName: 'Ana',
+          birthDate: '1995-04-23',
+          avatarUrl: null,
+          phone: null,
+        },
+      });
+      await result;
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/me/profile',
+        '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 
   it('reemplaza la foto en tres pasos y devuelve la URL pública', async () => {
