@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
-import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
+import { useActiveEstablishmentId, resolveActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
 import { PANEL_SECTIONS } from '../../auth/panelAccess';
 import { useCapabilities } from '../../auth/useCapabilities';
@@ -22,10 +22,7 @@ export function DashboardLayout() {
   const { isMaster } = useMasterAccess();
   const { owner, staff, venues } = useOwnerCourts();
   const pickedVenueId = useActiveEstablishmentId();
-  const establishmentId =
-    pickedVenueId && venues.some((venue) => venue.id === pickedVenueId)
-      ? pickedVenueId
-      : (venues[0]?.id ?? null);
+  const establishmentId = resolveActiveEstablishmentId(pickedVenueId, venues);
   const permissions = usePermissions(establishmentId ?? undefined);
   const capabilities = useCapabilities(establishmentId ?? undefined);
   const accessReady = !permissions.isLoading && !capabilities.isLoading;

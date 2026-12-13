@@ -87,9 +87,10 @@ describe('DashboardLayout', () => {
       'payment:read',
       'report:read',
       'establishment:update',
+      'eventos:read',
     ]);
     perms.calls = [];
-    caps.allowed = new Set(['noticias.crear']);
+    caps.allowed = new Set(['noticias.crear', 'eventos.gestionar']);
     setViewport(false);
   });
 
@@ -119,6 +120,19 @@ describe('DashboardLayout', () => {
     expect(
       screen.getAllByRole('link', { name: /Notificaciones/ }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it('oculta Eventos sin la capacidad eventos.gestionar de la sede', () => {
+    caps.allowed = new Set(['noticias.crear']);
+    renderLayout();
+
+    expect(screen.queryByRole('link', { name: /^Eventos$/ })).toBeNull();
+  });
+
+  it('muestra Eventos con permiso y capacidad de la sede', () => {
+    renderLayout();
+
+    expect(screen.getByRole('link', { name: /^Eventos$/ })).toBeTruthy();
   });
 
   it('lleva Mi cuenta al perfil autenticado', () => {

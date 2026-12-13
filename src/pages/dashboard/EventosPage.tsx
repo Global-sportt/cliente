@@ -76,7 +76,7 @@ export function EventosPage() {
     );
   }
 
-  if (permissions.isLoading) {
+  if (permissions.isLoading || capabilities.isLoading) {
     return <p className="dash-empty">Comprobando tu acceso a eventos…</p>;
   }
 

@@ -26,6 +26,7 @@ const master = vi.hoisted(() => ({ isMaster: false, checking: false }));
 const preview = vi.hoisted(() => ({ open: false }));
 const caps = vi.hoisted(() => ({
   allowed: true,
+  known: true,
   error: null as unknown,
   refetch: vi.fn(),
 }));
@@ -34,6 +35,14 @@ vi.mock('./AuthProvider', () => ({ useAuth: () => ({ status: auth.status }) }));
 vi.mock('./usePermissions', () => ({ usePermissions: () => perms.current }));
 vi.mock('./useCapabilities', () => ({
   useCapabilities: () => ({
+    context: caps.known
+      ? {
+          establishmentId: 'est-1',
+          plan: { id: 'premium', name: 'Premium' },
+          permissions: {},
+          capabilities: caps.allowed ? ['noticias.crear'] : [],
+        }
+      : null,
     hasCapability: () => caps.allowed,
     isLoading: false,
     error: caps.error,

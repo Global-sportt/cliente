@@ -98,6 +98,7 @@ const PANEL_SECTION_DEFS = [
     label: 'Eventos',
     icon: 'trophy',
     permission: 'eventos:read',
+    capability: 'eventos.gestionar',
   },
   {
     path: '/panel/calendario',

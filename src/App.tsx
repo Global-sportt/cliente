@@ -4,6 +4,8 @@ import { OwnerRoute } from './auth/OwnerRoute';
 import { CREATE_ESTABLISHMENT_PATH } from './auth/managedEstablishments';
 import { PANEL_ACCESS, type PanelSectionPath } from './auth/panelAccess';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
+import { useActiveEstablishmentId, resolveActiveEstablishmentId } from './dashboard/activeVenue';
+import { useOwnerCourts } from './dashboard/useOwnerCourts';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { DayCloseNoticeRoute } from './dashboard/DayCloseNoticeRoute';
 import { PublicLayout } from './components/public/PublicLayout';
@@ -192,6 +194,10 @@ export default function App() {
 /**
  * Envuelve una pantalla del panel con la declaración de `panelAccess`: la
  * misma que usa el menú. Sin la clave o la capacidad, la página no se monta.
+ *
+ * La URL del panel no lleva la sede en el path, así que el guard resuelve la
+ * misma sede activa que pinta el menú (`resolveActiveEstablishmentId`): sin
+ * eso la capacidad del plan se evaluaría contra ninguna sede.
  */
 function PanelGuard({
   section,
@@ -201,11 +207,15 @@ function PanelGuard({
   children: ReactNode;
 }) {
   const access = PANEL_ACCESS[section];
+  const pickedVenueId = useActiveEstablishmentId();
+  const { venues } = useOwnerCourts();
+  const establishmentId = resolveActiveEstablishmentId(pickedVenueId, venues);
   return (
     <PermissionRoute
       permission={access.permission}
       scope={access.scope}
       capability={access.capability}
+      establishmentId={establishmentId}
     >
       {children}
     </PermissionRoute>

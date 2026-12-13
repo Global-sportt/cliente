@@ -54,15 +54,23 @@ export function PermissionRoute({
   permission,
   scope = 'tenant',
   capability,
+  establishmentId: explicitEstablishmentId,
   children,
 }: {
   permission: string;
   scope?: PermissionScopeRequirement;
   capability?: CapabilityCode;
+  /**
+   * Sede contra la que se evalúan permiso y capacidad. En las rutas con
+   * `:establishmentId` se omite y se toma del parámetro; las pantallas del panel
+   * pasan la sede activa porque su URL no la lleva.
+   */
+  establishmentId?: string | null;
   children?: ReactNode;
 }) {
   const { status } = useAuth();
-  const { establishmentId } = useParams();
+  const params = useParams();
+  const establishmentId = explicitEstablishmentId ?? params.establishmentId;
   const permissions = usePermissions(establishmentId);
   const capabilities = useCapabilities(establishmentId, Boolean(capability));
   const location = useLocation();
@@ -96,7 +104,10 @@ export function PermissionRoute({
     return <FullPageLoader label="Comprobando tu acceso…" />;
   }
 
-  const error = permissions.error ?? (capability ? capabilities.error : null);
+  // Un fallo al leer las capacidades no concede ni niega: el guard no inventa
+  // una decisión de plan y la pantalla (con la API como autoridad) decide. Ese
+  // es el modo compatible con una API que aún no publica el endpoint.
+  const error = permissions.error;
   if (error) {
     return (
       <main className="app-main">
@@ -126,7 +137,13 @@ export function PermissionRoute({
   const missingPermission = !permissions.requirePermission(permission, {
     scope,
   });
-  const missingCapability = Boolean(capability) && !capabilities.hasCapability(capability!);
+  // Solo bloquea una ausencia comprobada en el plan de la sede. Si el contexto
+  // no se pudo leer, la capacidad queda sin decidir y la API responde.
+  const capabilityKnown = capabilities.context !== null;
+  const missingCapability =
+    Boolean(capability) &&
+    capabilityKnown &&
+    !capabilities.hasCapability(capability!);
 
   if (membershipBlocked || missingPermission || missingCapability) {
     return (

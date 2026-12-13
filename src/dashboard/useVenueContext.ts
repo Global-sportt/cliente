@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { shouldRetry } from '../api/client';
 import { establishmentKeys, fetchEstablishment } from '../api/establishments';
-import { useActiveEstablishmentId } from './activeVenue';
+import { resolveActiveEstablishmentId, useActiveEstablishmentId } from './activeVenue';
 import { useOwnerCourts } from './useOwnerCourts';
 import { dateInTimeZone } from './venueTime';
 
@@ -14,10 +14,7 @@ import { dateInTimeZone } from './venueTime';
 export function useVenueContext() {
   const owner = useOwnerCourts();
   const picked = useActiveEstablishmentId();
-  const establishmentId =
-    picked && owner.venues.some((venue) => venue.id === picked)
-      ? picked
-      : (owner.venues[0]?.id ?? null);
+  const establishmentId = resolveActiveEstablishmentId(picked, owner.venues);
 
   const detail = useQuery({
     queryKey: establishmentKeys.detail(establishmentId ?? 'none'),

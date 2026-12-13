@@ -5,7 +5,7 @@ import {
   subscriptionKeys,
   type VenueCapabilities,
 } from '../api/subscriptions';
-import { useActiveEstablishmentId } from './activeVenue';
+import { resolveActiveEstablishmentId, useActiveEstablishmentId } from './activeVenue';
 import { useOwnerCourts } from './useOwnerCourts';
 
 /**
@@ -19,10 +19,7 @@ import { useOwnerCourts } from './useOwnerCourts';
 export function useOwnerPlan() {
   const picked = useActiveEstablishmentId();
   const { venues } = useOwnerCourts();
-  const establishmentId =
-    picked && venues.some((venue) => venue.id === picked)
-      ? picked
-      : (venues[0]?.id ?? null);
+  const establishmentId = resolveActiveEstablishmentId(picked, venues);
 
   const query = useQuery<VenueCapabilities>({
     queryKey: subscriptionKeys.capabilities(establishmentId ?? undefined),

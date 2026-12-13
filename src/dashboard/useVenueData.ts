@@ -8,7 +8,7 @@ import {
   fetchTenantBookings,
   venueKeys,
 } from '../api/venue';
-import { useActiveEstablishmentId } from './activeVenue';
+import { resolveActiveEstablishmentId, useActiveEstablishmentId } from './activeVenue';
 import { useOwnerCourts, type CourtsStatus } from './useOwnerCourts';
 import { dateInTimeZone, monthStart } from './venueTime';
 
@@ -17,10 +17,7 @@ export { selectEstablishment } from './activeVenue';
 export function useVenueData() {
   const owner = useOwnerCourts();
   const picked = useActiveEstablishmentId();
-  const establishmentId =
-    picked && owner.venues.some((venue) => venue.id === picked)
-      ? picked
-      : (owner.venues[0]?.id ?? null);
+  const establishmentId = resolveActiveEstablishmentId(picked, owner.venues);
   const venue = owner.venues.find((item) => item.id === establishmentId) ?? null;
 
   const detail = useQuery({
