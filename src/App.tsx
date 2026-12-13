@@ -29,6 +29,8 @@ import { ReservationsPage } from './pages/dashboard/ReservationsPage';
 import { SettingsPage } from './pages/dashboard/SettingsPage';
 import { BookingPaymentReturnPage } from './pages/BookingPaymentReturnPage';
 import { PublicBookingPaymentPage } from './pages/PublicBookingPaymentPage';
+import { PublicPlansPage } from './pages/PublicPlansPage';
+import { PlansPage } from './pages/dashboard/PlansPage';
 
 export default function App() {
   return (
@@ -42,6 +44,7 @@ export default function App() {
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/pagar/reserva/:bookingId" element={<PublicBookingPaymentPage />} />
       <Route path="/reservas/:bookingId" element={<BookingPaymentReturnPage />} />
+      <Route path="/planes" element={<PublicPlansPage />} />
       <Route path="/" element={<RootPage />} />
 
       <Route element={<ProtectedRoute />}>
@@ -81,6 +84,7 @@ export default function App() {
             <Route path="/panel/calendario" element={<CalendarPage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />
             <Route path="/panel/configuracion" element={<SettingsPage />} />
+            <Route path="/panel/planes" element={<PlansPage />} />
             <Route path="/panel/contrasenas" element={<PasswordsPage />} />
           </Route>
         </Route>

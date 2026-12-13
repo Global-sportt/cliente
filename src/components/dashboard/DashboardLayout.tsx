@@ -20,6 +20,7 @@ const NAV = [
   { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
   { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
   { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
+  { to: '/panel/planes', label: 'Mi plan', icon: 'plan' },
   { to: '/panel/configuracion', label: 'Configuración', icon: 'settings' },
 ] as const;
 
@@ -276,6 +277,16 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <path d="M4 19V5M4 19h16" />
         <path d="m7 14 4-4 3 2 5-6" />
+      </svg>
+    );
+  }
+  if (name === 'plan') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="5.5" width="18" height="13" rx="2.5" />
+        <path d="M3 10h18" />
+        <path d="M7 15h4" />
+        <circle cx="16.5" cy="15" r="1.4" />
       </svg>
     );
   }
