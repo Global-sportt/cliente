@@ -3531,6 +3531,29 @@ h3 {
   color: #217a0d;
 }
 
+/* Cierre del día bloqueado por turnos abiertos: decisión explícita del dueño. */
+.dash-close-override {
+  display: grid;
+  gap: 10px;
+  align-items: start;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid #f0d9a8;
+  border-radius: 14px;
+  background: #fff8e8;
+}
+
+.dash-close-override p {
+  margin: 0;
+  color: #6b4d12;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.dash-close-override button {
+  justify-self: start;
+}
+
 .dash-status-actions {
   display: flex;
   flex-wrap: wrap;
@@ -11146,4 +11169,509 @@ a.odash-action:hover {
   margin: 14px 0 0;
   font-size: 13px;
   color: var(--muted);
+}
+/* ── Planes y suscripción ─────────────────────────────────────────── */
+
+.plan-page {
+  padding-bottom: 8px;
+}
+
+.plan-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid #d8ecc0;
+  border-radius: 18px;
+  background: linear-gradient(120deg, var(--lime-soft), #ffffff 65%);
+}
+
+.plan-banner-copy {
+  max-width: 640px;
+}
+
+.plan-banner-kicker {
+  margin: 0 0 4px;
+  color: #3f6b12;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.plan-banner h2 {
+  margin: 0 0 6px;
+  color: var(--blue-deep);
+  font-size: 19px;
+}
+
+.plan-banner p {
+  margin: 0;
+  color: #4a607c;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.plan-banner-cta {
+  padding: 11px 20px;
+  border-radius: 999px;
+  background: var(--blue-deep);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.plan-banner-cta:hover {
+  background: var(--blue);
+}
+
+.plan-public {
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.plan-public-head {
+  margin-bottom: 22px;
+}
+
+.plan-public-head h1 {
+  margin: 0 0 8px;
+  color: var(--blue-deep);
+  font-size: clamp(24px, 3vw, 32px);
+  letter-spacing: -0.02em;
+}
+
+.plan-public-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.plan-public-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 26px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 20px 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(8, 43, 85, 0.04);
+}
+
+.plan-card.is-current {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(8, 124, 193, 0.14);
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.plan-card-head h3 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.plan-current-tag {
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue-deep);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.plan-price {
+  margin: 2px 0 0;
+  color: var(--blue-deep);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+/* Precio por periodicidad del catálogo: varios importes en la misma tarjeta. */
+.plan-prices {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.plan-prices div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plan-prices dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.plan-prices dd {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+/* Cotización de ascenso: importe prorrateado y confirmación explícita. */
+.plan-quote {
+  display: grid;
+  gap: 12px;
+}
+
+.plan-quote h3 {
+  margin: 0;
+}
+
+.plan-quote p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.plan-period {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.plan-card h4 {
+  margin: 10px 0 0;
+  color: #4a607c;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.plan-benefits {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.plan-benefits li {
+  display: flex;
+  gap: 8px;
+}
+
+.plan-benefit-mark {
+  flex: none;
+  color: #3aaa18;
+  font-weight: 800;
+}
+
+.plan-benefits-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.plan-card-action {
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+.plan-card-action .dash-lime {
+  width: 100%;
+  justify-content: center;
+}
+
+.plan-action-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.plan-summary {
+  display: grid;
+  gap: 12px;
+}
+
+.plan-summary h3,
+.plan-compare h3 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.plan-summary-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.plan-status {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.plan-status-active {
+  background: var(--lime-soft);
+  color: #3f6b12;
+}
+
+.plan-status-paused {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.plan-status-past_due {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.plan-status-cancelled {
+  background: #eef1f5;
+  color: #55677d;
+}
+
+.plan-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px 18px;
+  margin: 0;
+}
+
+.plan-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.plan-facts dd {
+  margin: 3px 0 0;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.plan-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.plan-history {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0 0 0 18px;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.plan-history li {
+  padding-left: 4px;
+}
+
+.plan-history p {
+  margin: 0;
+}
+
+.plan-history-title {
+  color: var(--blue-deep);
+  font-weight: 700;
+}
+
+.plan-history-date {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.plan-consents-state {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: #33506e;
+  font-size: 13px;
+}
+
+.plan-inline-error {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.plan-checkout {
+  width: min(560px, 100%);
+}
+
+.plan-checkout-body {
+  display: grid;
+  gap: 14px;
+}
+
+.plan-checkout-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plan-checkout-head h2 {
+  margin: 2px 0 4px;
+  color: var(--blue-deep);
+  font-size: 20px;
+}
+
+.plan-checkout-kicker {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.plan-checkout-price {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.plan-checkout-head button {
+  border: 0;
+  background: transparent;
+  color: #6d829b;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.plan-checkout-note,
+.plan-checkout-card {
+  margin: 0;
+  color: #4a607c;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.plan-checkout-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+}
+
+.plan-consents {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.plan-consents legend {
+  padding: 0 6px;
+  color: var(--blue-deep);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.plan-consent {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.plan-consent input {
+  margin-top: 3px;
+  accent-color: var(--blue);
+}
+
+.plan-consent strong {
+  display: block;
+  color: var(--blue-deep);
+}
+
+.plan-consent-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.plan-checkout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.plan-banner-cta:focus-visible,
+.plan-checkout-head button:focus-visible,
+.plan-card-action button:focus-visible,
+.plan-summary-actions button:focus-visible,
+.plan-consent input:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .plan-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .plan-checkout-actions > * {
+    width: 100%;
+  }
 }

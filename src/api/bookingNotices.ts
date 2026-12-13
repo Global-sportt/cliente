@@ -6,11 +6,18 @@ export type BookingNoticeStatus = 'delivered' | 'failed';
 export type BookingNoticeRecipientRole = 'staff' | 'owner';
 
 /**
+ * Hecho que origina el aviso: la creación y la cancelación de una reserva son
+ * avisos distintos y la API los emite siempre (`kind`).
+ */
+export type BookingNoticeKind = 'created' | 'cancelled';
+
+/**
  * Aviso interno de reserva que la API entrega al Administrador de la sede y,
  * si la sede lo activa, al Dueño. No es la notificación del jugador.
  */
 export interface BookingNotice {
   id: string;
+  kind: BookingNoticeKind;
   status: BookingNoticeStatus;
   attempts: number;
   failureReason: string | null;
@@ -28,8 +35,16 @@ export interface BookingNotice {
   recipient: {
     role: BookingNoticeRecipientRole;
     status: BookingNoticeStatus;
+    /** `null` mientras el destinatario no abrió el aviso. */
+    readAt: string | null;
   };
   createdAt: string;
+}
+
+/** Recibo del marcado leído; `readAt` no cambia al repetir la llamada. */
+export interface BookingNoticeReadReceipt {
+  noticeId: string;
+  readAt: string;
 }
 
 export const bookingNoticeKeys = {
@@ -44,6 +59,20 @@ export function fetchBookingNotices(
   return request<BookingNotice[]>(
     `/establishments/${encodeURIComponent(establishmentId)}/booking-notices`,
     { params: { limit } },
+  );
+}
+
+/**
+ * Persiste el leído del destinatario autenticado. La API solo marca la entrega
+ * propia (`recipient.readAt`); repetir la llamada devuelve el mismo `readAt`.
+ */
+export function markBookingNoticeRead(
+  establishmentId: string,
+  noticeId: string,
+): Promise<BookingNoticeReadReceipt> {
+  return request<BookingNoticeReadReceipt>(
+    `/establishments/${encodeURIComponent(establishmentId)}/booking-notices/${encodeURIComponent(noticeId)}/read`,
+    { method: 'POST', data: {} },
   );
 }
 

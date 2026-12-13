@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { OwnerRoute } from './auth/OwnerRoute';
 import { CREATE_ESTABLISHMENT_PATH } from './auth/managedEstablishments';
+import { PANEL_ACCESS, type PanelSectionPath } from './auth/panelAccess';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { PublicLayout } from './components/public/PublicLayout';
@@ -37,6 +39,8 @@ import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { EstablecimientosPage } from './pages/dashboard/EstablecimientosPage';
 import { NoticiasPage } from './pages/dashboard/NoticiasPage';
 import { NotificationsPage } from './pages/dashboard/NotificationsPage';
+import { ShiftsPage } from './pages/dashboard/ShiftsPage';
+import { TeamPage } from './pages/dashboard/TeamPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
@@ -56,6 +60,8 @@ import { PublicBookingPaymentPage } from './pages/PublicBookingPaymentPage';
 import { PublicConvocatoriasPage } from './pages/PublicConvocatoriasPage';
 import { PublicNewsDetailPage } from './pages/PublicNewsDetailPage';
 import { PublicNewsPage } from './pages/PublicNewsPage';
+import { PublicPlansPage } from './pages/PublicPlansPage';
+import { PlansPage } from './pages/dashboard/PlansPage';
 
 export default function App() {
   return (
@@ -71,6 +77,7 @@ export default function App() {
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/pagar/reserva/:bookingId" element={<PublicBookingPaymentPage />} />
       <Route path="/reservas/:bookingId" element={<BookingPaymentReturnPage />} />
+      <Route path="/planes" element={<PublicPlansPage />} />
       <Route path="/sedes" element={<VenuesPage />} />
       <Route path="/sedes/ciudad/:city" element={<CityVenuesPage />} />
       <Route path="/sedes/deporte/:sport" element={<SportVenuesPage />} />
@@ -136,22 +143,25 @@ export default function App() {
         {/* Solo sesión: el panel de muestra decide aparte si hay una sede. */}
         <Route element={<OwnerRoute />}>
           <Route element={<DashboardLayout />}>
-            <Route path="/panel" element={<DashboardPage />} />
-            <Route path="/panel/establecimientos" element={<EstablecimientosPage />} />
-            <Route path="/panel/canchas" element={<CourtsPage />} />
-            <Route path="/panel/reservas" element={<ReservationsPage />} />
-            <Route path="/panel/chat" element={<ChatInboxPage />} />
-            <Route path="/panel/notificaciones" element={<NotificationsPage />} />
-            <Route path="/panel/noticias" element={<NoticiasPage />} />
-            <Route path="/panel/promociones" element={<PromocionesPage />} />
-            <Route path="/panel/codigos" element={<CodigosPage />} />
-            <Route path="/panel/creditos" element={<CreditsPage />} />
-            <Route path="/panel/cartera" element={<CreditLedgerPage />} />
-            <Route path="/panel/calendario" element={<CalendarPage />} />
-            <Route path="/panel/eventos" element={<EventosPage />} />
-            <Route path="/panel/eventos/:competitionId" element={<EventoDetallePage />} />
-            <Route path="/panel/reportes" element={<ReportsPage />} />
-            <Route path="/panel/configuracion" element={<SettingsPage />} />
+            <Route path={PANEL_ACCESS['/panel'].path} element={<PanelGuard section="/panel"><DashboardPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/establecimientos'].path} element={<PanelGuard section="/panel/establecimientos"><EstablecimientosPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/canchas'].path} element={<PanelGuard section="/panel/canchas"><CourtsPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/reservas'].path} element={<PanelGuard section="/panel/reservas"><ReservationsPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/operacion'].path} element={<PanelGuard section="/panel/operacion"><ShiftsPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/equipo'].path} element={<PanelGuard section="/panel/equipo"><TeamPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/chat'].path} element={<PanelGuard section="/panel/chat"><ChatInboxPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/notificaciones'].path} element={<PanelGuard section="/panel/notificaciones"><NotificationsPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/noticias'].path} element={<PanelGuard section="/panel/noticias"><NoticiasPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/promociones'].path} element={<PanelGuard section="/panel/promociones"><PromocionesPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/codigos'].path} element={<PanelGuard section="/panel/codigos"><CodigosPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/creditos'].path} element={<PanelGuard section="/panel/creditos"><CreditsPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/cartera'].path} element={<PanelGuard section="/panel/cartera"><CreditLedgerPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/calendario'].path} element={<PanelGuard section="/panel/calendario"><CalendarPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/eventos'].path} element={<PanelGuard section="/panel/eventos"><EventosPage /></PanelGuard>} />
+            <Route path={`${PANEL_ACCESS['/panel/eventos'].path}/:competitionId`} element={<PanelGuard section="/panel/eventos"><EventoDetallePage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/reportes'].path} element={<PanelGuard section="/panel/reportes"><ReportsPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/planes'].path} element={<PanelGuard section="/panel/planes"><PlansPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/configuracion'].path} element={<PanelGuard section="/panel/configuracion"><SettingsPage /></PanelGuard>} />
             <Route path="/panel/contrasenas" element={<PasswordsPage />} />
           </Route>
         </Route>
@@ -159,6 +169,29 @@ export default function App() {
 
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
+  );
+}
+
+/**
+ * Envuelve una pantalla del panel con la declaración de `panelAccess`: la
+ * misma que usa el menú. Sin la clave o la capacidad, la página no se monta.
+ */
+function PanelGuard({
+  section,
+  children,
+}: {
+  section: PanelSectionPath;
+  children: ReactNode;
+}) {
+  const access = PANEL_ACCESS[section];
+  return (
+    <PermissionRoute
+      permission={access.permission}
+      scope={access.scope}
+      capability={access.capability}
+    >
+      {children}
+    </PermissionRoute>
   );
 }
 

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import {
   approveBookingNotice,
   bookingNoticeKeys,
@@ -38,6 +39,7 @@ export function BookingNoticeDialog({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const navigate = useNavigate();
   const permissions = usePermissions(establishmentId);
 
   const bookingQuery = useQuery({
@@ -127,7 +129,11 @@ export function BookingNoticeDialog({
         <div className="dash-modal-body">
           <header>
             <div>
-              <p>Aviso de reserva · {notice.bookingPublicCode}</p>
+              <p>
+                Aviso de reserva ·{' '}
+                {notice.kind === 'cancelled' ? 'Cancelación' : 'Nueva'} ·{' '}
+                {notice.bookingPublicCode}
+              </p>
               <h2 id="booking-notice-title">{notice.space.name}</h2>
               <p className="dash-reservation-when">{schedule.schedule}</p>
             </div>
@@ -194,6 +200,18 @@ export function BookingNoticeDialog({
               className="dash-notice-detail-actions"
               aria-label="Acciones de la reserva"
             >
+              <button
+                type="button"
+                className="button button-ghost button-compact"
+                onClick={() => {
+                  onClose();
+                  navigate(
+                    `/panel/reservas?reserva=${encodeURIComponent(notice.bookingId)}`,
+                  );
+                }}
+              >
+                Ver reserva
+              </button>
               {canApprove ? (
                 <button
                   type="button"

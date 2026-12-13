@@ -1,5 +1,20 @@
 import type { CardPaymentStartResponse } from '../api/cardPayments';
 
+/**
+ * Forma mínima de una sesión de pago ya creada por la API. La comparten el
+ * cobro de una reserva y el de una suscripción: el portal solo necesita el
+ * `sessionId`, el script del proveedor y el modo de pruebas.
+ */
+export type DavipaySession =
+  | CardPaymentStartResponse
+  | {
+      checkout: {
+        sessionId: string;
+        checkoutScriptUrl: string;
+        testMode: boolean;
+      };
+    };
+
 const loadScript = (url: string): Promise<void> => {
   const existing = document.querySelector<HTMLScriptElement>(`script[data-davipay-src="${url}"]`);
   if (existing) {
@@ -82,7 +97,7 @@ const epayco = (): EPaycoCheckoutApi => {
  * el portal: solo usamos el `sessionId` que devuelve la API.
  */
 export const openDavipayCheckout = async (
-  session: CardPaymentStartResponse,
+  session: DavipaySession,
   mode: 'onpage' | 'standard' = 'onpage',
 ): Promise<void> => {
   await loadScript(session.checkout.checkoutScriptUrl);

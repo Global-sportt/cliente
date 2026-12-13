@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BookingNotice } from '../../api/bookingNotices';
 import { installTransport } from '../../api/testTransport';
@@ -43,10 +44,15 @@ vi.mock('../../auth/usePermissions', () => ({
   usePermissions: () => ({ requirePermission: () => true }),
 }));
 
+vi.mock('../../auth/AuthProvider', () => ({
+  useAuth: () => ({ user: { id: 'user-1' } }),
+}));
+
 afterEach(cleanup);
 
 const notice: BookingNotice = {
   id: 'notice-1',
+  kind: 'created',
   status: 'delivered',
   attempts: 1,
   failureReason: null,
@@ -61,7 +67,7 @@ const notice: BookingNotice = {
   totalMinor: '4500000',
   currency: 'COP',
   paymentMethod: 'cash',
-  recipient: { role: 'staff', status: 'delivered' },
+  recipient: { role: 'staff', status: 'delivered', readAt: null },
   createdAt: '2026-12-04T19:00:00.000Z',
 };
 
@@ -85,6 +91,11 @@ const booking = {
 
 let transport: ReturnType<typeof installTransport>;
 
+function LocationProbe() {
+  const { pathname, search } = useLocation();
+  return <p data-testid="location">{`${pathname}${search}`}</p>;
+}
+
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -92,7 +103,10 @@ function renderPage() {
   const renderTree = () => (
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <NotificationsPage />
+        <MemoryRouter initialEntries={['/panel/notificaciones']}>
+          <NotificationsPage />
+          <LocationProbe />
+        </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>
   );
@@ -109,9 +123,16 @@ describe('NotificationsPage', () => {
     venue.timeZone = 'America/Bogota';
     venue.bookings = [{ id: 'bk-1', status: 'pending_payment' }];
     refetchBookings.mockClear();
+    window.localStorage.clear();
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
     document.cookie = 'reservas_csrf=csrf-1';
     transport = installTransport((config) => {
+      if (config.url?.endsWith('/read')) {
+        return {
+          status: 200,
+          data: { noticeId: 'notice-1', readAt: '2026-12-13T10:05:00.000Z' },
+        };
+      }
       if (config.url?.endsWith('/booking-notices')) {
         return { status: 200, data: [notice] };
       }
@@ -135,6 +156,108 @@ describe('NotificationsPage', () => {
 
     expect(await screen.findByRole('dialog')).toBeTruthy();
     expect(await screen.findByText('Aprobar reserva')).toBeTruthy();
+  });
+
+  it('persiste el leído en la API al abrirlo y lo refleja sin borrar el aviso', async () => {
+    renderPage();
+
+    const row = await screen.findByRole('button', {
+      name: /Aviso sin leer: Reserva nueva/,
+    });
+    fireEvent.click(row);
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+
+    await waitFor(() =>
+      expect(
+        transport.requests.some(
+          (request) =>
+            request.url?.endsWith('/booking-notices/notice-1/read') &&
+            request.method === 'post',
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: /Aviso sin leer: Reserva nueva/ }),
+      ).toBeNull(),
+    );
+    expect(screen.getByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
+  });
+
+  it('no vuelve a marcar un aviso que ya trae readAt', async () => {
+    transport.setHandler((config) => {
+      if (config.url?.endsWith('/booking-notices')) {
+        return {
+          status: 200,
+          data: [
+            {
+              ...notice,
+              recipient: {
+                ...notice.recipient,
+                readAt: '2026-12-12T09:00:00.000Z',
+              },
+            },
+          ],
+        };
+      }
+      if (config.url?.endsWith('/read')) {
+        return {
+          status: 200,
+          data: { noticeId: 'notice-1', readAt: '2026-12-13T10:05:00.000Z' },
+        };
+      }
+      return { status: 200, data: booking };
+    });
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Reserva nueva · Cancha 1/ }),
+    );
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+
+    expect(
+      transport.requests.some((request) => request.url?.endsWith('/read')),
+    ).toBe(false);
+  });
+
+  it('navega a la reserva desde el aviso', async () => {
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Reserva nueva · Cancha 1/ }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver reserva' }));
+
+    expect((await screen.findByTestId('location')).textContent).toBe(
+      '/panel/reservas?reserva=bk-1',
+    );
+  });
+
+  it('conserva el historial aunque la reserva ya no esté en el listado', async () => {
+    venue.bookings = [{ id: 'bk-1', status: 'cancelled' }];
+    renderPage();
+
+    expect(await screen.findByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
+  });
+
+  it('distingue el aviso de cancelación del de alta', async () => {
+    const cancelled: BookingNotice = {
+      ...notice,
+      id: 'notice-2',
+      kind: 'cancelled',
+      status: 'delivered',
+    };
+    transport.setHandler((config) =>
+      config.url?.endsWith('/booking-notices')
+        ? { status: 200, data: [notice, cancelled] }
+        : { status: 200, data: booking },
+    );
+    renderPage();
+
+    expect(await screen.findByText(/Reserva cancelada · Cancha 1/)).toBeTruthy();
+    expect(screen.getByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
   });
 
   it('muestra el estado vacío cuando no hay avisos', async () => {

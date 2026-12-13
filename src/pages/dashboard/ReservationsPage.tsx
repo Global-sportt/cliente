@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { sendBookingPaymentLinkEmail } from '../../api/bookingPaymentLinkEmail';
 import { ApiError, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
@@ -38,6 +39,7 @@ import { CreatedBookingPaymentLinksDialog } from '../../components/dashboard/Cre
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
+import { resolveEstablishmentBooking } from '../../api/resolveBooking';
 import {
   bookingsForOperationsPanel,
   dedupeBookingsById,
@@ -143,6 +145,49 @@ export function ReservationsPage() {
 
   const freeSlots = (availability.data?.slots ?? []).filter((slot) => slot.available);
   const timeZone = availability.data?.timezone ?? data.timeZone ?? 'America/Bogota';
+
+  // Un aviso de la bandeja enlaza a `/panel/reservas?reserva=<id>`. Se resuelve
+  // la reserva aunque no esté en la página actual del listado; la API sigue
+  // siendo la autoridad y el detalle es el mismo de la pantalla de reservas.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedBookingId = searchParams.get('reserva');
+  const requestedBooking = useQuery({
+    queryKey: ['establishment-booking', data.establishmentId, requestedBookingId],
+    queryFn: () =>
+      resolveEstablishmentBooking(data.establishmentId!, requestedBookingId!),
+    enabled: Boolean(data.establishmentId && requestedBookingId),
+    retry: shouldRetry,
+  });
+
+  useEffect(() => {
+    const booking = requestedBooking.data;
+    if (!booking) return;
+    setSelected((current) => {
+      if (current?.id === booking.id) return current;
+      return toBookingView(
+        booking,
+        timeZone,
+        data.courts,
+        data.customers.data ?? [],
+        data.memberships.data ?? [],
+        formatMinor(booking.totalMinor),
+      );
+    });
+  }, [
+    requestedBooking.data,
+    timeZone,
+    data.courts,
+    data.customers.data,
+    data.memberships.data,
+  ]);
+
+  const closeDetail = () => {
+    setSelected(null);
+    if (!requestedBookingId) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('reserva');
+    setSearchParams(next, { replace: true });
+  };
 
   useEffect(() => {
     if (!availability.isError) return;
@@ -746,7 +791,7 @@ export function ReservationsPage() {
       ) : null}
       <ReservationDetail
         reservation={selected}
-        onClose={() => setSelected(null)}
+        onClose={closeDetail}
         paymentLinkEmail={
           selected &&
           data.establishmentId &&

@@ -14,6 +14,9 @@ import {
   type DashboardTotals,
 } from '../../dashboard/useOwnerDashboard';
 import { CategoryChip, StatusPill } from '../../components/dashboard/content/ContentUi';
+import { PlanBanner } from '../../components/plans/PlanBanner';
+import { useOwnerPlan } from '../../dashboard/useOwnerPlan';
+import { upgradeBannerVisible } from '../../lib/plans';
 import {
   contentState,
   formatDate,
@@ -42,7 +45,12 @@ const TABS: Array<{ id: FeedTab; label: string }> = [
 
 export function DashboardPage() {
   const dashboard = useOwnerDashboard();
+  const ownerPlan = useOwnerPlan();
   const totals = dashboard.totals;
+  const showUpgrade = upgradeBannerVisible({
+    planId: ownerPlan.plan?.id ?? null,
+    activePromotions: dashboard.content.promotionsActive,
+  });
   const [tab, setTab] = useState<FeedTab>('noticias');
   const tabRefs = useRef<Partial<Record<FeedTab, HTMLButtonElement | null>>>({});
 
@@ -75,6 +83,7 @@ export function DashboardPage() {
 
   return (
     <div className="dash-home odash">
+      {showUpgrade && ownerPlan.plan && <PlanBanner planName={ownerPlan.plan.name} />}
       <div className="odash-kpi-block">
         <section className="odash-kpis" aria-label="Resumen del mes de todas tus sedes">
         <KpiCard

@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BookingNotice } from '../../api/bookingNotices';
 import { installTransport } from '../../api/testTransport';
@@ -24,6 +25,7 @@ afterEach(cleanup);
 
 const notice: BookingNotice = {
   id: 'notice-1',
+  kind: 'created',
   status: 'delivered',
   attempts: 1,
   failureReason: null,
@@ -38,7 +40,7 @@ const notice: BookingNotice = {
   totalMinor: '4500000',
   currency: 'COP',
   paymentMethod: 'cash',
-  recipient: { role: 'staff', status: 'delivered' },
+  recipient: { role: 'staff', status: 'delivered', readAt: null },
   createdAt: '2026-12-04T19:00:00.000Z',
 };
 
@@ -69,12 +71,14 @@ function renderDialog(onClose = vi.fn()) {
   render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <BookingNoticeDialog
-          notice={notice}
-          establishmentId="est-1"
-          timeZone="America/Bogota"
-          onClose={onClose}
-        />
+        <MemoryRouter>
+          <BookingNoticeDialog
+            notice={notice}
+            establishmentId="est-1"
+            timeZone="America/Bogota"
+            onClose={onClose}
+          />
+        </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );

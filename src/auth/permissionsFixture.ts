@@ -42,6 +42,11 @@ const FIXTURE_SCOPES: Record<string, PermissionScope> = {
   'call:create': 'own',
   'call:read': 'own',
   'call:join': 'own',
+  'shift:read': 'establishment',
+  'shift:open': 'establishment',
+  'shift:close': 'establishment',
+  'shift:reopen': 'establishment',
+  'shift:reassign': 'establishment',
 };
 
 /** Instantánea con la forma exacta del endpoint, atada a la sede pedida. */

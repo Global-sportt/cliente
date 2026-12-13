@@ -172,6 +172,9 @@ export function HomePage() {
             </dl>
 
             <div className="button-row">
+              <Link className="button button-primary" to="/panel">
+                Volver al panel
+              </Link>
               <button
                 className="button button-ghost"
                 type="button"

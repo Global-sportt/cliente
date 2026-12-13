@@ -4,12 +4,14 @@ import {
   approveBookingNotice,
   denyBookingNotice,
   fetchBookingNotices,
+  markBookingNoticeRead,
 } from './bookingNotices';
 import { setSessionListener } from './client';
 import { installTransport } from './testTransport';
 
 const notice = {
   id: 'notice-1',
+  kind: 'created' as const,
   status: 'delivered' as const,
   attempts: 1,
   failureReason: null,
@@ -24,7 +26,11 @@ const notice = {
   totalMinor: '4500000',
   currency: 'COP',
   paymentMethod: 'cash' as const,
-  recipient: { role: 'staff' as const, status: 'delivered' as const },
+  recipient: {
+    role: 'staff' as const,
+    status: 'delivered' as const,
+    readAt: null,
+  },
   createdAt: '2026-12-04T19:00:00.000Z',
 };
 
@@ -70,6 +76,25 @@ describe('bookingNotices API', () => {
     expect(request.url).toBe('/establishments/est-1/booking-notices');
     expect(request.method).toBe('get');
     expect(request.params).toEqual({ limit: 25 });
+  });
+
+  it('marca el aviso como leído del destinatario autenticado', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: { noticeId: 'notice-1', readAt: '2026-12-13T10:00:00.000Z' },
+    }));
+
+    await expect(markBookingNoticeRead('est-1', 'notice-1')).resolves.toEqual({
+      noticeId: 'notice-1',
+      readAt: '2026-12-13T10:00:00.000Z',
+    });
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe(
+      '/establishments/est-1/booking-notices/notice-1/read',
+    );
+    expect(request.method).toBe('post');
+    expect(request.headers.get('X-CSRF-Token')).toBe('csrf-1');
   });
 
   it('aprueba la reserva del aviso con CSRF y sin cuerpo extra', async () => {

@@ -5,25 +5,10 @@ import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
+import { PANEL_SECTIONS } from '../../auth/panelAccess';
+import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
 import { routesPreviewOpen } from '../../auth/routePreview';
-
-const NAV = [
-  { to: '/panel', label: 'Dashboard', end: true, icon: 'home' },
-  { to: '/panel/establecimientos', label: 'Mis Establecimientos', icon: 'store' },
-  { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
-  { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
-  { to: '/panel/chat', label: 'Mensajes', icon: 'chat' },
-  { to: '/panel/notificaciones', label: 'Notificaciones', icon: 'bell' },
-  { to: '/panel/noticias', label: 'Noticias', icon: 'news' },
-  { to: '/panel/promociones', label: 'Promociones', icon: 'tag' },
-  { to: '/panel/codigos', label: 'Códigos Promocionales', icon: 'ticket' },
-  { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
-  { to: '/panel/cartera', label: 'Cartera', icon: 'wallet' },
-  { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
-  { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
-  { to: '/panel/configuracion', label: 'Configuración', icon: 'settings' },
-] as const;
 
 function initials(name: string, email: string): string {
   const source = name.trim() || email;
@@ -42,18 +27,19 @@ export function DashboardLayout() {
       ? pickedVenueId
       : (venues[0]?.id ?? null);
   const permissions = usePermissions(establishmentId ?? undefined);
+  const capabilities = useCapabilities(establishmentId ?? undefined);
+  const accessReady = !permissions.isLoading && !capabilities.isLoading;
+  const visibleNav = PANEL_SECTIONS.filter(
+    (item) =>
+      accessReady &&
+      permissions.requirePermission(item.permission, {
+        scope: item.scope ?? 'tenant',
+      }) &&
+      (!item.capability || capabilities.hasCapability(item.capability)),
+  );
   const recaudoPath =
     establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
       ? `/panel/${establishmentId}/recaudo`
-      : null;
-  const chatAllowed =
-    Boolean(establishmentId) &&
-    permissions.requirePermission('chat:read', { scope: 'tenant' });
-  // La sección de eventos se muestra con el permiso de lectura de la sede; la
-  // capacidad del plan solo condiciona crear y operar dentro de la pantalla.
-  const eventosPath =
-    establishmentId && permissions.requirePermission('eventos:read', { scope: 'tenant' })
-      ? '/panel/eventos'
       : null;
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -124,11 +110,11 @@ export function DashboardLayout() {
           <img src={logo} alt="" />
         </NavLink>
         <nav className="dash-nav" aria-label="Panel del propietario">
-          {NAV.filter((item) => item.to !== '/panel/chat' || chatAllowed).map((item) => (
+          {visibleNav.map((item) => (
             <NavLink
-              key={item.to}
-              to={item.to}
-              end={'end' in item ? item.end : false}
+              key={item.path}
+              to={item.path}
+              end={item.end ?? false}
               className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
               onClick={() => setNavOpen(false)}
             >
@@ -136,16 +122,6 @@ export function DashboardLayout() {
               {item.label}
             </NavLink>
           ))}
-          {eventosPath ? (
-            <NavLink
-              to={eventosPath}
-              className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
-              onClick={() => setNavOpen(false)}
-            >
-              <NavIcon name="trophy" />
-              Eventos
-            </NavLink>
-          ) : null}
           {recaudoPath ? (
             <NavLink
               to={recaudoPath}
@@ -228,7 +204,7 @@ export function DashboardLayout() {
                   <NavLink to="/panel/configuracion" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Configuración
                   </NavLink>
-                  <NavLink to="/" role="menuitem" onClick={() => setMenuOpen(false)}>
+                  <NavLink to="/cuenta" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Mi cuenta
                   </NavLink>
                   <button type="button" role="menuitem" onClick={() => void signOut()}>
@@ -292,6 +268,23 @@ function NavIcon({ name }: { name: string }) {
       </svg>
     );
   }
+  if (name === 'shift') {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7.5V12l3 2" />
+      </svg>
+    );
+  }
+  if (name === 'team') {
+    return (
+      <svg {...common}>
+        <circle cx="9" cy="8.5" r="3" />
+        <path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" />
+        <path d="M16 6.5a2.8 2.8 0 0 1 0 5.4M17.5 14.5c1.8.5 3 2.1 3 4.5" />
+      </svg>
+    );
+  }
   if (name === 'credits') {
     return (
       <svg {...common}>
@@ -315,6 +308,16 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <path d="M4 19V5M4 19h16" />
         <path d="m7 14 4-4 3 2 5-6" />
+      </svg>
+    );
+  }
+  if (name === 'plan') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="5.5" width="18" height="13" rx="2.5" />
+        <path d="M3 10h18" />
+        <path d="M7 15h4" />
+        <circle cx="16.5" cy="15" r="1.4" />
       </svg>
     );
   }
