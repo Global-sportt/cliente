@@ -7,9 +7,9 @@ import { routesPreviewOpen } from './routePreview';
 import { useMemberships } from './useMemberships';
 
 /** Redirige a onboarding de sede o al panel según las membresías del usuario. */
-export function PostAuthRedirect() {
+export function PostAuthRedirect({ from: fromProp }: { from?: string } = {}) {
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from;
+  const from = fromProp ?? (location.state as { from?: string } | null)?.from;
 
   if (from && isAccountPath(from)) {
     return <Navigate to={from} replace />;

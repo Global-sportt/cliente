@@ -80,6 +80,9 @@ describe('HomePage', () => {
     expect(screen.getAllByText('Ana Pérez').length).toBeGreaterThan(0);
     expect(screen.getByText('es-CO')).toBeTruthy();
     expect(screen.getByText('Sesión protegida')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Volver al panel' }).getAttribute('href')).toBe(
+      '/panel',
+    );
   });
 
   it('cierra la sesión y navega al login', async () => {

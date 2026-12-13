@@ -1,7 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { getAuthProviders, startGoogleOAuth } from '../api/client';
 
-export function GoogleButton({ label }: { label?: string }) {
+export function GoogleButton({
+  label,
+  returnTo,
+}: {
+  label?: string;
+  returnTo?: string;
+}) {
   const { data, isPending, isError } = useQuery({
     queryKey: ['auth-providers'],
     queryFn: getAuthProviders,
@@ -15,7 +21,7 @@ export function GoogleButton({ label }: { label?: string }) {
     <button
       type="button"
       className="button button-google"
-      onClick={startGoogleOAuth}
+      onClick={() => startGoogleOAuth(returnTo)}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18">
         <path

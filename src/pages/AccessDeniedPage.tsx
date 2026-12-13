@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import type { CapabilityCode } from '../api/capabilities';
 import type { MembershipStatus } from '../api/establishments';
 import type { PermissionScopeRequirement } from '../auth/permissionScope';
 
@@ -35,10 +36,12 @@ const SCOPE_LABELS: Record<PermissionScopeRequirement, string> = {
 
 export function AccessDeniedPage({
   permission,
+  capability,
   scope = 'tenant',
   membershipStatus,
 }: {
   permission: string;
+  capability?: CapabilityCode;
   scope?: PermissionScopeRequirement;
   membershipStatus?: MembershipStatus | null;
 }) {
@@ -56,11 +59,19 @@ export function AccessDeniedPage({
         <h1 id="denied-title">
           {membership
             ? membership.title
-            : 'No tienes permiso para esta pantalla'}
+            : capability
+              ? 'Tu plan no incluye esta función'
+              : 'No tienes permiso para esta pantalla'}
         </h1>
 
         {membership ? (
           <p>{membership.body}</p>
+        ) : capability ? (
+          <p>
+            Tu sesión está activa, pero el plan de este establecimiento no
+            incluye la capacidad <code>{capability}</code>. Si crees que es un
+            error, pide a un dueño que revise el plan contratado.
+          </p>
         ) : (
           <p>
             Tu sesión está activa, pero no incluye la clave{' '}

@@ -17,6 +17,7 @@ const perms = vi.hoisted(() => ({
   allowed: new Set<string>(),
   calls: [] as Array<{ code: string; scope?: string }>,
 }));
+const caps = vi.hoisted(() => ({ allowed: new Set<string>() }));
 
 vi.mock('../../auth/AuthProvider', () => ({
   useAuth: () => ({ user: auth.user, logout: auth.logout }),
@@ -29,6 +30,12 @@ vi.mock('../../auth/usePermissions', () => ({
       perms.calls.push({ code, scope: options?.scope });
       return perms.allowed.has(code);
     },
+  }),
+}));
+vi.mock('../../auth/useCapabilities', () => ({
+  useCapabilities: () => ({
+    hasCapability: (code: string) => caps.allowed.has(code),
+    isLoading: false,
   }),
 }));
 vi.mock('../../auth/routePreview', () => ({ routesPreviewOpen: () => false }));
@@ -71,8 +78,18 @@ describe('DashboardLayout', () => {
     owner.owner = true;
     owner.staff = false;
     master.isMaster = false;
-    perms.allowed = new Set(['report:read']);
+    perms.allowed = new Set([
+      'establishment:read',
+      'space:read',
+      'booking:read',
+      'price:read',
+      'price:manage',
+      'payment:read',
+      'report:read',
+      'establishment:update',
+    ]);
     perms.calls = [];
+    caps.allowed = new Set(['noticias.crear']);
     setViewport(false);
   });
 
@@ -89,6 +106,35 @@ describe('DashboardLayout', () => {
     renderLayout();
 
     expect(screen.queryByRole('link', { name: /Recaudo/ })).toBeNull();
+  });
+
+  it('filtra cada entrada del menú por su clave de permiso', () => {
+    perms.allowed = new Set(['establishment:read']);
+    renderLayout();
+
+    expect(screen.getByRole('link', { name: /Dashboard/ })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Reservas/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Reportes/ })).toBeNull();
+  });
+
+  it('oculta Noticias sin la capacidad noticias.crear', () => {
+    caps.allowed = new Set();
+    renderLayout();
+
+    expect(screen.queryByRole('link', { name: /^Noticias$/ })).toBeNull();
+    expect(
+      screen.getAllByRole('link', { name: /Notificaciones/ }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('lleva Mi cuenta al perfil autenticado', () => {
+    renderLayout();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ana Pérez/ }));
+
+    expect(screen.getByRole('menuitem', { name: 'Mi cuenta' }).getAttribute('href')).toBe(
+      '/cuenta',
+    );
   });
 
   it('pinta la navegación, el usuario y el contenido de la ruta', () => {
