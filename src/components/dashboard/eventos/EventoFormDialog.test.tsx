@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Competition } from '../../../api/eventos';
 
@@ -72,6 +72,23 @@ const competition: Competition = {
   createdAt: '2026-12-01T00:00:00.000Z',
   updatedAt: '2026-12-01T00:00:00.000Z',
 };
+
+/** Competencia con fechas: los instantes de la API, no horas de pared. */
+const datedCompetition: Competition = {
+  ...competition,
+  registrationClosesAt: '2027-04-09T14:00:00.000Z',
+  startsAt: '2027-04-10T14:00:00.000Z',
+  endsAt: '2027-04-10T22:00:00.000Z',
+};
+
+/** Promesa que la prueba resuelve a mano: simula la ficha que llega tarde. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 function renderDialog(options: { competition?: Competition | null } = {}) {
   const onClose = vi.fn();
@@ -259,6 +276,77 @@ describe('EventoFormDialog', () => {
     expect(submit.disabled).toBe(true);
     fireEvent.click(submit);
 
+    expect(api.createCompetition).not.toHaveBeenCalled();
+  });
+
+  it('conserva los instantes que la persona no tocó cuando la zona llega después', async () => {
+    const zone = deferred<{ id: string; name: string; timezone: string }>();
+    venueApi.fetchEstablishment.mockReset().mockReturnValue(zone.promise);
+    renderDialog({ competition: datedCompetition });
+
+    // La persona escribe solo el inicio mientras la ficha de la sede viaja.
+    fireEvent.change(screen.getByLabelText(/^Inicio/), {
+      target: { value: '2027-04-10T08:30' },
+    });
+
+    await act(async () => {
+      zone.resolve({ id: 'est-1', name: 'Sede Norte', timezone: 'America/Bogota' });
+      await zone.promise;
+    });
+
+    // Fin y cierre se re-expresan en el reloj de la sede conservando su
+    // instante; el inicio queda como lo escribió la persona.
+    await waitFor(() =>
+      expect((screen.getByLabelText(/^Fin/) as HTMLInputElement).value).toBe(
+        '2027-04-10T17:00',
+      ),
+    );
+    expect(
+      (screen.getByLabelText(/^Cierre de inscripción/) as HTMLInputElement).value,
+    ).toBe('2027-04-09T09:00');
+    expect((screen.getByLabelText(/^Inicio/) as HTMLInputElement).value).toBe(
+      '2027-04-10T08:30',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => expect(api.updateCompetition).toHaveBeenCalledTimes(1));
+    const [, , input] = api.updateCompetition.mock.calls[0];
+    expect(input).toMatchObject({
+      // 08:30 en Bogotá son las 13:30Z.
+      startsAt: '2027-04-10T13:30:00.000Z',
+      // Los dos instantes que la persona no tocó no se movieron.
+      endsAt: '2027-04-10T22:00:00.000Z',
+      registrationClosesAt: '2027-04-09T14:00:00.000Z',
+    });
+  });
+
+  it('no guarda una hora que el cambio de horario borra en la sede', async () => {
+    venueApi.fetchEstablishment.mockReset().mockResolvedValue({
+      id: 'est-1',
+      name: 'Sede Norte',
+      timezone: 'America/New_York',
+    });
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/^Nombre/), {
+      target: { value: 'Copa DST' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Inicio/), {
+      // En Nueva York el 14 de marzo de 2027 el reloj salta de 02:00 a 03:00.
+      target: { value: '2027-03-14T02:30' },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Crear competencia' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Crear competencia' }));
+
+    expect(
+      await screen.findByText(/no existe en el reloj de la sede/),
+    ).toBeTruthy();
     expect(api.createCompetition).not.toHaveBeenCalled();
   });
 });
