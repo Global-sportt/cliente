@@ -16,6 +16,7 @@ import {
   planPeriodicities,
   planPriceFor,
   planPriceLabel,
+  planBannerVisible,
   planTransition,
   shouldShowUpgradeBanner,
   sortPlans,
@@ -100,6 +101,22 @@ describe('aviso de mejora del plan Free', () => {
     expect(isFreePlan('free')).toBe(true);
     expect(isFreePlan('Gratuito')).toBe(false);
     expect(isFreePlan(null)).toBe(false);
+  });
+
+  it('solo el dueño con lectura de promociones confirmada ve el aviso', () => {
+    const base = {
+      isOwner: true,
+      planId: 'free',
+      promotionsState: 'ready' as const,
+      activePromotions: 0,
+    };
+    expect(planBannerVisible(base)).toBe(true);
+    expect(planBannerVisible({ ...base, isOwner: false })).toBe(false);
+    expect(planBannerVisible({ ...base, promotionsState: 'loading' })).toBe(false);
+    expect(planBannerVisible({ ...base, promotionsState: 'error' })).toBe(false);
+    expect(planBannerVisible({ ...base, activePromotions: null })).toBe(false);
+    expect(planBannerVisible({ ...base, planId: 'basic' })).toBe(false);
+    expect(planBannerVisible({ ...base, planId: null })).toBe(false);
   });
 });
 

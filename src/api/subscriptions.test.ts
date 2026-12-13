@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   confirmPlanUpgrade,
   fetchPlanCatalog,
+  fetchPublicPlanCatalog,
   fetchVenueCapabilities,
   fetchVenueSubscription,
   quotePlanUpgrade,
@@ -183,6 +184,80 @@ describe('fetchPlanCatalog', () => {
     transport.setHandler(() => ({ status: 200, data: { currency: 'COP' } }));
 
     await expect(fetchPlanCatalog()).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+describe('fetchPublicPlanCatalog', () => {
+  /** Catálogo tal como lo publica `GET /public/plans` (contrato 2fac467). */
+  const publicPayload = {
+    currency: 'COP',
+    periodicities: ['monthly', 'quarterly', 'yearly'],
+    plans: [
+      { id: 'free', name: 'Gratuito', prices: null, benefits: [] },
+      {
+        id: 'basic',
+        name: 'Básico',
+        prices: { monthly: '49900', quarterly: '134730', yearly: 479040 },
+        benefits: [
+          { capability: 'eventos.gestionar', label: 'Crear competencias' },
+        ],
+      },
+      { id: 'roto', name: 'Sin nombre de beneficio', prices: null, benefits: [{ capability: 'x' }] },
+    ],
+  };
+
+  it('pide /public/plans sin sesión y normaliza precios y prestaciones', async () => {
+    transport.setHandler(() => ({ status: 200, data: publicPayload }));
+
+    const catalog = await fetchPublicPlanCatalog();
+
+    expect(transport.requests[0].url).toBe('/public/plans');
+    expect(transport.requests[0].method).toBe('get');
+    expect(catalog.currency).toBe('COP');
+    expect(catalog.plans).toHaveLength(3);
+    const basic = catalog.plans.find((plan) => plan.id === 'basic');
+    expect(basic?.prices).toEqual({
+      monthly: '49900',
+      quarterly: '134730',
+      yearly: '479040',
+    });
+    expect(basic?.benefits).toEqual([
+      { capability: 'eventos.gestionar', label: 'Crear competencias' },
+    ]);
+    // No se inventan `tier` ni `limits`: el contrato público no los envía.
+    expect(basic).not.toHaveProperty('limits');
+    expect(basic).not.toHaveProperty('tier');
+  });
+
+  it('conserva el Free con precios nulos', async () => {
+    transport.setHandler(() => ({ status: 200, data: publicPayload }));
+
+    const catalog = await fetchPublicPlanCatalog();
+
+    expect(catalog.plans.find((plan) => plan.id === 'free')?.prices).toBeNull();
+  });
+
+  it('descarta beneficios sin etiqueta', async () => {
+    transport.setHandler(() => ({ status: 200, data: publicPayload }));
+
+    const catalog = await fetchPublicPlanCatalog();
+
+    expect(catalog.plans.find((plan) => plan.id === 'roto')?.benefits).toEqual([]);
+  });
+
+  it('falla con 502 si la API responde un catálogo vacío', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: { currency: 'COP', periodicities: [], plans: [] },
+    }));
+
+    await expect(fetchPublicPlanCatalog()).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('falla con 502 si falta la lista de planes', async () => {
+    transport.setHandler(() => ({ status: 200, data: { currency: 'COP' } }));
+
+    await expect(fetchPublicPlanCatalog()).rejects.toMatchObject({ status: 502 });
   });
 });
 

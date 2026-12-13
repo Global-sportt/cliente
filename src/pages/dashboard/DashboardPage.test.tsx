@@ -3,12 +3,14 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useOwnerDashboard, useFirstAccessChecklist } = vi.hoisted(() => ({
+const { useOwnerDashboard, useOwnerPlan, useFirstAccessChecklist } = vi.hoisted(() => ({
   useOwnerDashboard: vi.fn(),
+  useOwnerPlan: vi.fn(),
   useFirstAccessChecklist: vi.fn(),
 }));
 
 vi.mock('../../dashboard/useOwnerDashboard', () => ({ useOwnerDashboard }));
+vi.mock('../../dashboard/useOwnerPlan', () => ({ useOwnerPlan }));
 vi.mock('../../dashboard/useFirstAccessChecklist', () => ({ useFirstAccessChecklist }));
 
 import { DashboardPage } from './DashboardPage';
@@ -60,7 +62,10 @@ const base = {
   ],
   activityState: 'ready' as const,
   content: {
+    promotionsActive: 3,
+    codesCreated: 5,
     news: [],
+    promotions: [],
   },
   promotions: {
     state: 'ready' as const,
@@ -102,6 +107,15 @@ describe('DashboardPage', () => {
   beforeEach(() => {
     useOwnerDashboard.mockReset();
     useOwnerDashboard.mockReturnValue(base);
+    useOwnerPlan.mockReset();
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'premium', name: 'Premium' },
+      capabilities: ['plans.promotions'],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
     useFirstAccessChecklist.mockReset();
     useFirstAccessChecklist.mockReturnValue(checklist);
   });
@@ -231,6 +245,98 @@ describe('DashboardPage', () => {
     expect(within(codesKpi as HTMLElement).getByText('—')).toBeTruthy();
     expect(screen.queryByText('3')).toBeNull();
     expect(screen.queryByText('5')).toBeNull();
+  });
+
+  it('muestra el aviso de planes solo en el plan Free sin promociones vigentes', () => {
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'free', name: 'Free' },
+      capabilities: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      promotions: { state: 'ready' as const, active: 0, codes: 0, feed: [] },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: /Publica promociones/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Ver planes' }).getAttribute('href')).toBe(
+      '/panel/planes',
+    );
+  });
+
+  it('oculta el aviso de planes si hay promociones activas', () => {
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'free', name: 'Free' },
+      capabilities: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('link', { name: 'Ver planes' })).toBeNull();
+  });
+
+  it('no muestra el aviso si el estado de las promociones es desconocido', () => {
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'free', name: 'Free' },
+      capabilities: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      promotions: { state: 'error' as const, active: null, codes: null, feed: [] },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('link', { name: 'Ver planes' })).toBeNull();
+  });
+
+  it('no muestra el aviso de planes al equipo', () => {
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'free', name: 'Free' },
+      capabilities: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      role: { owner: false, staff: true },
+      promotions: { state: 'ready' as const, active: 0, codes: 0, feed: [] },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('link', { name: 'Ver planes' })).toBeNull();
   });
 
   it('muestra el checklist de primer acceso del dueño', () => {

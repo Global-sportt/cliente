@@ -14,6 +14,9 @@ import {
   type DashboardTotals,
 } from '../../dashboard/useOwnerDashboard';
 import { CategoryChip, StatusPill } from '../../components/dashboard/content/ContentUi';
+import { PlanBanner } from '../../components/plans/PlanBanner';
+import { useOwnerPlan } from '../../dashboard/useOwnerPlan';
+import { planBannerVisible } from '../../lib/plans';
 import { FirstAccessChecklist } from '../../components/dashboard/FirstAccessChecklist';
 import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useFirstAccessChecklist } from '../../dashboard/useFirstAccessChecklist';
@@ -40,7 +43,14 @@ const TABS: Array<{ id: FeedTab; label: string }> = [
 
 export function DashboardPage() {
   const dashboard = useOwnerDashboard();
+  const ownerPlan = useOwnerPlan();
   const totals = dashboard.totals;
+  const showUpgrade = planBannerVisible({
+    isOwner: dashboard.role.owner,
+    planId: ownerPlan.plan?.id ?? null,
+    promotionsState: dashboard.promotions.state,
+    activePromotions: dashboard.promotions.active,
+  });
   const pickedVenueId = useActiveEstablishmentId();
   const checklistVenueId =
     (pickedVenueId &&
@@ -102,6 +112,7 @@ export function DashboardPage() {
 
   return (
     <div className="dash-home odash">
+      {showUpgrade && ownerPlan.plan && <PlanBanner planName={ownerPlan.plan.name} />}
       <div className="odash-kpi-block">
         <section className="odash-kpis" aria-label="Resumen del mes de todas tus sedes">
         <KpiCard

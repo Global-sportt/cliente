@@ -68,6 +68,31 @@ export function upgradeBannerVisible(input: {
   return isFreePlan(input.planId) && input.activePromotions === 0;
 }
 
+export type PromotionsReadState = 'loading' | 'error' | 'ready';
+
+/**
+ * Aviso de mejora del inicio del panel.
+ *
+ * Solo el dueño de la sede lo ve, solo en el plan efectivo Free y solo cuando
+ * las promociones se leyeron de la API y no hay ninguna vigente (`ready` con
+ * `0`). Con el estado desconocido (`loading`/`error`) no se pinta: un fallo de
+ * lectura no es prueba de que la sede no tenga promociones.
+ */
+export function planBannerVisible(input: {
+  isOwner: boolean;
+  planId: string | null | undefined;
+  promotionsState: PromotionsReadState;
+  activePromotions: number | null;
+}): boolean {
+  if (!input.isOwner) return false;
+  if (input.promotionsState !== 'ready') return false;
+  if (input.activePromotions === null) return false;
+  return upgradeBannerVisible({
+    planId: input.planId,
+    activePromotions: input.activePromotions,
+  });
+}
+
 export const PERIODICITY_LABEL: Record<Periodicity, string> = {
   monthly: 'mes',
   quarterly: 'trimestre',

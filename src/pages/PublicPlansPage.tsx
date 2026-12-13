@@ -2,10 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { shouldRetry } from '../api/client';
 import { apiMessage } from '../api/establishments';
-import { fetchPlanCatalog, subscriptionKeys } from '../api/subscriptions';
-import { useAuth } from '../auth/AuthProvider';
+import { fetchPublicPlanCatalog, subscriptionKeys } from '../api/subscriptions';
 import logo from '../assets/logo.png';
-import { PlanComparison } from '../components/plans/PlanComparison';
+import {
+  CREATE_ESTABLISHMENT_PATH,
+  PublicPlanComparison,
+} from '../components/plans/PublicPlanComparison';
 import { planEndpointFailure } from '../lib/plans';
 
 const MISSING_CATALOG_MESSAGE =
@@ -15,20 +17,16 @@ const SERVER_CATALOG_MESSAGE =
   'La API respondió con un error al leer los planes. No mostramos precios inventados; inténtalo de nuevo en unos segundos.';
 
 /**
- * Catálogo de planes.
+ * Catálogo público de planes (`/planes`).
  *
- * `GET /subscriptions/plans` exige sesión en la API, así que la vista no pide
- * precios sin usuario: sin sesión remite al acceso en lugar de mostrar un
- * catálogo inventado o un error de autorización.
+ * Anónimo: pide `GET /public/plans`, el catálogo comercial sin datos de la
+ * sede. Muestra precio por periodicidad y prestaciones tal como llegan; sin
+ * catálogo no inventa importes y remite al alta de establecimiento.
  */
 export function PublicPlansPage() {
-  const { status } = useAuth();
-  const authenticated = status === 'authenticated';
-
   const catalog = useQuery({
-    queryKey: subscriptionKeys.catalog(),
-    queryFn: fetchPlanCatalog,
-    enabled: authenticated,
+    queryKey: subscriptionKeys.publicCatalog(),
+    queryFn: fetchPublicPlanCatalog,
     retry: (failureCount, error) =>
       planEndpointFailure(error) ? false : shouldRetry(failureCount, error),
     staleTime: 5 * 60_000,
@@ -45,8 +43,8 @@ export function PublicPlansPage() {
             <Link className="header-link" to="/login">
               Iniciar sesión
             </Link>
-            <Link className="button-primary header-cta" to="/registro">
-              Crear cuenta
+            <Link className="button-primary header-cta" to={CREATE_ESTABLISHMENT_PATH}>
+              Crear establecimiento
             </Link>
           </div>
         </div>
@@ -58,54 +56,45 @@ export function PublicPlansPage() {
             <p className="plan-banner-kicker">Planes</p>
             <h1 id="public-plans-title">Elige cómo quieres hacer crecer tu sede</h1>
             <p>
-              Compara precio por periodicidad y límites comerciales. El catálogo
-              lo publica la API y se muestra con tu sesión.
+              Compara el precio por periodicidad y las prestaciones de cada plan.
+              El catálogo lo publica la API; no calculamos importes ni inventamos
+              límites.
             </p>
           </header>
 
-          {!authenticated && (
-            <p className="dash-empty" role="status">
-              Inicia sesión para ver los precios y los límites vigentes de cada
-              plan.{' '}
-              <Link className="header-link" to="/login">
-                Entrar
-              </Link>
-            </p>
-          )}
+          {catalog.isPending && <p className="dash-empty">Cargando planes…</p>}
 
-          {authenticated && catalog.isPending && (
-            <p className="dash-empty">Cargando planes…</p>
-          )}
-
-          {authenticated && catalog.error && planEndpointFailure(catalog.error) === 'missing' && (
+          {catalog.error && planEndpointFailure(catalog.error) === 'missing' && (
             <p className="dash-empty" role="status">
               {MISSING_CATALOG_MESSAGE}
             </p>
           )}
 
-          {authenticated && catalog.error && planEndpointFailure(catalog.error) === 'server' && (
+          {catalog.error && planEndpointFailure(catalog.error) === 'server' && (
             <p className="dash-empty" role="status">
               {SERVER_CATALOG_MESSAGE}
             </p>
           )}
 
-          {authenticated && catalog.error && !planEndpointFailure(catalog.error) && (
+          {catalog.error && !planEndpointFailure(catalog.error) && (
             <p className="dash-form-error" role="alert">
               {apiMessage(catalog.error)}
             </p>
           )}
 
-          {authenticated && catalog.data && (
-            <PlanComparison plans={catalog.data.plans} label="Catálogo de planes" />
-          )}
+          {catalog.data && <PublicPlanComparison plans={catalog.data.plans} />}
 
           <p className="plan-public-foot">
-            <Link className="header-link" to="/panel/planes">
-              Ver mi plan en el panel
+            <Link className="header-link" to={CREATE_ESTABLISHMENT_PATH}>
+              Crear mi establecimiento
             </Link>
             {' · '}
-            <Link className="header-link" to="/registro">
-              Registrar mi establecimiento
+            <Link className="header-link" to="/login">
+              Ya tengo cuenta
+            </Link>
+            {' · '}
+            <Link className="header-link" to="/panel/planes">
+              Ver mi plan en el panel
             </Link>
           </p>
         </section>
