@@ -1,10 +1,42 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useId, useState, type ChangeEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { API_BASE_URL, fetchMe } from '../api/client';
+import {
+  AVATAR_FILE_MESSAGES,
+  avatarFileProblem,
+  replaceAvatar,
+} from '../api/profile';
 import { useAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
+import { ageLabel } from '../credits/creditModel';
+import { dateInTimeZone } from '../dashboard/venueTime';
+import { localTimeZone } from '../lib/localTimeZone';
 import logo from '../assets/logo.png';
+
+const MONTHS = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+];
+
+/** `1995-04-23` → `23 abr 1995`; `null` cuando la fecha no existe o no vino. */
+function formatBirthDate(value: string | null): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((value ?? '').trim());
+  if (!match) return null;
+  const month = MONTHS[Number(match[2]) - 1];
+  if (!month) return null;
+  return `${Number(match[3])} ${month} ${match[1]}`;
+}
 
 function initials(name: string, email: string): string {
   const source = name.trim() || email;
@@ -16,10 +48,15 @@ function initials(name: string, email: string): string {
 }
 
 export function HomePage() {
-  const { status, user, logout, logoutAll } = useAuth();
+  const { status, user, logout, logoutAll, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const photoInputId = useId();
   const [busy, setBusy] = useState<'logout' | 'all' | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoProblem, setPhotoProblem] = useState<unknown>(null);
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null);
 
   const { data: profile } = useQuery({
     queryKey: ['me'],
@@ -35,6 +72,44 @@ export function HomePage() {
 
   const displayName = current.displayName ?? current.email.split('@')[0];
   const firstName = displayName.split(/\s+/)[0];
+  const birthDate = formatBirthDate(current.birthDate);
+  const age = ageLabel(current.birthDate, dateInTimeZone(localTimeZone()));
+
+  /**
+   * La foto la reemplaza el propio cliente: se firma la carga, el archivo va
+   * al almacenamiento y `PATCH /me/profile` guarda la URL. La sede solo ve el
+   * resultado en la ficha; ningún operador edita la foto de nadie.
+   */
+  const handlePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    // Permite volver a elegir el mismo archivo después de un error.
+    event.target.value = '';
+    if (!file) return;
+
+    const invalid = avatarFileProblem(file);
+    if (invalid) {
+      setPhotoNotice(null);
+      setPhotoProblem(new Error(AVATAR_FILE_MESSAGES[invalid]));
+      return;
+    }
+
+    setPhotoBusy(true);
+    setPhotoProblem(null);
+    setPhotoNotice(null);
+    try {
+      const avatarUrl = await replaceAvatar(file);
+      queryClient.setQueryData(['me'], (previous: typeof current | undefined) =>
+        previous ? { ...previous, avatarUrl } : previous,
+      );
+      await refreshUser();
+      setPhotoNotice('Foto actualizada. La sede ya la ve en tu ficha.');
+    } catch (failure) {
+      setPhotoProblem(failure);
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
 
   const handleLogout = async () => {
     setBusy('logout');
@@ -137,6 +212,49 @@ export function HomePage() {
               <h2>Tu perfil</h2>
             </div>
 
+            <div className="profile-photo">
+              {current.avatarUrl ? (
+                <img
+                  className="profile-photo-image"
+                  src={current.avatarUrl}
+                  alt={`Foto de ${displayName}`}
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span className="profile-photo-image profile-photo-fallback" aria-hidden="true">
+                  {initials(displayName, current.email)}
+                </span>
+              )}
+              <div className="profile-photo-actions">
+                <label
+                  className="button button-ghost button-compact"
+                  htmlFor={photoInputId}
+                  aria-disabled={photoBusy}
+                >
+                  {photoBusy ? 'Subiendo…' : 'Cambiar foto'}
+                </label>
+                <input
+                  id={photoInputId}
+                  className="visually-hidden"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handlePhoto}
+                  disabled={photoBusy}
+                />
+                <p className="field-hint">
+                  PNG, JPG o WebP de hasta 20 MB. La sede solo consulta tu foto:
+                  nadie más la edita.
+                </p>
+              </div>
+            </div>
+
+            <Alert error={photoProblem} />
+            {photoNotice && (
+              <p className="profile-photo-notice" role="status">
+                {photoNotice}
+              </p>
+            )}
+
             <dl className="detail-list">
               <div>
                 <dt>Correo</dt>
@@ -152,6 +270,14 @@ export function HomePage() {
               <div>
                 <dt>Nombre</dt>
                 <dd>{current.displayName ?? 'Sin nombre'}</dd>
+              </div>
+              <div>
+                <dt>Fecha de nacimiento</dt>
+                <dd>{birthDate ?? 'Sin registrar'}</dd>
+              </div>
+              <div>
+                <dt>Edad cumplida</dt>
+                <dd>{age}</dd>
               </div>
               <div>
                 <dt>Miembro desde</dt>

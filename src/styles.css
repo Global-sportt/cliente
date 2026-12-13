@@ -9788,3 +9788,64 @@ a.odash-action:hover {
     font-size: 18px;
   }
 }
+
+/* ── Foto y edad en la ficha propia del cliente (mtuf) ────────────────────── */
+
+.profile-photo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-photo-image {
+  display: grid;
+  width: 84px;
+  height: 84px;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #e7eef7;
+  border: 1px solid var(--line-strong);
+}
+
+.profile-photo-fallback {
+  color: var(--ink-soft);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.profile-photo-actions {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.profile-photo-actions label {
+  cursor: pointer;
+}
+
+.profile-photo-actions input:disabled + * {
+  opacity: 0.6;
+}
+
+.profile-photo-notice {
+  margin: 12px 0 0;
+  color: #1f7a3d;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (max-width: 620px) {
+  .profile-photo {
+    align-items: flex-start;
+  }
+
+  .profile-photo-image {
+    width: 64px;
+    height: 64px;
+  }
+}

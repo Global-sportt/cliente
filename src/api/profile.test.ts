@@ -1,0 +1,169 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  AVATAR_MAX_BYTES,
+  avatarFileProblem,
+  presignAvatar,
+  replaceAvatar,
+  updateMyProfile,
+  uploadAvatarFile,
+  type AvatarUploadTicket,
+} from './profile';
+import { installTransport } from './testTransport';
+
+const TICKET: AvatarUploadTicket = {
+  uploadUrl: 'https://media.mock/users/u1/avatar/a1.png?X-Amz-Signature=abc',
+  method: 'PUT',
+  headers: { 'content-type': 'image/png' },
+  key: 'users/u1/avatar/a1.png',
+  publicUrl: 'https://media.mock/users/u1/avatar/a1.png',
+  expiresAt: '2026-12-13T12:15:00.000Z',
+  maxBytes: AVATAR_MAX_BYTES,
+};
+
+function imageFile(type = 'image/png', size = 2048): File {
+  const file = new File(['x'], 'foto.png', { type });
+  Object.defineProperty(file, 'size', { value: size });
+  return file;
+}
+
+let transport: ReturnType<typeof installTransport>;
+
+describe('perfil propio (mtuf)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', { cookie: '' });
+    transport = installTransport(() => ({ status: 200, data: null }));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+  });
+
+  afterEach(() => {
+    transport.restore();
+    vi.unstubAllGlobals();
+  });
+
+  it('firma la carga del avatar con tipo y tamaño', async () => {
+    transport.setHandler(() => ({ status: 201, data: TICKET }));
+
+    await expect(
+      presignAvatar({ contentType: 'image/png', sizeBytes: 2048 }),
+    ).resolves.toEqual(TICKET);
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/me/uploads/avatar');
+    expect(request.method).toBe('post');
+    expect(request.data).toBe(
+      JSON.stringify({ contentType: 'image/png', sizeBytes: 2048 }),
+    );
+  });
+
+  it('sube el archivo a la URL firmada sin credenciales del portal', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await uploadAvatarFile(TICKET, imageFile());
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe(TICKET.uploadUrl);
+    expect(init.method).toBe('PUT');
+    // Sólo las cabeceras firmadas: ni sesión, ni CSRF, ni cookies del portal.
+    expect(init.headers).toEqual({ 'content-type': 'image/png' });
+    expect(JSON.stringify(init)).not.toContain('Authorization');
+  });
+
+  it('traduce un fallo del almacenamiento a ApiError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 403 })),
+    );
+
+    await expect(uploadAvatarFile(TICKET, imageFile())).rejects.toMatchObject({
+      status: 403,
+      code: 'AVATAR_UPLOAD_FAILED',
+    });
+  });
+
+  it('traduce una caída de red al subir', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('offline');
+      }),
+    );
+
+    await expect(uploadAvatarFile(TICKET, imageFile())).rejects.toMatchObject({
+      status: 0,
+      code: 'AVATAR_UPLOAD_FAILED',
+    });
+  });
+
+  it('guarda la fecha de nacimiento con PATCH /me/profile', async () => {
+    const summary = {
+      userId: 'u1',
+      displayName: 'Ana',
+      birthDate: '1995-04-23',
+      avatarUrl: null,
+      phone: null,
+    };
+    transport.setHandler(() => ({ status: 200, data: summary }));
+
+    await expect(updateMyProfile({ birthDate: '1995-04-23' })).resolves.toEqual(
+      summary,
+    );
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/me/profile');
+    expect(request.method).toBe('patch');
+    expect(request.data).toBe(JSON.stringify({ birthDate: '1995-04-23' }));
+  });
+
+  it('reemplaza la foto en tres pasos y devuelve la URL pública', async () => {
+    transport.setHandler(() => ({ status: 201, data: TICKET }));
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    transport.setHandler((request) =>
+      request.url === '/me/uploads/avatar'
+        ? { status: 201, data: TICKET }
+        : {
+            status: 200,
+            data: {
+              userId: 'u1',
+              displayName: null,
+              birthDate: null,
+              avatarUrl: TICKET.publicUrl,
+              phone: null,
+            },
+          },
+    );
+
+    await expect(replaceAvatar(imageFile())).resolves.toBe(TICKET.publicUrl);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const urls = transport.requests.map((request) => `${request.method} ${request.url}`);
+    expect(urls).toEqual(['post /me/uploads/avatar', 'patch /me/profile']);
+    expect(transport.requests.at(-1)!.data).toBe(
+      JSON.stringify({ avatarUrl: TICKET.publicUrl }),
+    );
+  });
+
+  it('rechaza el archivo inválido antes de pedir la URL firmada', async () => {
+    await expect(replaceAvatar(imageFile('application/pdf'))).rejects.toMatchObject({
+      status: 400,
+      code: 'AVATAR_FILE_INVALID',
+    });
+    expect(transport.requests).toHaveLength(0);
+  });
+
+  it('valida tipo, tamaño y archivo vacío', () => {
+    expect(avatarFileProblem(imageFile('image/jpeg', 1024))).toBeNull();
+    expect(avatarFileProblem(imageFile('application/pdf', 1024))).toBe('type');
+    expect(avatarFileProblem(imageFile('image/png', 0))).toBe('empty');
+    expect(avatarFileProblem(imageFile('image/png', AVATAR_MAX_BYTES + 1))).toBe(
+      'size',
+    );
+    expect(avatarFileProblem(imageFile('image/png', AVATAR_MAX_BYTES))).toBeNull();
+  });
+});
