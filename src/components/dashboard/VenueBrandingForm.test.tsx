@@ -8,6 +8,17 @@ const api = vi.hoisted(() => ({
   uploadEstablishmentImage: vi.fn(),
 }));
 
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
+
+vi.mock('../../auth/AuthProvider', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../auth/AuthProvider')>();
+  return {
+    ...actual,
+    useOptionalAuth: () => (auth.user ? ({ user: auth.user } as never) : null),
+  };
+});
+
 vi.mock('../../api/establishments', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../api/establishments')>();
@@ -49,16 +60,23 @@ function renderForm(options: {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
-  render(
+  const tree = () => (
     <QueryClientProvider client={queryClient}>
       <VenueBrandingForm
         establishmentId="est-1"
         detail={options.data ?? detail()}
         canEdit={options.canEdit ?? true}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { queryClient, invalidate };
+  const view = render(tree());
+  return {
+    queryClient,
+    invalidate,
+    // Vuelve a pintar con la sesión vigente antes de que responda el paso que
+    // está en vuelo.
+    rerender: () => view.rerender(tree()),
+  };
 }
 
 beforeEach(() => {
@@ -68,6 +86,7 @@ beforeEach(() => {
     ...detail(),
     ...patch,
   }));
+  auth.user = { id: 'first-user' };
   Object.defineProperty(URL, 'createObjectURL', {
     value: vi.fn(() => 'blob:preview'),
     configurable: true,
@@ -239,6 +258,40 @@ describe('VenueBrandingForm', () => {
         'Tu membresía no tiene permiso para esta acción. Pide a un dueño que revise tu acceso.',
       ),
     ).toBeTruthy();
+    expect(screen.queryByText('Identidad visual actualizada.')).toBeNull();
+  });
+
+  it('no guarda la marca si la sesión cambió mientras viajaba la imagen', async () => {
+    let finishUpload!: (url: string) => void;
+    api.uploadEstablishmentImage.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          finishUpload = resolve;
+        }),
+    );
+    const view = renderForm();
+    const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {
+      type: 'image/png',
+    });
+
+    fireEvent.change(screen.getByLabelText('Subir logo'), {
+      target: { files: [file] },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Guardar identidad visual' }),
+    );
+    await waitFor(() =>
+      expect(api.uploadEstablishmentImage).toHaveBeenCalledTimes(1),
+    );
+
+    // Otra cuenta toma la sesión mientras la imagen viaja a la URL firmada: la
+    // URL pública no puede escribirse en la sede con esa identidad.
+    auth.user = { id: 'second-user' };
+    view.rerender();
+    finishUpload('https://cdn.example.com/est-1/profile/new.png');
+
+    expect(await screen.findByText(/Tu sesión expiró/)).toBeTruthy();
+    expect(api.updateEstablishment).not.toHaveBeenCalled();
     expect(screen.queryByText('Identidad visual actualizada.')).toBeNull();
   });
 
