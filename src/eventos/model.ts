@@ -206,9 +206,25 @@ export function formatEventMoment(iso: string | null, timeZone?: string | null):
   }
 }
 
-/** Valor de `<input type="datetime-local">` → ISO, o null si está vacío. */
-export function localInputToIso(value: string): string | undefined {
+/**
+ * Valor de `<input type="datetime-local">` → ISO, o undefined si está vacío.
+ *
+ * Con `timeZone` (la de la sede) la hora escrita se interpreta en el reloj de
+ * la sede; sin ella se mantiene el respaldo del navegador para los helpers
+ * genéricos que aún no conocen una sede.
+ */
+export function localInputToIso(
+  value: string,
+  timeZone?: string | null,
+): string | undefined {
   if (!value.trim()) return undefined;
+  if (timeZone) {
+    const wall = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+    if (wall) {
+      const instant = wallClockInstant(`${wall[1]}-${wall[2]}-${wall[3]}`, `${wall[4]}:${wall[5]}`, timeZone);
+      return instant ? instant.toISOString() : undefined;
+    }
+  }
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
@@ -333,7 +349,7 @@ export function applyEventType(
  */
 export function buildCompetitionInput(
   values: CompetitionFormValues,
-  options: { extraVenueIds: string[]; currency: string },
+  options: { extraVenueIds: string[]; currency: string; timeZone?: string | null },
 ): { errors: CompetitionFormErrors; input: CompetitionInput | null } {
   const errors: CompetitionFormErrors = {};
   const name = values.name.trim();
@@ -360,9 +376,14 @@ export function buildCompetitionInput(
     errors.phases = 'Cada fase admite 40 caracteres como máximo.';
   }
 
-  const startsAt = localInputToIso(values.startsAt);
-  const endsAt = localInputToIso(values.endsAt);
-  const registrationClosesAt = localInputToIso(values.registrationClosesAt);
+  // Las fechas se escriben en el reloj de la sede: el navegador del operador
+  // puede estar en otra zona y correría el inicio y el cierre de inscripción.
+  const startsAt = localInputToIso(values.startsAt, options.timeZone);
+  const endsAt = localInputToIso(values.endsAt, options.timeZone);
+  const registrationClosesAt = localInputToIso(
+    values.registrationClosesAt,
+    options.timeZone,
+  );
   if (values.startsAt && !startsAt) errors.dates = 'La fecha de inicio no es válida.';
   if (values.endsAt && !endsAt) errors.dates = 'La fecha de fin no es válida.';
   if (values.registrationClosesAt && !registrationClosesAt) {
@@ -413,6 +434,7 @@ export function buildCompetitionInput(
 export function competitionToForm(
   competition: Competition,
   currency: string,
+  timeZone?: string | null,
 ): CompetitionFormValues {
   const preset = sportPreset(competition.sport.code);
   const singlePhase =
@@ -436,9 +458,9 @@ export function competitionToForm(
     phases: competition.phases.join(', '),
     prize: competition.prize ?? '',
     rules: competition.rules ?? '',
-    registrationClosesAt: isoToLocalInput(competition.registrationClosesAt),
-    startsAt: isoToLocalInput(competition.startsAt),
-    endsAt: isoToLocalInput(competition.endsAt),
+    registrationClosesAt: isoToLocalInput(competition.registrationClosesAt, timeZone),
+    startsAt: isoToLocalInput(competition.startsAt, timeZone),
+    endsAt: isoToLocalInput(competition.endsAt, timeZone),
   };
 }
 

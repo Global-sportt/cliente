@@ -22,6 +22,16 @@ vi.mock('../../../api/eventos', async (importOriginal) => {
   };
 });
 
+const venueApi = vi.hoisted(() => ({ fetchEstablishment: vi.fn() }));
+
+vi.mock('../../../api/establishments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../api/establishments')>();
+  return {
+    ...actual,
+    fetchEstablishment: venueApi.fetchEstablishment,
+  };
+});
+
 import { ToastProvider } from '../../ToastProvider';
 import { EventoPartidos } from './EventoPartidos';
 
@@ -97,6 +107,11 @@ function inputFor(container: HTMLElement, label: string): HTMLInputElement {
 }
 
 beforeEach(() => {
+  venueApi.fetchEstablishment.mockReset().mockResolvedValue({
+    id: 'est-1',
+    name: 'Sede Norte',
+    timezone: 'America/Bogota',
+  });
   api.fetchMatches.mockReset().mockResolvedValue([]);
   api.fetchRegistrations
     .mockReset()
@@ -177,13 +192,20 @@ describe('EventoPartidos · estados y reglas de negocio', () => {
     fireEvent.change(screen.getByLabelText('Fecha (opcional)'), {
       target: { value: '2027-01-10T15:00' },
     });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Programar partido' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Programar partido' }));
 
     await waitFor(() => expect(api.createMatch).toHaveBeenCalledTimes(1));
+    // 15:00 en Bogotá son las 20:00Z: la fecha va en el reloj de la sede.
     expect(api.createMatch.mock.calls[0][2]).toEqual({
       homeRegistrationId: 'r1',
       awayRegistrationId: 'r2',
-      scheduledAt: new Date('2027-01-10T15:00').toISOString(),
+      scheduledAt: '2027-01-10T20:00:00.000Z',
     });
   });
 

@@ -232,6 +232,12 @@ export function EventoCalendario({
     event.preventDefault();
     setError(null);
     setConflict(null);
+    if (!venueTimeZone) {
+      // Sin la zona de la sede la franja se reservaría en la hora del
+      // navegador: no se guarda hasta que la API diga cuál es su reloj.
+      setErrors({ range: 'Falta la zona horaria de la sede: espera a que cargue para reservar.' });
+      return;
+    }
     const built = buildBlockInput({
       matchId,
       establishmentId: venueId,
@@ -246,7 +252,7 @@ export function EventoCalendario({
     create.mutate();
   }
 
-  const rangeValid = Boolean(blockRange(date, startsAt, endsAt, venueTimeZone));
+  const rangeValid = Boolean(venueTimeZone) && Boolean(blockRange(date, startsAt, endsAt, venueTimeZone));
 
   return (
     <div>
@@ -336,6 +342,12 @@ export function EventoCalendario({
               {errors.range}
             </p>
           ) : null}
+          {venueTimeZone ? null : (
+            <p className="content-field-hint" role="status">
+              La fecha y las horas se reservan en el reloj de la sede: se habilitan
+              cuando cargue su zona horaria.
+            </p>
+          )}
           {conflict ? (
             <div className="alert" role="alert">
               <p>{conflictMessage(conflict, venueTimeZone)}</p>
