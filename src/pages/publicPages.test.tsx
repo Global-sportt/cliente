@@ -15,7 +15,11 @@ const api = vi.hoisted(() => ({
   fetchBookingTransferInstructions: vi.fn(),
 }));
 
-vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: auth.status }) }));
+vi.mock('../auth/AuthProvider', () => ({
+  useAuth: () => ({ status: auth.status }),
+  // Estas páginas se prueban sin proveedor: conservan el camino previo.
+  useOptionalAuth: () => null,
+}));
 vi.mock('../auth/useMemberships', () => ({
   useMemberships: () => ({ memberships: [{ status: 'active', groups: ['player'] }], isLoading: false }),
 }));

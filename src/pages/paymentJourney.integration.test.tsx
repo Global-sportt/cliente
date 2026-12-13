@@ -52,8 +52,7 @@ const session = (status: typeof authState.status) => ({
 
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => session(authState.status),
-  useOptionalAuth: () =>
-    authState.status === 'anonymous' ? null : session(authState.status),
+  useOptionalAuth: () => session(authState.status),
 }));
 
 vi.mock('../auth/useMemberships', () => ({
@@ -374,5 +373,28 @@ describe('m3ar login y retorno al enlace del correo', () => {
 
     expect(await screen.findByRole('heading', { name: /Hola, Jugadora/ })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Pago de tu reserva' })).toBeNull();
+  });
+});
+
+describe('m3ar sin sesión no consulta la reserva ni se queda cargando', () => {
+  it('el enlace del correo pide login con destino, sin llamar a /me/bookings', async () => {
+    authState.status = 'anonymous';
+    renderApp(`/pagar/reserva/${OWN.pendingCard}?status=paid`);
+
+    expect(await screen.findByText(/Necesitas iniciar sesión/)).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Iniciar sesión' }).getAttribute('href'),
+    ).toBe('/login');
+    expect(screen.queryByRole('heading', { name: 'Pago de tu reserva' })).toBeNull();
+    expect(transport.requests).toHaveLength(0);
+  });
+
+  it('el retorno de la pasarela pide login, sin llamar a /me/bookings', async () => {
+    authState.status = 'anonymous';
+    renderApp(`/reservas/${OWN.pendingCard}?status=paid`);
+
+    expect(await screen.findByText(/Necesitas iniciar sesión/)).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Pago confirmado' })).toBeNull();
+    expect(transport.requests).toHaveLength(0);
   });
 });

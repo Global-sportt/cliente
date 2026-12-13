@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { bookingKeys } from '../api/bookings';
 import { ApiError, shouldRetry } from '../api/client';
 import { apiMessage } from '../api/establishments';
 import { resolveBookingForPayment } from '../api/resolveBooking';
+import { useOptionalAuth } from '../auth/AuthProvider';
 import { STATUS_LABEL } from '../dashboard/bookingView';
 import {
   isBookingId,
@@ -22,11 +23,18 @@ import {
 export function BookingPaymentReturnPage() {
   const { bookingId } = useParams<{ bookingId: string }>();
   const validId = isBookingId(bookingId);
+  const location = useLocation();
+  const auth = useOptionalAuth();
+  const authLoading = auth?.status === 'loading';
+  // Fuera del proveedor (pruebas de la página) se conserva el comportamiento
+  // anterior; con proveedor, no se consulta la API hasta saber si hay sesión.
+  const sessionReady = auth === null || auth.status === 'authenticated';
+  const needsSession = auth !== null && !sessionReady && !authLoading;
 
   const bookingQuery = useQuery({
     queryKey: bookingKeys.detail(bookingId ?? '', null),
     queryFn: () => resolveBookingForPayment(bookingId!),
-    enabled: validId,
+    enabled: validId && sessionReady,
     retry: shouldRetry,
     refetchInterval: (query) =>
       query.state.data?.status === 'pending_payment' ? 3_000 : false,
@@ -49,22 +57,39 @@ export function BookingPaymentReturnPage() {
         <section className="panel dash-payment-return">
           <h1>{copy?.title ?? 'Estado de tu reserva'}</h1>
 
-          {!validId && (
+          {authLoading && <p className="dash-empty">Comprobando tu sesión…</p>}
+
+          {needsSession && (
+            <>
+              <p className="dash-form-error">
+                Necesitas iniciar sesión con el jugador dueño de la reserva para comprobar el pago.
+              </p>
+              <Link
+                className="button-primary"
+                to="/login"
+                state={{ from: location.pathname }}
+              >
+                Iniciar sesión
+              </Link>
+            </>
+          )}
+
+          {!authLoading && !needsSession && !validId && (
             <p className="dash-form-error">Falta un id de reserva válido en la URL.</p>
           )}
 
-          {validId && bookingQuery.isPending && (
+          {!authLoading && !needsSession && validId && bookingQuery.isPending && (
             <p className="dash-empty">Comprobando tu reserva…</p>
           )}
 
-          {validId && bookingQuery.isError && (
+          {!authLoading && !needsSession && validId && bookingQuery.isError && (
             <>
               <p className="dash-form-error">{lookupMessage}</p>
               {!lookupServerError && <p>No encontramos esa reserva.</p>}
             </>
           )}
 
-          {booking && copy && (
+          {!authLoading && !needsSession && booking && copy && (
             <>
               <p role={copy.tone === 'warning' ? 'alert' : 'status'}>{copy.message}</p>
               <p>

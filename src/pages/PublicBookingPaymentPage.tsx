@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { bookingKeys } from '../api/bookings';
 import { shouldRetry } from '../api/client';
@@ -7,6 +7,7 @@ import { fetchEstablishment } from '../api/establishments';
 import { apiMessage } from '../api/establishments';
 import { resolvePublicBookingForPayment } from '../api/resolveBooking';
 import type { Booking } from '../api/venue';
+import { useOptionalAuth } from '../auth/AuthProvider';
 import { AuthLayout } from '../components/AuthLayout';
 import { BookingPaymentModal } from '../components/dashboard/BookingPaymentModal';
 import { BookingTransferInstructions } from '../components/dashboard/BookingTransferInstructions';
@@ -28,11 +29,18 @@ export function PublicBookingPaymentPage() {
   const queryClient = useQueryClient();
   const [confirmed, setConfirmed] = useState<Booking | null>(null);
   const flowMock = paymentFlowMock();
+  const location = useLocation();
+  const auth = useOptionalAuth();
+  const authLoading = auth?.status === 'loading';
+  // Fuera del proveedor (pruebas de la página) se conserva el comportamiento
+  // anterior; con proveedor, no se consulta la API hasta saber si hay sesión.
+  const sessionReady = auth === null || auth.status === 'authenticated';
+  const needsSession = auth !== null && !sessionReady && !authLoading;
 
   const bookingQuery = useQuery({
     queryKey: bookingKeys.detail(bookingId ?? '', 'public'),
     queryFn: () => resolvePublicBookingForPayment(bookingId!),
-    enabled: validId,
+    enabled: validId && sessionReady,
     retry: shouldRetry,
   });
 
@@ -69,6 +77,28 @@ export function PublicBookingPaymentPage() {
       <AuthLayout>
         <h1>Pago de reserva</h1>
         <p className="dash-form-error">El enlace no tiene un id de reserva válido.</p>
+      </AuthLayout>
+    );
+  }
+
+  if (authLoading) {
+    return <FullPageLoader label="Comprobando tu sesión…" />;
+  }
+
+  if (needsSession) {
+    return (
+      <AuthLayout>
+        <h1>Pago de reserva</h1>
+        <p className="dash-form-error">
+          Necesitas iniciar sesión con el jugador dueño de la reserva para verla y pagarla.
+        </p>
+        <Link
+          className="header-link"
+          to="/login"
+          state={{ from: location.pathname }}
+        >
+          Iniciar sesión
+        </Link>
       </AuthLayout>
     );
   }
