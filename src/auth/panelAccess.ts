@@ -16,6 +16,13 @@ export interface PanelSection {
   permission: string;
   scope?: PermissionScopeRequirement;
   capability?: CapabilityCode;
+  /**
+   * Permiso de plataforma que sustituye a la capacidad de la sede. Una noticia
+   * general la publica el Maestro (`news:create` de plataforma) sin depender
+   * del plan de una sede, así que la pantalla no puede quedar cerrada por una
+   * capacidad que no aplica.
+   */
+  platformPermission?: string;
 }
 
 const PANEL_SECTION_DEFS = [
@@ -74,6 +81,8 @@ const PANEL_SECTION_DEFS = [
     icon: 'news',
     permission: 'establishment:read',
     capability: 'noticias.crear',
+    // Publicar una noticia general es del Maestro y no exige plan de sede.
+    platformPermission: 'news:create',
   },
   {
     path: '/panel/promociones',
@@ -143,4 +152,44 @@ export const PANEL_ACCESS = Object.fromEntries(
 
 export function panelSection(path: PanelSectionPath): PanelSection {
   return PANEL_ACCESS[path];
+}
+
+/** Predicados que comparten el menú y las rutas: no se reimplementan. */
+export interface PanelAccessCheck {
+  /** `usePermissions().requirePermission`. */
+  requirePermission: (
+    code: string,
+    options?: { scope?: PermissionScopeRequirement },
+  ) => boolean;
+  /** `useCapabilities().hasCapability`. */
+  hasCapability: (code: CapabilityCode) => boolean;
+}
+
+/**
+ * ¿La sesión puede ver y abrir esta sección?
+ *
+ * Exige la clave base con su alcance y, si la sección declara capacidad, la
+ * capacidad de la sede **o** el permiso de plataforma que la sustituye (una
+ * noticia general no depende del plan de la sede). Una sección sin capacidad
+ * no consulta el plan, así que un fallo de `/capabilities` no la cierra.
+ */
+export function sectionVisible(
+  section: PanelSection,
+  access: PanelAccessCheck,
+): boolean {
+  if (
+    !access.requirePermission(section.permission, {
+      scope: section.scope ?? 'tenant',
+    })
+  ) {
+    return false;
+  }
+  if (!section.capability) return true;
+  if (
+    section.platformPermission &&
+    access.requirePermission(section.platformPermission, { scope: 'platform' })
+  ) {
+    return true;
+  }
+  return access.hasCapability(section.capability);
 }

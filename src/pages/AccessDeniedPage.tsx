@@ -30,6 +30,7 @@ const NO_MEMBERSHIP = {
 
 const SCOPE_LABELS: Record<PermissionScopeRequirement, string> = {
   tenant: 'sede',
+  platform: 'plataforma',
   own: 'propio',
   any: 'cualquiera',
 };

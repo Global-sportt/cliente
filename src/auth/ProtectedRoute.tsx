@@ -54,12 +54,19 @@ export function PermissionRoute({
   permission,
   scope = 'tenant',
   capability,
+  platformPermission,
   establishmentId: explicitEstablishmentId,
   children,
 }: {
   permission: string;
   scope?: PermissionScopeRequirement;
   capability?: CapabilityCode;
+  /**
+   * Permiso de plataforma que sustituye a la capacidad de la sede. Lo declara
+   * la misma tabla del menú (`panelAccess`): una noticia general la publica el
+   * Maestro sin depender del plan de una sede.
+   */
+  platformPermission?: string;
   /**
    * Sede contra la que se evalúan permiso y capacidad. En las rutas con
    * `:establishmentId` se omite y se toma del parámetro; las pantallas del panel
@@ -143,8 +150,16 @@ export function PermissionRoute({
   // `Reintentar`. Una ruta sin `capability` no depende de esta lectura.
   const capabilityKnown = capabilities.context !== null;
   const capabilityUnverified = Boolean(capability) && capabilities.unverified;
+  /**
+   * Un permiso de plataforma sustituye a la capacidad de la sede: la pantalla
+   * opera sobre la plataforma (noticia general), no sobre el plan de una sede.
+   */
+  const platformScoped =
+    Boolean(platformPermission) &&
+    permissions.requirePermission(platformPermission!, { scope: 'platform' });
   const missingCapability =
     Boolean(capability) &&
+    !platformScoped &&
     (capabilityUnverified ||
       (capabilityKnown && !capabilities.hasCapability(capability!)));
 

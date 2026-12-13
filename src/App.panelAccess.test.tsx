@@ -41,6 +41,7 @@ import { AuthProvider } from './auth/AuthProvider';
 
 const state = vi.hoisted(() => ({
   auth: 'authenticated' as 'authenticated' | 'anonymous',
+  master: false,
   permissions: {} as Record<string, string>,
   capabilities: null as null | { status: number; data?: unknown },
   venues: [] as Array<{
@@ -106,7 +107,12 @@ const handler: TransportHandler = (request) => {
     case '/establishments/e1/capabilities':
       return state.capabilities ?? { status: 404 };
     case '/admin/users':
-      return { status: 403, data: { code: 'FORBIDDEN', message: 'Solo el maestro.' } };
+      return state.master
+        ? {
+            status: 200,
+            data: [{ id: 'u-master', email: 'maestra@test', displayName: 'Maestra' }],
+          }
+        : { status: 403, data: { code: 'FORBIDDEN', message: 'Solo el maestro.' } };
     default:
       throw new Error(`Solicitud inesperada: ${request.url}`);
   }
@@ -115,6 +121,7 @@ const handler: TransportHandler = (request) => {
 beforeEach(() => {
   vi.stubEnv('VITE_ROUTES_UNPROTECTED', '0');
   state.auth = 'authenticated';
+  state.master = false;
   state.permissions = { 'establishment:read': 'establishment', 'eventos:read': 'establishment' };
   state.capabilities = { status: 200, data: capabilitiesWith('eventos.gestionar', 'noticias.crear') };
   state.venues = [venue];
@@ -278,6 +285,32 @@ describe('rutas del panel con permiso y capacidad de la sede', () => {
 
     expect(await screen.findByText('pantalla de contraseñas')).toBeTruthy();
   });
+
+  it.each([
+    ['404', 404],
+    ['500', 500],
+  ])(
+    'un Maestro conserva Noticias con el plan sin verificar (%s)',
+    async (_label, status) => {
+      // El permiso de plataforma no depende del plan de una sede: publicar una
+      // noticia general debe seguir disponible aunque /capabilities no exista o
+      // falle de forma transitoria.
+      state.master = true;
+      state.venues = [venue];
+      state.permissions = {
+        'establishment:read': 'platform',
+        'news:create': 'platform',
+      };
+      state.capabilities = { status, data: { code: 'NO_PLAN' } };
+
+      renderAt('/panel/noticias');
+
+      expect(
+        await screen.findByText('pantalla de noticias', {}, { timeout: 5000 }),
+      ).toBeTruthy();
+      expect(screen.getByRole('link', { name: /^Noticias$/ })).toBeTruthy();
+    },
+  );
 });
 
 describe('rutas de sesión', () => {

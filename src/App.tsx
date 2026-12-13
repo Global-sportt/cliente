@@ -215,6 +215,7 @@ function PanelGuard({
       permission={access.permission}
       scope={access.scope}
       capability={access.capability}
+      platformPermission={access.platformPermission}
       establishmentId={establishmentId}
     >
       {children}
