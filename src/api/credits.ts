@@ -1,8 +1,6 @@
-import { assertPaginatedContinuation } from './paginatedList';
 import { request } from './client';
 import {
   creditsMockEnabled,
-  mockCloseCredit,
   mockCreateCredit,
   mockFetchCredit,
   mockFetchCredits,
@@ -309,9 +307,15 @@ function tenantPath(establishmentId: string, suffix: string): string {
   return `/establishments/${encodeURIComponent(establishmentId)}${suffix}`;
 }
 
-function creditParams(query: CreditListQuery): Record<string, string | number> {
-  const params: Record<string, string | number> = { limit: query.limit ?? 50 };
-  if (query.cursor) params.cursor = query.cursor;
+function creditParams(
+  query: CreditListQuery,
+  paging = true,
+): Record<string, string | number> {
+  const params: Record<string, string | number> = {};
+  if (paging) {
+    params.limit = query.limit ?? 50;
+    if (query.cursor) params.cursor = query.cursor;
+  }
   // La API nombra el estado final `paid`; el portal lo muestra como cerrado.
   if (query.status) params.status = query.status === 'closed' ? 'paid' : 'open';
   if (query.nationalId) params.nationalId = query.nationalId;
@@ -339,43 +343,6 @@ export function fetchCredits(
   return request<ApiCreditListDto>(tenantPath(establishmentId, '/credits'), {
     params: creditParams(query),
   }).then(mapApiCreditPage);
-}
-
-const MAX_CREDIT_PAGES = 50;
-
-/**
- * Recorre todas las páginas del filtro vigente para exportar la cartera
- * completa. Nunca pagina sobre una lista ya recortada en el navegador: el
- * cursor y los filtros son los mismos que ve la tabla.
- */
-export async function fetchAllCredits(
-  establishmentId: string,
-  filters: CreditFilters = {},
-  pageSize = 100,
-): Promise<Credit[]> {
-  const rows = new Map<string, Credit>();
-  const seenCursors = new Set<string>();
-  let cursor: string | undefined;
-
-  for (let page = 0; page < MAX_CREDIT_PAGES; page += 1) {
-    const data = await fetchCredits(establishmentId, {
-      ...filters,
-      limit: pageSize,
-      cursor,
-    });
-    for (const credit of data.items) rows.set(credit.id, credit);
-    if (!data.hasMore) return [...rows.values()];
-
-    assertPaginatedContinuation(data);
-    const next = data.nextCursor!;
-    if (seenCursors.has(next)) {
-      throw new Error('La API repitió el cursor de créditos; no se puede completar la exportación.');
-    }
-    seenCursors.add(next);
-    cursor = next;
-  }
-
-  throw new Error('La cartera supera el máximo de páginas que puede exportar el portal.');
 }
 
 export function fetchCredit(establishmentId: string, creditId: string): Promise<Credit> {
@@ -425,15 +392,19 @@ export function registerCreditPayment(
   ).then(mapApiCredit);
 }
 
-export function closeCredit(
+/**
+ * Descarga el XLSX que arma la API con **todas** las filas del filtro vigente.
+ * El endpoint ignora `limit` y `cursor`; el portal nunca recorta la cartera en
+ * el navegador ni la reconstruye por su cuenta.
+ */
+export function fetchCreditsExport(
   establishmentId: string,
-  creditId: string,
-): Promise<Credit> {
-  if (creditsMockEnabled()) return mockCloseCredit(establishmentId, creditId);
-  return request<ApiCreditDto>(
-    tenantPath(establishmentId, `/credits/${encodeURIComponent(creditId)}/close`),
-    { method: 'POST', data: {} },
-  ).then(mapApiCredit);
+  filters: CreditFilters = {},
+): Promise<Blob> {
+  return request<Blob>(tenantPath(establishmentId, '/credits/export'), {
+    responseType: 'blob',
+    params: creditParams(filters, false),
+  });
 }
 
 export function fetchCustomerProfile(

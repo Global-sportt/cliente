@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  closeCredit,
   createCreditFromBooking,
-  fetchAllCredits,
   fetchCredits,
+  fetchCreditsExport,
   fetchCustomerProfile,
   mapApiCredit,
   registerCreditPayment,
@@ -120,17 +119,30 @@ describe('créditos API', () => {
     expect(page.summary).toMatchObject({ count: 1, closedCount: 1, balanceMinor: '0' });
   });
 
-  it('recorre todas las páginas del filtro para exportar', async () => {
-    transport.setHandler((request) =>
-      request.params?.cursor === 'cur-2'
-        ? { status: 200, data: { items: [{ ...apiCredit, id: 'cr-2' }], hasMore: false, nextCursor: null } }
-        : { status: 200, data: { items: [apiCredit], hasMore: true, nextCursor: 'cur-2' } },
-    );
+  it('descarga el XLSX que arma la API con el filtro, sin paginar en el cliente', async () => {
+    const blob = new Blob(['xlsx'], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    transport.setHandler(() => ({ status: 200, data: blob }));
 
-    const all = await fetchAllCredits('est-1', { nationalId: '1020' }, 50);
+    const result = await fetchCreditsExport('est-1', {
+      nationalId: '1020',
+      createdFrom: '2026-12-01',
+      createdTo: '2026-12-31',
+      status: 'open',
+    });
 
-    expect(all.map((item) => item.id)).toEqual(['cr-1', 'cr-2']);
-    expect(transport.requests.map((request) => request.params?.cursor)).toEqual([undefined, 'cur-2']);
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/est-1/credits/export');
+    expect(request.responseType).toBe('blob');
+    // El endpoint ignora limit y cursor: el portal no recorta la cartera.
+    expect(request.params).toEqual({
+      status: 'open',
+      nationalId: '1020',
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
+    expect(result).toBeInstanceOf(Blob);
   });
 
   it('envía el abono en unidades menores numéricas y el método que espera la API', async () => {
@@ -149,14 +161,15 @@ describe('créditos API', () => {
     expect(request.data).toBe('{"amountMinor":5000000,"paymentMethod":"cash","note":"Caja"}');
   });
 
-  it('crea el crédito desde la reserva y cierra por sede', async () => {
+  it('crea el crédito desde la reserva: el total nunca viaja desde el portal', async () => {
     transport.setHandler(() => ({ status: 200, data: apiCredit }));
 
     await createCreditFromBooking('est-1', 'bk-1', 'key-2');
-    expect(transport.requests.at(-1)!.data).toBe('{"bookingId":"bk-1"}');
 
-    await closeCredit('est-1', 'cr-1');
-    expect(transport.requests.at(-1)!.url).toBe('/establishments/est-1/credits/cr-1/close');
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/est-1/credits');
+    expect(request.headers?.['Idempotency-Key']).toBe('key-2');
+    expect(request.data).toBe('{"bookingId":"bk-1"}');
   });
 
   it('normaliza la ficha del cliente con avatar y fecha sin hora', async () => {
@@ -190,7 +203,9 @@ describe('créditos API', () => {
 
     const request = transport.requests.at(-1)!;
     expect(request.method).toBe('put');
+    // La foto es del cliente deudor: nunca del perfil del operador.
     expect(request.url).toBe('/establishments/est-1/customers/cus-1/photo');
+    expect(request.url).not.toContain('/users/me');
     expect(profile.photoUrl).toBe('https://cdn/x.jpg');
   });
 

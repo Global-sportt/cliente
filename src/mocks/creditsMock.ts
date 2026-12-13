@@ -399,26 +399,11 @@ export async function mockRegisterCreditPayment(
   credit.payments = [...credit.payments, payment];
   credit.paidMinor = (BigInt(credit.paidMinor) + amount).toString();
   credit.balanceMinor = (balance - amount).toString();
-  save(establishmentId, state);
-  return clone(credit);
-}
-
-export async function mockCloseCredit(
-  establishmentId: string,
-  creditId: string,
-): Promise<Credit> {
-  const state = load(establishmentId);
-  const credit = state.credits.find((item) => item.id === creditId);
-  if (!credit) throw fail('CREDIT_NOT_FOUND', 'El crédito ya no existe en esta sede.');
-  if (credit.status === 'closed') return clone(credit);
-  if (BigInt(credit.balanceMinor) !== 0n) {
-    throw fail(
-      'CREDIT_BALANCE_PENDING',
-      'Solo puedes cerrar un crédito con saldo cero.',
-    );
+  // La API cierra en la misma transacción cuando el abono salda el saldo.
+  if (credit.balanceMinor === '0') {
+    credit.status = 'closed';
+    credit.closedAt = payment.createdAt;
   }
-  credit.status = 'closed';
-  credit.closedAt = new Date().toISOString();
   save(establishmentId, state);
   return clone(credit);
 }

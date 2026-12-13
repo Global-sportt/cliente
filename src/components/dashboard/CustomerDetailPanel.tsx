@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  closeCredit,
   creditKeys,
   registerCreditPayment,
   type Credit,
@@ -70,7 +69,6 @@ export function CustomerDetailPanel({
   const [method, setMethod] = useState<CreditPaymentMethod>('cash');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  const [confirmingClose, setConfirmingClose] = useState(false);
 
   const balanceMinor = creditBalanceMinor(credit);
   const settled = isCreditSettled({ balanceMinor });
@@ -101,39 +99,22 @@ export function CustomerDetailPanel({
         input,
         newIdempotencyKey(),
       ),
-    onSuccess: async (updated, input) => {
+    onSuccess: async (updated) => {
       queryClient.setQueryData(creditKeys.detail(establishmentId, credit.id), updated);
       setAmount('');
       setNote('');
       setFormError(null);
       toast.success({
-        title: input.amountMinor === credit.balanceMinor ? 'Abono completo' : 'Abono registrado',
+        title: updated.status === 'closed' ? 'Crédito cerrado' : 'Abono registrado',
         message:
-          input.amountMinor === credit.balanceMinor
-            ? 'El saldo quedó en cero. Ya puedes cerrar el crédito.'
+          updated.status === 'closed'
+            ? 'El abono saldó el saldo y el crédito quedó cerrado.'
             : `Saldo pendiente: ${formatMinor(updated.balanceMinor)}.`,
       });
       await invalidateList();
     },
     onError: (error) => {
       setFormError(creditErrorMessage(error));
-    },
-  });
-
-  const close = useMutation({
-    mutationFn: () => closeCredit(establishmentId, credit.id),
-    onSuccess: async (updated) => {
-      queryClient.setQueryData(creditKeys.detail(establishmentId, credit.id), updated);
-      setConfirmingClose(false);
-      toast.success({
-        title: 'Crédito cerrado',
-        message: 'El crédito quedó cerrado con saldo cero.',
-      });
-      await invalidateList();
-    },
-    onError: (error) => {
-      setConfirmingClose(false);
-      toast.error({ title: 'No se pudo cerrar', message: creditErrorMessage(error) });
     },
   });
 
@@ -317,7 +298,8 @@ export function CustomerDetailPanel({
                 </label>
               </div>
               <p className="credit-payment-hint" id="credit-payment-hint">
-                Puedes abonar cualquier monto hasta el saldo pendiente. El abono queda en el historial.
+                Puedes abonar cualquier monto hasta el saldo pendiente. Cuando el abono salda el
+                saldo, el crédito se cierra en la misma operación; un abono parcial no cierra.
               </p>
               <div className="inline-actions credit-payment-actions">
                 <button
@@ -348,45 +330,10 @@ export function CustomerDetailPanel({
           ) : null}
 
           {credit.status === 'open' && settled ? (
-            <section className="credit-close-box" aria-labelledby="credit-close-title">
-              <h3 id="credit-close-title">Cerrar crédito</h3>
-              <p>
-                El saldo está en cero. El cierre deja el crédito solo de consulta y no se puede
-                deshacer.
-              </p>
-              {!canManage ? (
-                <p className="credit-payment-hint">
-                  Tu grupo puede consultar el crédito, pero no cerrarlo.
-                </p>
-              ) : confirmingClose ? (
-                <div className="inline-actions">
-                  <button
-                    type="button"
-                    className="button button-primary button-compact"
-                    onClick={() => close.mutate()}
-                    disabled={close.isPending}
-                  >
-                    {close.isPending ? 'Cerrando…' : 'Confirmar cierre'}
-                  </button>
-                  <button
-                    type="button"
-                    className="button button-ghost button-compact"
-                    onClick={() => setConfirmingClose(false)}
-                    disabled={close.isPending}
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="button button-primary button-compact"
-                  onClick={() => setConfirmingClose(true)}
-                >
-                  Cerrar crédito
-                </button>
-              )}
-            </section>
+            <p className="credit-payment-hint" role="status">
+              El crédito no tiene saldo pendiente. La API lo cierra al registrar el abono que
+              salda el saldo.
+            </p>
           ) : null}
 
           {credit.status === 'open' && !settled ? (

@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Credit } from '../api/credits';
 import {
+  CREDIT_STATUS_LABEL,
   EMPTY_CREDIT_FILTERS,
   ageLabel,
   canCloseCredit,
   completedYears,
   creditBalanceMinor,
   creditFiltersKey,
+  creditRangeDays,
   isCreditRangeInvalid,
+  isCreditRangeTooLong,
   matchesCreditFilters,
   minorToPesosInput,
   normalizeCreditFilters,
@@ -77,6 +80,23 @@ describe('filtros de la cartera', () => {
     expect(isCreditRangeInvalid({ ...EMPTY_CREDIT_FILTERS, createdFrom: '2026-12-31', createdTo: '2026-12-01' })).toBe(true);
     expect(isCreditRangeInvalid({ ...EMPTY_CREDIT_FILTERS, createdFrom: '2026-12-01', createdTo: '2026-12-31' })).toBe(false);
     expect(isCreditRangeInvalid({ ...EMPTY_CREDIT_FILTERS, createdFrom: '2026-12-01' })).toBe(false);
+  });
+
+  it('acota el rango de creación a 366 días como la API', () => {
+    expect(
+      creditRangeDays({ ...EMPTY_CREDIT_FILTERS, createdFrom: '2026-01-01', createdTo: '2026-12-31' }),
+    ).toBe(365);
+    expect(
+      isCreditRangeTooLong({ ...EMPTY_CREDIT_FILTERS, createdFrom: '2025-01-01', createdTo: '2026-12-31' }),
+    ).toBe(true);
+    expect(
+      isCreditRangeTooLong({ ...EMPTY_CREDIT_FILTERS, createdFrom: '2026-12-01', createdTo: '2026-12-31' }),
+    ).toBe(false);
+    expect(creditRangeDays({ ...EMPTY_CREDIT_FILTERS, createdFrom: '2026-12-01' })).toBeNull();
+  });
+
+  it('usa el vocabulario del contrato para el estado', () => {
+    expect(CREDIT_STATUS_LABEL).toEqual({ open: 'Pendiente', closed: 'Pagado' });
   });
 
   it('arma una clave estable y distinta por combinación', () => {

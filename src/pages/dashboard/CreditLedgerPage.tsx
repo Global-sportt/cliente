@@ -3,9 +3,9 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { shouldRetry } from '../../api/client';
 import {
   creditKeys,
-  fetchAllCredits,
   fetchCredit,
   fetchCredits,
+  fetchCreditsExport,
   fetchCustomerProfile,
 } from '../../api/credits';
 import { apiMessage } from '../../api/establishments';
@@ -20,32 +20,24 @@ import {
   creditFiltersKey,
   hasActiveCreditFilters,
   isCreditRangeInvalid,
+  isCreditRangeTooLong,
   normalizeCreditFilters,
   summarizeCredits,
   toCreditApiFilters,
   type CreditFilterForm,
 } from '../../credits/creditModel';
-import {
-  creditExportRows,
-  creditExportSummary,
-  downloadCreditsXlsx,
-} from '../../credits/exportCredits';
 import { creditErrorMessage } from '../../credits/creditErrors';
 import { formatMinor } from '../../dashboard/model';
 import { formatSchedule } from '../../dashboard/venueTime';
 import { useVenueData } from '../../dashboard/useVenueData';
+import { saveBlob } from '../../lib/downloadBlob';
 import { digitsOnly, formatThousandsDotSeparated } from '../../lib/digits';
 
 const PAGE_SIZE = 25;
 
-function exportFileName(establishmentId: string, filters: CreditFilterForm): string {
-  const parts = ['creditos', establishmentId.slice(0, 8)];
-  if (filters.nationalId) parts.push(`cc-${filters.nationalId}`);
-  if (filters.createdFrom) parts.push(`desde-${filters.createdFrom}`);
-  if (filters.createdTo) parts.push(`hasta-${filters.createdTo}`);
-  if (filters.status !== 'all') parts.push(filters.status);
-  const stamp = new Date().toISOString().slice(0, 10);
-  return `${parts.join('-')}-${stamp}.xlsx`;
+/** Nombre acordado con la API: la descarga no cambia de nombre por filtro. */
+function exportFileName(today: string): string {
+  return `creditos-${today}.xlsx`;
 }
 
 /**
@@ -72,8 +64,8 @@ export function CreditLedgerPage() {
   const [exportError, setExportError] = useState<string | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
 
-  const formInvalid = isCreditRangeInvalid(form);
-  const appliedInvalid = isCreditRangeInvalid(applied);
+  const formInvalid = isCreditRangeInvalid(form) || isCreditRangeTooLong(form);
+  const appliedInvalid = isCreditRangeInvalid(applied) || isCreditRangeTooLong(applied);
   const listReady = canRead && Boolean(establishmentId) && !appliedInvalid;
 
   const list = useInfiniteQuery({
@@ -138,19 +130,12 @@ export function CreditLedgerPage() {
     setExporting(true);
     setExportError(null);
     try {
-      const all = await fetchAllCredits(establishmentId, toCreditApiFilters(applied));
-      if (all.length === 0) {
-        setExportError('No hay créditos para exportar con estos filtros.');
-        return;
-      }
-      await downloadCreditsXlsx(
-        creditExportRows(all, timeZone),
-        creditExportSummary(all),
-        exportFileName(establishmentId, applied),
-      );
+      // La API arma el XLSX con todas las filas del filtro; el portal solo lo guarda.
+      const blob = await fetchCreditsExport(establishmentId, toCreditApiFilters(applied));
+      saveBlob(blob, exportFileName(data.today ?? new Date().toISOString().slice(0, 10)));
       toast.success({
         title: 'Descarga lista',
-        message: `Se exportaron ${all.length} crédito${all.length === 1 ? '' : 's'} del filtro vigente.`,
+        message: 'El XLSX incluye todos los créditos que cumplen los filtros aplicados.',
       });
     } catch (error) {
       setExportError(creditErrorMessage(error));
@@ -255,9 +240,14 @@ export function CreditLedgerPage() {
               </select>
             </label>
           </div>
-          {formInvalid ? (
+          {isCreditRangeInvalid(form) ? (
             <p className="filter-warning" role="alert">
               La fecha inicial no puede ser posterior a la final.
+            </p>
+          ) : null}
+          {isCreditRangeTooLong(form) ? (
+            <p className="filter-warning" role="alert">
+              El rango de creación no puede superar 366 días.
             </p>
           ) : null}
           <div className="inline-actions credit-filter-actions">

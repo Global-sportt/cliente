@@ -7,13 +7,12 @@ import type { Credit, CreditListPage, CustomerProfile } from '../../api/credits'
 
 const api = vi.hoisted(() => ({
   fetchCredits: vi.fn(),
-  fetchAllCredits: vi.fn(),
   fetchCredit: vi.fn(),
+  fetchCreditsExport: vi.fn(),
   fetchCustomerProfile: vi.fn(),
   registerCreditPayment: vi.fn(),
-  closeCredit: vi.fn(),
   updateCustomerPhoto: vi.fn(),
-  downloadCreditsXlsx: vi.fn(),
+  saveBlob: vi.fn(),
   permissions: { read: true, manage: true },
 }));
 
@@ -22,19 +21,15 @@ vi.mock('../../api/credits', async (importOriginal) => {
   return {
     ...actual,
     fetchCredits: api.fetchCredits,
-    fetchAllCredits: api.fetchAllCredits,
     fetchCredit: api.fetchCredit,
+    fetchCreditsExport: api.fetchCreditsExport,
     fetchCustomerProfile: api.fetchCustomerProfile,
     registerCreditPayment: api.registerCreditPayment,
-    closeCredit: api.closeCredit,
     updateCustomerPhoto: api.updateCustomerPhoto,
   };
 });
 
-vi.mock('../../credits/exportCredits', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../credits/exportCredits')>();
-  return { ...actual, downloadCreditsXlsx: api.downloadCreditsXlsx };
-});
+vi.mock('../../lib/downloadBlob', () => ({ saveBlob: api.saveBlob }));
 
 vi.mock('../../dashboard/useVenueData', () => ({
   useVenueData: () => ({
@@ -100,6 +95,8 @@ const settledCredit = credit({
   totalMinor: '5000000',
   paidMinor: '5000000',
   balanceMinor: '0',
+  status: 'closed',
+  closedAt: '2026-12-06T17:00:00.000Z',
   payments: [
     {
       id: 'pay-2',
@@ -171,8 +168,12 @@ describe('CreditLedgerPage', () => {
     api.fetchCustomerProfile.mockImplementation((_establishmentId: string, customerId: string) =>
       Promise.resolve(profiles[customerId]),
     );
-    api.fetchAllCredits.mockResolvedValue([openCredit, settledCredit]);
-    api.downloadCreditsXlsx.mockResolvedValue(undefined);
+    api.fetchCreditsExport.mockResolvedValue(new Blob(['xlsx']));
+    api.registerCreditPayment.mockResolvedValue({
+      ...openCredit,
+      paidMinor: '4000000',
+      balanceMinor: '5000000',
+    });
   });
 
   afterEach(() => {
@@ -243,8 +244,7 @@ describe('CreditLedgerPage', () => {
     expect(api.fetchCredits).toHaveBeenCalledTimes(calls);
   });
 
-  it('exporta todos los resultados del filtro vigente, no solo la página', async () => {
-    api.fetchAllCredits.mockResolvedValue([openCredit, settledCredit, credit({ id: 'cr-3' })]);
+  it('descarga el XLSX del filtro desde la API, no desde la página visible', async () => {
     renderPage();
     await screen.findByText('Ana Pérez');
 
@@ -262,18 +262,17 @@ describe('CreditLedgerPage', () => {
     await screen.findByText('Ana Pérez');
     fireEvent.click(screen.getByRole('button', { name: 'Descargar XLSX del filtro' }));
 
-    await waitFor(() => expect(api.downloadCreditsXlsx).toHaveBeenCalledTimes(1));
-    expect(api.fetchAllCredits).toHaveBeenCalledWith(
+    await waitFor(() => expect(api.saveBlob).toHaveBeenCalledTimes(1));
+    expect(api.fetchCreditsExport).toHaveBeenCalledWith(
       'est-1',
       expect.objectContaining({ nationalId: '1020' }),
     );
-    const [rows, , fileName] = api.downloadCreditsXlsx.mock.calls[0];
-    expect(rows).toHaveLength(3);
-    expect(fileName).toContain('cc-1020');
-    expect(fileName.endsWith('.xlsx')).toBe(true);
+    const [blob, fileName] = api.saveBlob.mock.calls[0];
+    expect(blob).toBeInstanceOf(Blob);
+    expect(fileName).toMatch(/^creditos-\d{4}-\d{2}-\d{2}\.xlsx$/);
   });
 
-  it('abre el detalle y solo ofrece cerrar cuando el saldo es cero', async () => {
+  it('solo permite cerrar con el abono que salda el saldo', async () => {
     renderPage();
     await screen.findByText('Ana Pérez');
 
@@ -284,18 +283,38 @@ describe('CreditLedgerPage', () => {
     expect(
       await screen.findByText(/Solo podrás cerrar el crédito cuando el saldo llegue a cero/),
     ).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Cerrar crédito' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /cerrar crédito/i })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Volver a la lista' }));
+    // Abonar el saldo completo es la acción de cierre: la API cierra en la
+    // misma transacción y no existe un endpoint de cierre aparte.
+    api.registerCreditPayment.mockResolvedValue(settledCredit);
+    fireEvent.click(screen.getByRole('button', { name: /Abonar saldo total/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar abono' }));
+
+    await waitFor(() =>
+      expect(api.registerCreditPayment).toHaveBeenCalledWith(
+        'est-1',
+        'cr-open',
+        { amountMinor: '6000000', method: 'cash', note: null },
+        expect.any(String),
+      ),
+    );
+    expect(await screen.findByText('Crédito cerrado')).toBeTruthy();
+  });
+
+  it('muestra el crédito saldado como pagado y sin acciones de abono', async () => {
+    renderPage();
+    await screen.findByText('Carlos Ruiz');
     fireEvent.click(
       screen.getByRole('button', { name: 'Ver detalle del crédito de Carlos Ruiz' }),
     );
 
-    expect(await screen.findByRole('heading', { name: 'Cerrar crédito' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar crédito' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar cierre' }));
-
-    await waitFor(() => expect(api.closeCredit).toHaveBeenCalledWith('est-1', 'cr-settled'));
+    expect(await screen.findByText('Pagado')).toBeTruthy();
+    const panel = (await screen.findByRole('heading', { name: /Crédito de Carlos Ruiz/ })).closest(
+      'section',
+    )!;
+    expect(screen.queryByRole('heading', { name: 'Registrar abono' })).toBeNull();
+    await waitFor(() => expect(panel.textContent).toContain('No admite nuevos abonos'));
   });
 
   it('registra un abono parcial con el monto en unidades menores', async () => {

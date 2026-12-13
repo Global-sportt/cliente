@@ -25,8 +25,8 @@ export const EMPTY_CREDIT_FILTERS: CreditFilterForm = {
 };
 
 export const CREDIT_STATUS_LABEL: Record<CreditStatus, string> = {
-  open: 'Abierto',
-  closed: 'Cerrado',
+  open: 'Pendiente',
+  closed: 'Pagado',
 };
 
 export const CREDIT_PAYMENT_METHOD_LABEL: Record<CreditPaymentMethod, string> = {
@@ -81,6 +81,29 @@ export function isCreditRangeInvalid(filters: CreditFilterForm): boolean {
       filters.createdTo &&
       filters.createdFrom > filters.createdTo,
   );
+}
+
+/** La API rechaza rangos de creación mayores a 366 días. */
+export const CREDIT_MAX_RANGE_DAYS = 366;
+
+function dayNumber(day: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return null;
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86_400_000;
+}
+
+/** Días (inclusivos) del rango de creación, o null si falta un extremo. */
+export function creditRangeDays(filters: CreditFilterForm): number | null {
+  if (!filters.createdFrom || !filters.createdTo) return null;
+  const from = dayNumber(filters.createdFrom);
+  const to = dayNumber(filters.createdTo);
+  if (from === null || to === null || to < from) return null;
+  return to - from + 1;
+}
+
+export function isCreditRangeTooLong(filters: CreditFilterForm): boolean {
+  const days = creditRangeDays(filters);
+  return days !== null && days > CREDIT_MAX_RANGE_DAYS;
 }
 
 function bigintOrZero(value: string): bigint {
