@@ -54,6 +54,7 @@ import {
   selectSlots,
   slotsCovering,
   slotTakenAlternatives,
+  toggleSlotChoice,
 } from '../../dashboard/slotRange';
 import {
   canSendPaymentLinkEmail,
@@ -848,21 +849,20 @@ export function ReservationsPage() {
                 la selección no desaparece si otra reserva se la lleva. */}
             {slotGrid.map((slot) => {
               const on = chosen.includes(slot.startsAt);
+              // Una franja ocupada se pinta, pero solo se puede desmarcar si ya
+              // estaba elegida: nunca se suma una ocupada.
+              const selectable = slot.available || on;
               return (
                 <button
                   key={slot.startsAt}
                   type="button"
                   className={`${on ? 'is-on' : ''}${slot.available ? '' : ' is-taken'}`.trim() || undefined}
                   aria-pressed={on}
-                  aria-disabled={slot.available ? undefined : true}
-                  disabled={!slot.available}
+                  aria-disabled={selectable ? undefined : true}
+                  disabled={!selectable}
                   onClick={() => {
                     setSlotConflict([]);
-                    setChosen((current) =>
-                      current.includes(slot.startsAt)
-                        ? current.filter((item) => item !== slot.startsAt)
-                        : [...current, slot.startsAt],
-                    );
+                    setChosen((current) => toggleSlotChoice(current, slot));
                   }}
                 >
                   <span>

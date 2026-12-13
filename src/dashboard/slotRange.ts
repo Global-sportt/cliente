@@ -78,6 +78,25 @@ export function selectSlots(
   return { kind: 'range', range: rangeOf(slots, first.startsAt, last.endsAt) };
 }
 
+/**
+ * Marca o desmarca una franja de la grilla.
+ *
+ * Una franja ocupada nunca se suma: el servidor la rechazaría. Pero si ya
+ * estaba elegida y otra reserva se la llevó después, se tiene que poder quitar
+ * (si no, la selección queda atrapada y el aviso de «ya no está libre» no
+ * tiene salida).
+ */
+export function toggleSlotChoice(
+  chosen: readonly string[],
+  slot: Pick<AvailabilitySlot, 'startsAt' | 'available'>,
+): string[] {
+  if (chosen.includes(slot.startsAt)) {
+    return chosen.filter((item) => item !== slot.startsAt);
+  }
+  if (!slot.available) return [...chosen];
+  return [...chosen, slot.startsAt];
+}
+
 /** Bordes de una reserva que cubre las franjas dadas. */
 function rangeOf(
   slots: readonly AvailabilitySlot[],

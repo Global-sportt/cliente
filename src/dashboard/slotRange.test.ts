@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AvailabilitySlot } from '../api/establishments';
-import { formatDuration, selectSlots, slotsCovering } from './slotRange';
+import { formatDuration, selectSlots, slotsCovering, toggleSlotChoice } from './slotRange';
 
 function slot(
   startsAt: string,
@@ -144,6 +144,29 @@ describe('selectSlots', () => {
     expect(
       selectSlots(mixed, mixed.map((item) => item.startsAt)).kind,
     ).toBe('mixed-currency');
+  });
+});
+
+describe('toggleSlotChoice', () => {
+  it('suma y quita una franja libre', () => {
+    const libre = grid[0]!;
+    expect(toggleSlotChoice([], libre)).toEqual([libre.startsAt]);
+    expect(toggleSlotChoice([libre.startsAt], libre)).toEqual([]);
+  });
+
+  it('quita una franja elegida que ya está ocupada', () => {
+    const ocupada = grid[2]!;
+    expect(toggleSlotChoice([ocupada.startsAt], { ...ocupada, available: false })).toEqual(
+      [],
+    );
+  });
+
+  it('nunca suma una franja ocupada', () => {
+    const ocupada = { startsAt: '2026-12-05T17:00:00.000Z', available: false };
+    expect(toggleSlotChoice(['2026-12-05T15:00:00.000Z'], ocupada)).toEqual([
+      '2026-12-05T15:00:00.000Z',
+    ]);
+    expect(toggleSlotChoice([], ocupada)).toEqual([]);
   });
 });
 
