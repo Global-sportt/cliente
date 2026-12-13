@@ -50,7 +50,9 @@ const previewVenue = (): MyEstablishment => ({
 
 export function useOwnerCourts() {
   const { status } = useAuth();
-  const preview = routesPreviewOpen() && status === 'authenticated';
+  // La vista previa sin guards es solo de desarrollo: con el flag inline el
+  // bloque de demo (y su fixture) desaparece del bundle de producción.
+  const preview = import.meta.env.DEV && routesPreviewOpen() && status === 'authenticated';
 
   const establishments = useQuery({
     queryKey: establishmentKeys.mine,

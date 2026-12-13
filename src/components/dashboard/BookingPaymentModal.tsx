@@ -74,7 +74,7 @@ export function BookingPaymentModal({
   const [cardOrigin, setCardOrigin] = useState<CardOrigin>('national');
   const [breakdown, setBreakdown] = useState<CardPaymentStartResponse | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const flowMock = paymentFlowMockEnabled();
+  const flowMock = (import.meta.env.DEV && paymentFlowMockEnabled());
   const [mockOutcome, setMockOutcome] = useState<MockPayOutcome>(getMockPayOutcome());
   const [checkoutMethod, setCheckoutMethod] = useState('tdc');
   const [checkoutDraft, setCheckoutDraft] = useState<DavipayCheckoutDraft>({});

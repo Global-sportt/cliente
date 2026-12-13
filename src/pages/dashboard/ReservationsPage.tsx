@@ -95,7 +95,7 @@ export function ReservationsPage() {
   const [listCursorsByPage, setListCursorsByPage] = useState<(string | null)[]>([null]);
   const [mockListRevision, setMockListRevision] = useState(0);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
-  const flowMock = paymentFlowMockEnabled();
+  const flowMock = (import.meta.env.DEV && paymentFlowMockEnabled());
   const permissions = usePermissions(data.establishmentId ?? undefined);
   const canOpenCredit = permissions.requirePermission('credit:manage', {
     scope: 'tenant',
@@ -341,13 +341,13 @@ export function ReservationsPage() {
       const { ranges, discountCode: code } = input;
       const playerId =
         resolvePlayer(playerDraft, customerId, customers) ??
-        (paymentFlowMockEnabled() ? MOCK_PLAYER_ID : null);
+        ((import.meta.env.DEV && paymentFlowMockEnabled()) ? MOCK_PLAYER_ID : null);
       const spaceId =
         courtId || data.courts[0]?.id || '00000000-0000-4000-8000-000000000010';
       if (!data.establishmentId || !playerId) {
         throw new Error('Elige un jugador activo.');
       }
-      if (!paymentFlowMockEnabled()) {
+      if (!(import.meta.env.DEV && paymentFlowMockEnabled())) {
         const pendingPage = await fetchEstablishmentBookings(data.establishmentId, {
           playerId,
           status: 'pending_payment',
@@ -368,7 +368,7 @@ export function ReservationsPage() {
         }
       }
       const bookings: Booking[] = [];
-      const useMock = paymentFlowMockEnabled();
+      const useMock = (import.meta.env.DEV && paymentFlowMockEnabled());
       for (const range of ranges) {
         if (useMock) {
           bookings.push(
@@ -482,7 +482,7 @@ export function ReservationsPage() {
 
   const paymentLinkEmail = useMutation({
     mutationFn: async (bookingId: string) => {
-      if (paymentFlowMockEnabled() && mockGetBooking(bookingId)) {
+      if ((import.meta.env.DEV && paymentFlowMockEnabled()) && mockGetBooking(bookingId)) {
         return mockSendPaymentLinkEmail(bookingId);
       }
       if (!data.establishmentId) throw new Error('No hay una sede activa.');
@@ -534,7 +534,7 @@ export function ReservationsPage() {
 
   const statusChange = useMutation({
     mutationFn: (input: { id: string; status: BookingStatus }) => {
-      if (paymentFlowMockEnabled()) {
+      if (import.meta.env.DEV && paymentFlowMockEnabled()) {
         return Promise.resolve(mockSetBookingStatus(input.id, input.status));
       }
       return updateBookingStatus(data.establishmentId!, input.id, input.status);
@@ -594,11 +594,11 @@ export function ReservationsPage() {
       toast.error({ title: 'Error', message: 'No hay una sede activa.' });
       return;
     }
-    if (!courtId && !paymentFlowMockEnabled()) {
+    if (!courtId && !(import.meta.env.DEV && paymentFlowMockEnabled())) {
       toast.error({ title: 'Error', message: 'Selecciona una cancha.' });
       return;
     }
-    if (!playerId && !paymentFlowMockEnabled()) {
+    if (!playerId && !(import.meta.env.DEV && paymentFlowMockEnabled())) {
       toast.error({
         title: 'Error',
         message: playerDraft.trim()
@@ -636,7 +636,7 @@ export function ReservationsPage() {
       return;
     }
 
-    if (ranges.length === 0 && paymentFlowMockEnabled()) {
+    if (ranges.length === 0 && (import.meta.env.DEV && paymentFlowMockEnabled())) {
       const mock = mockSlot();
       ranges = [{ startsAt: mock.startsAt, endsAt: mock.endsAt }];
       bookingsToCreate = 1;
@@ -646,7 +646,7 @@ export function ReservationsPage() {
       return;
     }
     const resolvedPlayer =
-      playerId ?? (paymentFlowMockEnabled() ? MOCK_PLAYER_ID : null);
+      playerId ?? ((import.meta.env.DEV && paymentFlowMockEnabled()) ? MOCK_PLAYER_ID : null);
     if (resolvedPlayer) {
       const openPending = findPlayerPendingBooking(bookingsSnapshot, resolvedPlayer);
       if (openPending) {

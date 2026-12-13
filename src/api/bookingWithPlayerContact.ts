@@ -20,7 +20,7 @@ export function fetchBookingWithPlayerContact(
   establishmentId: string,
   bookingId: string,
 ): Promise<BookingWithPlayerContact> {
-  if (paymentFlowMockEnabled() && mockGetBooking(bookingId)) {
+  if ((import.meta.env.DEV && paymentFlowMockEnabled()) && mockGetBooking(bookingId)) {
     return Promise.resolve(mockGetBookingWithPlayerContact(bookingId));
   }
   return request<BookingWithPlayerContact>(

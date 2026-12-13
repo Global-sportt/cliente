@@ -195,7 +195,7 @@ export function fetchTenantBookings(
 ): Promise<Booking[]> {
   const fetchRemote = () => fetchAllEstablishmentBookings(establishmentId, query);
 
-  if (!paymentFlowMockEnabled()) {
+  if (!(import.meta.env.DEV && paymentFlowMockEnabled())) {
     return fetchRemote();
   }
 

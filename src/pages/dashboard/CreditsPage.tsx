@@ -52,7 +52,7 @@ export function CreditsPage() {
     establishmentId: string | null;
   } | null>(null);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
-  const flowMock = paymentFlowMockEnabled();
+  const flowMock = (import.meta.env.DEV && paymentFlowMockEnabled());
   const timeZone = data.timeZone ?? 'America/Bogota';
   const establishmentName = data.venue?.name ?? data.detail.data?.name ?? 'Tu sede';
 
