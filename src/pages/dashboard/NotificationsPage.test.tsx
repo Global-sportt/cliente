@@ -17,7 +17,7 @@ const venue = vi.hoisted(() => ({
 
 const refetchBookings = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
-const canReadShifts = vi.hoisted(() => ({ shiftRead: true }));
+const canReadShifts = vi.hoisted(() => ({ shiftRead: true, dayClose: true }));
 
 vi.mock('../../dashboard/useVenueContext', () => ({
   useVenueContext: () => ({
@@ -45,7 +45,11 @@ vi.mock('../../dashboard/useVenueData', () => ({
 vi.mock('../../auth/usePermissions', () => ({
   usePermissions: () => ({
     requirePermission: (code: string) =>
-      code === 'shift:read' ? canReadShifts.shiftRead : true,
+      code === 'shift:read'
+        ? canReadShifts.shiftRead
+        : code === 'day:close'
+          ? canReadShifts.dayClose
+          : true,
   }),
 }));
 
@@ -138,6 +142,7 @@ describe('NotificationsPage', () => {
     venue.timeZone = 'America/Bogota';
     venue.bookings = [{ id: 'bk-1', status: 'pending_payment' }];
     canReadShifts.shiftRead = true;
+    canReadShifts.dayClose = true;
     refetchBookings.mockClear();
     window.localStorage.clear();
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
@@ -408,8 +413,8 @@ describe('NotificationsPage', () => {
     ).toBeTruthy();
   });
 
-  it('no consulta los cierres sin permiso de lectura de turnos', async () => {
-    canReadShifts.shiftRead = false;
+  it('no consulta los cierres sin day:close', async () => {
+    canReadShifts.dayClose = false;
     renderPage();
 
     expect(await screen.findByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
@@ -419,6 +424,18 @@ describe('NotificationsPage', () => {
         request.url?.includes('/day-close-notices'),
       ),
     ).toBe(false);
+  });
+
+  it('sin shift:read enseña el cierre pero no enlaza al turno', async () => {
+    canReadShifts.shiftRead = false;
+    renderPage();
+
+    expect(await screen.findByText('Cierre del 2026-12-12')).toBeTruthy();
+    expect(screen.getByTestId('day-close-summary').textContent).toBe(
+      '1 cierre recibido',
+    );
+    expect(screen.queryByRole('link', { name: /Ver el cierre/ })).toBeNull();
+    expect(await screen.findByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
   });
 
   it('actualiza también los cierres con el botón', async () => {

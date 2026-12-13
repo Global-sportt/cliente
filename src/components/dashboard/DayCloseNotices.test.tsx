@@ -36,7 +36,8 @@ function renderSection(
         <DayCloseNotices
           establishmentId="est-1"
           timeZone="America/Bogota"
-          canReadDayCloses
+          canReadNotices
+          canOpenShiftDetail
           {...props}
         />
         <LocationProbe />
@@ -141,11 +142,26 @@ describe('DayCloseNotices', () => {
     ).toBeNull();
   });
 
-  it('no consulta ni pinta el bloque sin permiso de lectura de turnos', () => {
-    renderSection({ canReadDayCloses: false });
+  it('no consulta ni pinta el bloque sin day:close', () => {
+    renderSection({ canReadNotices: false });
 
     expect(screen.queryByText('Cierres del día')).toBeNull();
     expect(closeRequests()).toHaveLength(0);
+  });
+
+  it('sin shift:read muestra el cierre pero no ofrece abrir el turno', async () => {
+    renderSection({ canOpenShiftDetail: false });
+
+    expect(await screen.findByText('Cierre del 2026-12-12')).toBeTruthy();
+    expect(
+      screen.getByText('12 reservas · 1 no-show · 0 canceladas · $ 450.000'),
+    ).toBeTruthy();
+    expect(screen.getByTestId('day-close-summary').textContent).toBe(
+      '1 cierre recibido',
+    );
+    expect(screen.queryByRole('link', { name: /Ver el cierre/ })).toBeNull();
+    expect(screen.getByText(/Necesitas el permiso shift:read/)).toBeTruthy();
+    expect(closeRequests()).toHaveLength(1);
   });
 
   it('no consulta el bloque cuando no hay sede activa', () => {

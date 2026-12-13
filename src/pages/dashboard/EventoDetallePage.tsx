@@ -52,7 +52,8 @@ export function EventoDetallePage() {
   });
   const capabilityKnown = Boolean(capabilities.snapshot);
   const missingCapability =
-    capabilityKnown && !capabilities.hasCapability('eventos.gestionar');
+    capabilities.contractMissing ||
+    (capabilityKnown && !capabilities.hasCapability('eventos.gestionar'));
   const canManage = (canCreate || canManagePermission) && !missingCapability;
 
   if (!data.establishmentId) {

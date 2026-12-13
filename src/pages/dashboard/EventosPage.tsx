@@ -48,11 +48,13 @@ export function EventosPage() {
 
   const canRead = permissions.requirePermission('eventos:read', { scope: 'tenant' });
   const canCreate = permissions.requirePermission('eventos:create', { scope: 'tenant' });
-  // La capacidad solo bloquea cuando la API la publicó y el plan no la trae.
-  // Si el endpoint aún no existe, decide la API y no se esconde la acción.
+  // La capacidad bloquea cuando el plan no la trae y también cuando la API no
+  // publicó el contrato de capacidades (404): sin confirmación no se ofrece la
+  // gestión de eventos. Un fallo transitorio sigue dejando decidir a la API.
   const capabilityKnown = Boolean(capabilities.snapshot);
   const missingCapability =
-    capabilityKnown && !capabilities.hasCapability('eventos.gestionar');
+    capabilities.contractMissing ||
+    (capabilityKnown && !capabilities.hasCapability('eventos.gestionar'));
   const canManage = canCreate && !missingCapability;
 
   const sportNames = useMemo(() => {

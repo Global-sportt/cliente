@@ -5769,6 +5769,12 @@ h3 {
   font-size: 13px;
 }
 
+.dash-dayclose-nolink {
+  align-self: center;
+  color: #6d829b;
+  font-size: 12px;
+}
+
 
 .dash-notice-head-actions {
   display: flex;

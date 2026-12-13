@@ -37,11 +37,17 @@ const SCOPE_LABELS: Record<PermissionScopeRequirement, string> = {
 export function AccessDeniedPage({
   permission,
   capability,
+  capabilityUnverified = false,
   scope = 'tenant',
   membershipStatus,
 }: {
   permission: string;
   capability?: CapabilityCode;
+  /**
+   * El endpoint de capacidades no publicó el contrato (404). Se deniega igual,
+   * pero el texto no afirma que el plan carezca de la función.
+   */
+  capabilityUnverified?: boolean;
   scope?: PermissionScopeRequirement;
   membershipStatus?: MembershipStatus | null;
 }) {
@@ -59,13 +65,23 @@ export function AccessDeniedPage({
         <h1 id="denied-title">
           {membership
             ? membership.title
-            : capability
-              ? 'Tu plan no incluye esta función'
-              : 'No tienes permiso para esta pantalla'}
+            : capabilityUnverified
+              ? 'No pudimos verificar el plan de esta sede'
+              : capability
+                ? 'Tu plan no incluye esta función'
+                : 'No tienes permiso para esta pantalla'}
         </h1>
 
         {membership ? (
           <p>{membership.body}</p>
+        ) : capabilityUnverified ? (
+          <p>
+            La API no publicó las capacidades de este establecimiento, así que
+            no podemos confirmar que la capacidad{' '}
+            <code>{capability ?? 'requerida'}</code> esté contratada. Sin esa
+            confirmación no abrimos la pantalla: pide a un dueño que revise el
+            plan de la sede.
+          </p>
         ) : capability ? (
           <p>
             Tu sesión está activa, pero el plan de este establecimiento no

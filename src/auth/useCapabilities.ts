@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { shouldRetry } from '../api/client';
+import { ApiError, shouldRetry } from '../api/client';
 import {
   capabilityKeys,
   fetchCapabilities,
@@ -61,6 +61,16 @@ export function useCapabilities(establishmentId?: string | null, enabled = true)
     capabilities,
     hasCapability,
     requireCapability: hasCapability,
+    /**
+     * El endpoint de capacidades no existe (404). Es una ausencia comprobada
+     * del contrato, no un fallo transitorio: en modo estricto el panel no puede
+     * verificar el plan, así que no habilita la pantalla ni sus opciones.
+     */
+    contractMissing:
+      enabled &&
+      strict &&
+      query.error instanceof ApiError &&
+      query.error.status === 404,
     isLoading:
       enabled && strict && hasVenue && status === 'authenticated'
         ? query.isPending

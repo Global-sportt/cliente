@@ -210,15 +210,41 @@ describe('rutas del panel con permiso y capacidad de la sede', () => {
     expect(screen.getByRole('link', { name: /^Noticias$/ })).toBeTruthy();
   });
 
-  it('no inventa una decisión si el endpoint de capacidades falla', async () => {
-    // 404: una API que aún no publica el contrato; no se reintenta ni se niega.
+  it('niega la pantalla cuando el endpoint de capacidades no existe (404)', async () => {
+    // 404: el contrato de capacidades no está publicado. En modo estricto no se
+    // puede confirmar el plan, así que no habilita la vista ni el menú.
     state.capabilities = { status: 404, data: { code: 'NOT_FOUND' } };
 
     renderAt('/panel/eventos');
 
-    // Compatibilidad: la API sigue siendo la autoridad y la pantalla se monta.
-    expect(await screen.findByText('pantalla de eventos')).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Tu plan no incluye esta función' })).toBeNull();
+    expect(
+      await screen.findByRole('heading', {
+        name: 'No pudimos verificar el plan de esta sede',
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByText('pantalla de eventos')).toBeNull();
+    expect(screen.queryByRole('link', { name: /^Eventos$/ })).toBeNull();
+  });
+
+  it('no inventa una decisión si el endpoint de capacidades falla (500)', async () => {
+    // 500: fallo transitorio, no ausencia del contrato; la API sigue siendo la
+    // autoridad y el menú no concede de más (habilita solo lo ya concedido).
+    state.capabilities = {
+      status: 500,
+      data: { code: 'INTERNAL', message: 'No disponible' },
+    };
+
+    renderAt('/panel/eventos');
+
+    // `shouldRetry` reintenta una vez los 5xx: el error aparece tras ese intento.
+    expect(
+      await screen.findByText('pantalla de eventos', undefined, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('heading', {
+        name: 'No pudimos verificar el plan de esta sede',
+      }),
+    ).toBeNull();
   });
 });
 

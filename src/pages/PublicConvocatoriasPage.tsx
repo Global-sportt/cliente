@@ -94,7 +94,8 @@ function Launcher({ now }: { now: number }) {
   // pudo leer, se oculta el formulario para no ofrecer una acción imposible.
   const capabilityKnown = Boolean(capabilities.context);
   const missingPlan =
-    capabilityKnown && !capabilities.requireCapability('convocatorias.lanzar');
+    capabilities.contractMissing ||
+    (capabilityKnown && !capabilities.requireCapability('convocatorias.lanzar'));
   const unknownCapability = Boolean(capabilities.error);
 
   const checking = Boolean(selected) && (capabilities.isLoading || permissions.isLoading);

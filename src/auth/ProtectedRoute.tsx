@@ -138,18 +138,21 @@ export function PermissionRoute({
     scope,
   });
   // Solo bloquea una ausencia comprobada en el plan de la sede. Si el contexto
-  // no se pudo leer, la capacidad queda sin decidir y la API responde.
+  // no se pudo leer, la capacidad queda sin decidir y la API responde. La
+  // excepción es el 404 del endpoint: no es un fallo transitorio sino la
+  // ausencia del contrato, así que en modo estricto tampoco habilita la ruta.
   const capabilityKnown = capabilities.context !== null;
   const missingCapability =
     Boolean(capability) &&
-    capabilityKnown &&
-    !capabilities.hasCapability(capability!);
+    (capabilities.contractMissing ||
+      (capabilityKnown && !capabilities.hasCapability(capability!)));
 
   if (membershipBlocked || missingPermission || missingCapability) {
     return (
       <AccessDeniedPage
         permission={permission}
         capability={missingCapability ? capability : undefined}
+        capabilityUnverified={Boolean(capability) && capabilities.contractMissing}
         scope={scope}
         membershipStatus={permissions.membershipStatus}
       />

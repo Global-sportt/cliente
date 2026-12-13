@@ -90,10 +90,14 @@ export function NotificationsPage() {
     retry: shouldRetry,
   });
 
-  // Los cierres son un bloque aparte: su permiso (`shift:read`) y sus fallos
-  // no tocan la lectura de reservas de esta bandeja.
+  // Los cierres son un bloque aparte: su permiso (`day:close`, el mismo que
+  // exige la API) y sus fallos no tocan la lectura de reservas de esta
+  // bandeja. El enlace al turno pide además `shift:read`.
   const permissions = usePermissions(data.establishmentId ?? undefined);
-  const canReadDayCloses = permissions.requirePermission('shift:read', {
+  const canReadDayCloseNotices = permissions.requirePermission('day:close', {
+    scope: 'tenant',
+  });
+  const canOpenShiftDetail = permissions.requirePermission('shift:read', {
     scope: 'tenant',
   });
 
@@ -156,7 +160,8 @@ export function NotificationsPage() {
       <DayCloseNotices
         establishmentId={data.establishmentId}
         timeZone={data.timeZone}
-        canReadDayCloses={canReadDayCloses}
+        canReadNotices={canReadDayCloseNotices}
+        canOpenShiftDetail={canOpenShiftDetail}
       />
 
       {canRenderList && notices.isPending ? (

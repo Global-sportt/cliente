@@ -50,24 +50,29 @@ function formatReceivedAt(instant: string, timeZone: string): string {
 interface Props {
   establishmentId: string | null;
   timeZone: string | null;
+  /** `day:close` en la sede: la API exige esa clave para listar los avisos. */
+  canReadNotices: boolean;
   /** `shift:read` en la sede: el detalle del cierre vive en Operación. */
-  canReadDayCloses: boolean;
+  canOpenShiftDetail: boolean;
 }
 
 /**
  * Cierres de día que la API ya entregó al usuario autenticado.
  *
  * Es una sección independiente de los avisos de reserva: si la consulta falla
- * o la membresía no tiene `shift:read`, la bandeja de reservas sigue igual y
- * solo este bloque queda vacío. La acción abre el detalle de la sede y la
- * fecha en el panel, sin navegar a la URL que trae el aviso.
+ * o la membresía no tiene `day:close`, la bandeja de reservas sigue igual y
+ * solo este bloque queda vacío. La consulta exige `day:close` —la misma clave
+ * que protege el endpoint— y el enlace al detalle exige además `shift:read`:
+ * sin esa clave se ven los montos del cierre, pero no se ofrece navegar al
+ * turno. El enlace se arma con la sede activa y la fecha, sin usar `notice.url`.
  */
 export function DayCloseNotices({
   establishmentId,
   timeZone,
-  canReadDayCloses,
+  canReadNotices,
+  canOpenShiftDetail,
 }: Props) {
-  const enabled = Boolean(establishmentId && canReadDayCloses);
+  const enabled = Boolean(establishmentId && canReadNotices);
   const listKey = dayCloseNoticeKeys.list(establishmentId ?? 'none');
 
   const notices = useQuery({
@@ -137,13 +142,20 @@ export function DayCloseNotices({
                   </span>
                   <p className="dash-dayclose-text">{notice.body}</p>
                 </div>
-                <Link
-                  className="button button-ghost button-compact"
-                  to={dayCloseDetailPath(establishmentId!, day)}
-                  aria-label={`Ver el cierre del ${formatDayLabel(day)}`}
-                >
-                  Ver cierre del día
-                </Link>
+                {canOpenShiftDetail ? (
+                  <Link
+                    className="button button-ghost button-compact"
+                    to={dayCloseDetailPath(establishmentId!, day)}
+                    aria-label={`Ver el cierre del ${formatDayLabel(day)}`}
+                  >
+                    Ver cierre del día
+                  </Link>
+                ) : (
+                  <span className="dash-dayclose-nolink">
+                    Necesitas el permiso shift:read para abrir el turno de este
+                    día.
+                  </span>
+                )}
               </li>
             );
           })}
