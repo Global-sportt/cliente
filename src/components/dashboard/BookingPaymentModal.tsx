@@ -19,15 +19,8 @@ import { formatMinor } from '../../dashboard/model';
 import { formatSchedule } from '../../dashboard/venueTime';
 import { isCardPaymentSettled, waitForBookingConfirmation } from '../../lib/bookingPaymentPoll';
 import { openDavipayCheckout } from '../../lib/davipayCheckout';
-import {
-  getMockPayOutcome,
-  mockCardPaymentStart,
-  mockSetBookingStatus,
-  mockSimulateCheckout,
-  paymentFlowMockEnabled,
-  setMockPayOutcome,
-  type MockPayOutcome,
-} from '../../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../../mocks/paymentFlow';
+import type { MockPayOutcome } from '../../mocks/paymentFlowMock';
 import {
   DavipayCheckoutFields,
   validateMockCheckout,
@@ -74,8 +67,10 @@ export function BookingPaymentModal({
   const [cardOrigin, setCardOrigin] = useState<CardOrigin>('national');
   const [breakdown, setBreakdown] = useState<CardPaymentStartResponse | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const flowMock = (import.meta.env.DEV && paymentFlowMockEnabled());
-  const [mockOutcome, setMockOutcome] = useState<MockPayOutcome>(getMockPayOutcome());
+  const flowMock = paymentFlowMock();
+  const [mockOutcome, setMockOutcome] = useState<MockPayOutcome>(
+    () => flowMock?.getMockPayOutcome() ?? 'success',
+  );
   const [checkoutMethod, setCheckoutMethod] = useState('tdc');
   const [checkoutDraft, setCheckoutDraft] = useState<DavipayCheckoutDraft>({});
   const [checkoutError, setCheckoutError] = useState<DavipayFieldErrors>({});
@@ -176,7 +171,7 @@ export function BookingPaymentModal({
 
   const start = useMutation({
     mutationFn: () =>
-      flowMock ? Promise.resolve(mockCardPaymentStart()) : startCardPayment(cardOrigin),
+      flowMock ? Promise.resolve(flowMock.mockCardPaymentStart()) : startCardPayment(cardOrigin),
     onSuccess: (session) => {
       setBreakdown(session);
     },
@@ -195,10 +190,10 @@ export function BookingPaymentModal({
         if (validation) {
           throw new Error(validation);
         }
-        setMockPayOutcome(mockOutcome);
+        flowMock.setMockPayOutcome(mockOutcome);
         setSyncing(true);
         try {
-          await mockSimulateCheckout(booking.id);
+          await flowMock.mockSimulateCheckout(booking.id);
           if (mockOutcome === 'pending') {
             return { kind: 'verify' };
           }
@@ -263,7 +258,7 @@ export function BookingPaymentModal({
   const cancelBooking = useMutation({
     mutationFn: () =>
       flowMock
-        ? Promise.resolve(mockSetBookingStatus(booking.id, 'cancelled'))
+        ? Promise.resolve(flowMock.mockSetBookingStatus(booking.id, 'cancelled'))
         : updateBookingStatus(establishmentId, booking.id, 'cancelled'),
     onSuccess: async () => {
       await queryClient.invalidateQueries({

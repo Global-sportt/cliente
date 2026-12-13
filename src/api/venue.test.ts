@@ -10,9 +10,9 @@ vi.mock('./client', () => ({
   request,
 }));
 
-vi.mock('../mocks/paymentFlowMock', () => ({
-  paymentFlowMockEnabled,
-  mockTenantBookings,
+vi.mock('../mocks/paymentFlow', () => ({
+  paymentFlowMock: () =>
+    (paymentFlowMockEnabled() ? { mockTenantBookings } : null),
 }));
 
 import {

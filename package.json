@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && npm run sitemap",
+    "build": "tsc --noEmit && vite build && npm run sitemap && npm run check:dist",
     "preview": "vite preview",
     "sitemap": "vite-node scripts/generate-sitemap.ts",
+    "check:dist": "node scripts/check-dist-mocks.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",

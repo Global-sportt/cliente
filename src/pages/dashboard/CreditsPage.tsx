@@ -14,15 +14,7 @@ import { PendingPaymentPanel } from '../../components/dashboard/PendingPaymentPa
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
-import {
-  MOCK_PLAYER_DOCUMENT,
-  MOCK_PLAYER_ID,
-  mockGetBooking,
-  mockSendPaymentLinkEmail,
-  mockSendPaymentReminder,
-  mockTenantBookings,
-  paymentFlowMockEnabled,
-} from '../../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../../mocks/paymentFlow';
 import { dedupeBookingsById, upsertBookings } from '../../dashboard/bookingList';
 import { toBookingView, type BookingView } from '../../dashboard/bookingView';
 import { formatMinor } from '../../dashboard/model';
@@ -52,15 +44,15 @@ export function CreditsPage() {
     establishmentId: string | null;
   } | null>(null);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
-  const flowMock = (import.meta.env.DEV && paymentFlowMockEnabled());
+  const flowMock = paymentFlowMock();
   const timeZone = data.timeZone ?? 'America/Bogota';
   const establishmentName = data.venue?.name ?? data.detail.data?.name ?? 'Tu sede';
 
   useEffect(() => {
     if (!flowMock) return;
-    registerPlayerNationalId(MOCK_PLAYER_ID, MOCK_PLAYER_DOCUMENT);
+    registerPlayerNationalId(flowMock.MOCK_PLAYER_ID, flowMock.MOCK_PLAYER_DOCUMENT);
     queryClient.setQueryData<Booking[]>(venueKeys.bookings(tenantId), (current) =>
-      upsertBookings(current ?? [], mockTenantBookings(tenantId)),
+      upsertBookings(current ?? [], flowMock.mockTenantBookings(tenantId)),
     );
   }, [flowMock, tenantId, queryClient]);
 
@@ -81,7 +73,7 @@ export function CreditsPage() {
     () =>
       dedupeBookingsById([
         ...(data.bookings.data ?? []),
-        ...(flowMock ? mockTenantBookings(tenantId) : []),
+        ...(flowMock ? flowMock.mockTenantBookings(tenantId) : []),
       ]),
     [data.bookings.data, flowMock, tenantId],
   );
@@ -158,8 +150,8 @@ export function CreditsPage() {
 
   const paymentLinkEmail = useMutation({
     mutationFn: async (booking: Booking) => {
-      if (flowMock && mockGetBooking(booking.id)) {
-        return mockSendPaymentLinkEmail(booking.id);
+      if (flowMock?.mockGetBooking(booking.id)) {
+        return flowMock.mockSendPaymentLinkEmail(booking.id);
       }
       if (!data.establishmentId) throw new Error('No hay una sede activa.');
       return sendBookingPaymentLinkEmail(data.establishmentId, booking.id);
@@ -224,8 +216,8 @@ export function CreditsPage() {
       establishmentId: string | null;
     }) => {
       setReminderBookingId(input.booking.id);
-      if (flowMock && mockGetBooking(input.booking.id)) {
-        return mockSendPaymentReminder(input.booking.id, input.message);
+      if (flowMock?.mockGetBooking(input.booking.id)) {
+        return flowMock.mockSendPaymentReminder(input.booking.id, input.message);
       }
       if (!input.establishmentId) throw new Error('No hay una sede activa.');
       return sendBookingPaymentReminder(input.establishmentId, input.booking.id, {
@@ -250,7 +242,7 @@ export function CreditsPage() {
       if (flowMock && establishmentId) {
         queryClient.setQueryData<Booking[]>(
           venueKeys.bookings(establishmentId),
-          (current) => upsertBookings(current ?? [], mockTenantBookings(establishmentId)),
+          (current) => upsertBookings(current ?? [], flowMock.mockTenantBookings(establishmentId)),
         );
       }
       toast.success({

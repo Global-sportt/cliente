@@ -8,8 +8,11 @@ import {
   type SpaceSummary,
 } from '../api/establishments';
 import { useAuth } from '../auth/AuthProvider';
-import { PREVIEW_ESTABLISHMENT_ID, routesPreviewOpen } from '../auth/routePreview';
-import { MOCK_COURT_ID } from '../mocks/paymentFlowMock';
+import {
+  PREVIEW_COURT_ID,
+  PREVIEW_ESTABLISHMENT_ID,
+  routesPreviewOpen,
+} from '../auth/routePreview';
 import { courtPhotoSrc, type CourtItem, type SportKind } from './model';
 
 const MANAGER_GROUPS = ['owner', 'staff'] as const;
@@ -80,7 +83,7 @@ export function useOwnerCourts() {
     const venue = previewVenue();
     const courts: CourtItem[] = [
       {
-        id: MOCK_COURT_ID,
+        id: PREVIEW_COURT_ID,
         establishmentId: PREVIEW_ESTABLISHMENT_ID,
         name: 'Cancha demo (prueba)',
         status: 'active',

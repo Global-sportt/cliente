@@ -1,6 +1,6 @@
 import { upsertBookings } from '../dashboard/bookingList';
 import { dateInTimeZone } from '../dashboard/venueTime';
-import { mockTenantBookings, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../mocks/paymentFlow';
 import { fetchAllEstablishmentBookings } from './bookings';
 import { request } from './client';
 
@@ -195,12 +195,13 @@ export function fetchTenantBookings(
 ): Promise<Booking[]> {
   const fetchRemote = () => fetchAllEstablishmentBookings(establishmentId, query);
 
-  if (!(import.meta.env.DEV && paymentFlowMockEnabled())) {
+  const flowMock = paymentFlowMock();
+  if (!flowMock) {
     return fetchRemote();
   }
 
   const mockRows = () =>
-    mockTenantBookings(establishmentId).filter((booking) =>
+    flowMock.mockTenantBookings(establishmentId).filter((booking) =>
       matchesMockQuery(booking, query, timeZone),
     );
   const mergeMock = (rows: Booking[]) => upsertBookings(rows, mockRows());

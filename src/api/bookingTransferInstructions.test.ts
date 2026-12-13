@@ -6,9 +6,11 @@ const { paymentFlowMockEnabled, mockGetBooking } = vi.hoisted(() => ({
   mockGetBooking: vi.fn(),
 }));
 
-vi.mock('../mocks/paymentFlowMock', () => ({
-  paymentFlowMockEnabled,
-  mockGetBooking,
+vi.mock('../mocks/paymentFlow', () => ({
+  paymentFlowMock: () =>
+    (paymentFlowMockEnabled()
+      ? { mockGetBooking, MOCK_TRANSFER_KEY: 'DEMO-LLAVE-0001' }
+      : null),
 }));
 
 import { fetchBookingTransferInstructions } from './bookingTransferInstructions';

@@ -12,6 +12,7 @@ vi.mock('../auth/AuthProvider', () => ({ useAuth }));
 vi.mock('../auth/routePreview', () => ({
   routesPreviewOpen,
   PREVIEW_ESTABLISHMENT_ID: '00000000-0000-4000-8000-000000000002',
+  PREVIEW_COURT_ID: '00000000-0000-4000-8000-000000000010',
 }));
 
 import { useOwnerCourts } from './useOwnerCourts';

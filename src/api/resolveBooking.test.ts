@@ -9,12 +9,16 @@ const { paymentFlowMockEnabled, mockGetBooking, seedDemoBookingForPublicPay } = 
   }),
 );
 
-vi.mock('../mocks/paymentFlowMock', () => ({
-  paymentFlowMockEnabled,
-  mockGetBooking,
-  seedDemoBookingForPublicPay,
-  MOCK_DEMO_BOOKING_ID: 'demo-id',
-  MOCK_ESTABLISHMENT_ID: 'est-demo',
+vi.mock('../mocks/paymentFlow', () => ({
+  paymentFlowMock: () =>
+    (paymentFlowMockEnabled()
+      ? {
+          mockGetBooking,
+          seedDemoBookingForPublicPay,
+          MOCK_DEMO_BOOKING_ID: 'demo-id',
+          MOCK_ESTABLISHMENT_ID: 'est-demo',
+        }
+      : null),
 }));
 
 import { ApiError } from './client';

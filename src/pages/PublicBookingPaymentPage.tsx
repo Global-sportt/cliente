@@ -16,7 +16,7 @@ import { STATUS_LABEL } from '../dashboard/bookingView';
 import { formatMinor } from '../dashboard/model';
 import { isCardPaymentSettled } from '../lib/bookingPaymentPoll';
 import { formatSchedule } from '../dashboard/venueTime';
-import { MOCK_DEMO_BOOKING_ID, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../mocks/paymentFlow';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,6 +27,7 @@ export function PublicBookingPaymentPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [confirmed, setConfirmed] = useState<Booking | null>(null);
+  const flowMock = paymentFlowMock();
 
   const bookingQuery = useQuery({
     queryKey: bookingKeys.detail(bookingId ?? '', 'public'),
@@ -41,7 +42,7 @@ export function PublicBookingPaymentPage() {
   const venueQuery = useQuery({
     queryKey: ['establishment', establishmentId ?? 'none'],
     queryFn: () => fetchEstablishment(establishmentId!),
-    enabled: Boolean(establishmentId) && !(import.meta.env.DEV && paymentFlowMockEnabled()),
+    enabled: Boolean(establishmentId) && !flowMock,
     retry: shouldRetry,
   });
 
@@ -83,13 +84,13 @@ export function PublicBookingPaymentPage() {
         <p className="dash-form-error">{apiMessage(bookingQuery.error)}</p>
         <p className="dash-empty">
           No encontramos esa reserva. Verifica el enlace o contacta la sede.
-          {import.meta.env.DEV && paymentFlowMockEnabled() && (
+          {flowMock && (
             <p className="public-payment-dev-hint">
               Prueba fija (sin login):{' '}
-              <Link to={`/pagar/reserva/${MOCK_DEMO_BOOKING_ID}`}>
-                /pagar/reserva/{MOCK_DEMO_BOOKING_ID}
+              <Link to={`/pagar/reserva/${flowMock.MOCK_DEMO_BOOKING_ID}`}>
+                /pagar/reserva/{flowMock.MOCK_DEMO_BOOKING_ID}
               </Link>{' '}
-              (reserva <strong>MOCK-DEMO</strong>, pendiente de pago).
+              (reserva <strong>{flowMock.MOCK_DEMO_PUBLIC_CODE}</strong>, pendiente de pago).
             </p>
           )}
         </p>

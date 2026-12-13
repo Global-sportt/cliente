@@ -1,5 +1,5 @@
 import { request } from './client';
-import { mockGetBooking, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../mocks/paymentFlow';
 import type { BookingStatus, PaymentMethod } from './venue';
 
 /**
@@ -31,8 +31,9 @@ export function fetchBookingTransferInstructions(
 ): Promise<TransferInstructions> {
   // La llave demo solo puede existir en desarrollo: se inlinea el guard para
   // que el bundle de producción no arrastre la constante `DEMO-LLAVE-0001`.
-  if (import.meta.env.DEV && paymentFlowMockEnabled()) {
-    const mock = mockGetBooking(bookingId);
+  const flowMock = paymentFlowMock();
+  if (flowMock) {
+    const mock = flowMock.mockGetBooking(bookingId);
     if (mock) {
       return Promise.resolve({
         bookingId: mock.id,
@@ -42,7 +43,7 @@ export function fetchBookingTransferInstructions(
         totalMinor: mock.totalMinor,
         currency: mock.currency,
         expiresAt: mock.expiresAt,
-        transferKey: 'DEMO-LLAVE-0001',
+        transferKey: flowMock.MOCK_TRANSFER_KEY,
       });
     }
   }

@@ -20,3 +20,13 @@ if (
     configurable: true,
   });
 }
+
+/**
+ * Vitest corre en modo desarrollo, así que instala el flujo de pago simulado
+ * igual que `main.tsx`: las pantallas lo leen por `paymentFlow()`. El import
+ * estático vive solo aquí (y en `main.tsx`), nunca en código de producción.
+ */
+import { installPaymentFlowMock } from '../mocks/paymentFlow';
+import * as paymentFlowMockModule from '../mocks/paymentFlowMock';
+
+installPaymentFlowMock(paymentFlowMockModule);
