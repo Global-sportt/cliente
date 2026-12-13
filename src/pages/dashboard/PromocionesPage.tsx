@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { shouldRetry } from '../../api/client';
@@ -121,10 +121,14 @@ export function PromocionesPage() {
   const [errors, setErrors] = useState<PromotionFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** Edición pedida antes de conocer la zona real de la sede. */
+  const [pendingEditId, setPendingEditId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ContentFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [validity, setValidity] = useState('');
   const [validityError, setValidityError] = useState<string | null>(null);
+  /** Si el dueño ya escribió la vigencia del detalle, su valor manda. */
+  const validityTouched = useRef(false);
 
   const selected = promotions.find((item) => item.id === selectedId) ?? null;
 
@@ -304,6 +308,7 @@ export function PromocionesPage() {
     setErrors({});
     setFormError(null);
     setEditingId(null);
+    setPendingEditId(null);
     setSelectedId(null);
     setValidity('');
     setValidityError(null);
@@ -340,21 +345,58 @@ export function PromocionesPage() {
     setFormError(null);
   };
 
+  /**
+   * Precarga la promoción con la zona real de la sede. Los días de vigencia se
+   * leen del instante, así que precargar con una zona provisional (la de
+   * relleno o la del navegador) mostraría un día distinto del que la API tiene
+   * y el PATCH movería la promoción sin que el dueño lo pida.
+   */
+  const applyEdit = useCallback(
+    (promotion: Promotion) => {
+      setEditingId(promotion.id);
+      setDraft(promotionDraftFrom(promotion, timeZone));
+      setErrors({});
+      setFormError(null);
+      save.reset();
+      const form = document.getElementById('promo-form');
+      // jsdom no implementa scrollIntoView; en el navegador lleva al formulario.
+      if (form && typeof form.scrollIntoView === 'function') {
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+    [timeZone, save],
+  );
+
   const startEdit = (promotion: Promotion) => {
-    setEditingId(promotion.id);
-    setDraft(promotionDraftFrom(promotion, timeZone));
-    setErrors({});
-    setFormError(null);
-    save.reset();
-    const form = document.getElementById('promo-form');
-    // jsdom no implementa scrollIntoView; en el navegador lleva al formulario.
-    if (form && typeof form.scrollIntoView === 'function') {
-      form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!zoneReady) {
+      // Sin la zona real el borrador sería de otra zona: se abre en cuanto
+      // llegue, en vez de mostrar fechas que no son las de la sede.
+      setPendingEditId(promotion.id);
+      setFormError(null);
+      return;
     }
+    applyEdit(promotion);
+  };
+
+  /** La zona llegó (o se reintentó con éxito): se abre la edición pendiente. */
+  useEffect(() => {
+    if (!pendingEditId || !zoneReady) return;
+    const promotion = promotions.find((item) => item.id === pendingEditId);
+    setPendingEditId(null);
+    if (promotion) applyEdit(promotion);
+  }, [pendingEditId, zoneReady, promotions, applyEdit]);
+
+  /** Reintento de la ficha de la sede: sin su zona no se puede editar. */
+  const retryZone = () => {
+    if (!establishmentId) return;
+    void queryClient.invalidateQueries({
+      queryKey: establishmentKeys.detail(establishmentId),
+    });
   };
 
   const reset = () => {
     setEditingId(null);
+    setPendingEditId(null);
     setDraft(emptyDraft(today));
     setErrors({});
     setFormError(null);
@@ -375,8 +417,19 @@ export function PromocionesPage() {
   const openDetail = (promotion: Promotion) => {
     setSelectedId(promotion.id);
     setValidityError(null);
+    validityTouched.current = false;
     setValidity(promotionDraftFrom(promotion, timeZone).endsAt);
   };
+
+  /**
+   * La vigencia del detalle también se lee del instante: si el detalle se abrió
+   * antes de conocer la zona, se corrige cuando llega (salvo que el dueño ya la
+   * haya escrito), en vez de guardar el día de otra zona.
+   */
+  useEffect(() => {
+    if (!selected || !zoneReady || validityTouched.current) return;
+    setValidity(promotionDraftFrom(selected, timeZone).endsAt);
+  }, [selected, zoneReady, timeZone]);
 
   const pending = save.isPending || toggle.isPending || saveValidity.isPending;
 
@@ -400,6 +453,25 @@ export function PromocionesPage() {
         <p className="dash-empty">No administras una sede activa.</p>
       ) : null}
 
+      {/* La vigencia se guarda en la zona de la sede: sin ella no se edita ni se
+          guarda, y si la ficha falló se puede reintentar la lectura. */}
+      {establishmentId && !zoneReady ? (
+        data.detailError ? (
+          <div className="content-list-head">
+            <Alert
+              error="No se pudo leer la zona horaria de la sede: sin ella la vigencia se guardaría en otra zona."
+            />
+            <button type="button" className="button button-ghost" onClick={retryZone}>
+              Reintentar
+            </button>
+          </div>
+        ) : (
+          <p className="dash-empty" role="status">
+            Cargando la zona horaria de la sede…
+          </p>
+        )
+      ) : null}
+
       {establishmentId && !canRead ? (
         <p className="dash-empty">
           Tu membresía no puede consultar las promociones de esta sede.
@@ -417,6 +489,12 @@ export function PromocionesPage() {
               <h3 id="promo-form-title" className="content-card-title">
                 <TagGlyph /> {editingId ? 'Editar promoción' : 'Crear promoción'}
               </h3>
+
+              {pendingEditId ? (
+                <p className="content-empty" role="status">
+                  Esperando la zona horaria de la sede para precargar la vigencia…
+                </p>
+              ) : null}
 
               {formError ? <Alert error={formError} /> : null}
 
@@ -570,7 +648,18 @@ export function PromocionesPage() {
             {promotionsQuery.isPending ? (
               <p className="content-empty">Cargando promociones…</p>
             ) : promotionsQuery.isError ? (
-              <p className="content-empty">{promotionFormErrors(promotionsQuery.error).formError}</p>
+              <>
+                <p className="content-empty">
+                  {promotionFormErrors(promotionsQuery.error).formError}
+                </p>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={() => void promotionsQuery.refetch()}
+                >
+                  Reintentar
+                </button>
+              </>
             ) : visible.length === 0 ? (
               <p className="content-empty">No hay promociones en este filtro.</p>
             ) : (
@@ -737,6 +826,7 @@ export function PromocionesPage() {
                         validityError ? 'promo-validity-error' : undefined
                       }
                       onChange={(event) => {
+                        validityTouched.current = true;
                         setValidity(event.target.value);
                         setValidityError(null);
                       }}
