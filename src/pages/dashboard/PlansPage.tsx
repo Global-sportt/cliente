@@ -118,8 +118,11 @@ export function PlansPage() {
     },
     onSuccess: () => {
       setQuote(null);
+      // El checkout resuelve también cuando el usuario solo lo cierra: aquí no
+      // se anuncia un cobro, se deja el ascenso en verificación y se consulta
+      // el estado real de la suscripción.
       setProviderNote(
-        'DaviPay recibió el cobro del ascenso. El plan nuevo se aplica cuando el proveedor confirma el pago; refresca el estado en unos segundos.',
+        'Cerraste el checkout de DaviPay. El ascenso queda en verificación: el plan nuevo se aplica cuando el proveedor confirma el pago. Verifica el estado en unos segundos.',
       );
       refreshSubscription();
     },
@@ -147,8 +150,9 @@ export function PlansPage() {
       return session;
     },
     onSuccess: () => {
+      // Misma regla: cerrar el checkout no confirma el pago del período.
       setProviderNote(
-        'DaviPay recibió el pago del período pendiente. El plan se aplica cuando el proveedor confirma el cobro.',
+        'Cerraste el checkout de DaviPay. El pago del período pendiente queda en verificación: el plan se aplica cuando el proveedor confirma el cobro. Verifica el estado en unos segundos.',
       );
       refreshSubscription();
     },
