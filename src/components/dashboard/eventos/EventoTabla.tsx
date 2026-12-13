@@ -30,6 +30,7 @@ export function EventoTabla({
   const query = useQuery({
     queryKey: eventosKeys.standings(establishmentId, competitionId),
     queryFn: () => fetchStandings(establishmentId, competitionId),
+    enabled: canRead,
     retry: shouldRetry,
   });
 
@@ -52,7 +53,18 @@ export function EventoTabla({
   }
 
   return (
-    <div className="content-table-wrap">
+    <div>
+      <div className="content-actions evento-table-actions">
+        <button
+          type="button"
+          className="button button-ghost button-compact"
+          onClick={() => void query.refetch()}
+          disabled={query.isFetching}
+        >
+          {query.isFetching ? 'Actualizando…' : 'Refrescar tabla'}
+        </button>
+      </div>
+      <div className="content-table-wrap">
       <table className="content-table" aria-label="Tabla de posiciones">
         <thead>
           <tr>
@@ -115,6 +127,7 @@ export function EventoTabla({
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

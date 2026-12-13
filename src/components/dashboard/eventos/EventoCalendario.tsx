@@ -13,7 +13,9 @@ import {
   fetchCalendar,
   fetchMatches,
   scheduleConflict,
+  updateScheduleBlock,
   type Competition,
+  type ScheduleBlock,
   type ScheduleConflict,
 } from '../../../api/eventos';
 import { Alert } from '../../Alert';
@@ -23,6 +25,7 @@ import {
   buildBlockInput,
   conflictMessage,
   formatBlockRange,
+  isoToLocalInput,
   type BlockFormErrors,
 } from '../../../eventos/model';
 
@@ -70,6 +73,7 @@ export function EventoCalendario({
   const [errors, setErrors] = useState<BlockFormErrors>({});
   const [conflict, setConflict] = useState<ScheduleConflict | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [editing, setEditing] = useState<ScheduleBlock | null>(null);
 
   useEffect(() => {
     setVenueId(venues[0]?.id ?? '');
@@ -127,12 +131,21 @@ export function EventoCalendario({
         endsAt,
       });
       if (!built.input) throw new Error('block-invalid');
+      if (editing) {
+        // Reprogramar mueve la reserva y el bloque juntos; el partido no cambia.
+        return updateScheduleBlock(establishmentId, competition.id, editing.id, {
+          spaceId: built.input.spaceId,
+          startsAt: built.input.startsAt,
+          endsAt: built.input.endsAt,
+        });
+      }
       return createScheduleBlock(establishmentId, competition.id, matchId, built.input);
     },
     onSuccess: async () => {
       setConflict(null);
       setError(null);
       setMatchId('');
+      setEditing(null);
       await queryClient.invalidateQueries({
         queryKey: eventosKeys.calendar(establishmentId, competition.id),
       });
@@ -143,7 +156,7 @@ export function EventoCalendario({
         queryKey: eventosKeys.competition(establishmentId, competition.id),
       });
       toast.success({
-        title: 'Bloque reservado',
+        title: editing ? 'Bloque reprogramado' : 'Bloque reservado',
         message: 'La cancha quedó ocupada en el calendario.',
       });
     },
@@ -172,6 +185,28 @@ export function EventoCalendario({
     onError: (failure) => setError(failure),
   });
 
+  function startEdit(block: ScheduleBlock) {
+    const start = isoToLocalInput(block.startsAt);
+    const end = isoToLocalInput(block.endsAt);
+    setEditing(block);
+    setConflict(null);
+    setError(null);
+    setErrors({});
+    setMatchId(block.match.id);
+    setVenueId(block.establishment.id);
+    setSpaceId(block.space.id);
+    setDate(start.slice(0, 10));
+    setStartsAt(start.slice(11, 16));
+    setEndsAt(end.slice(11, 16));
+  }
+
+  function cancelEdit() {
+    setEditing(null);
+    setConflict(null);
+    setMatchId('');
+    setSpaceId('');
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -195,7 +230,9 @@ export function EventoCalendario({
     <div>
       {canManage ? (
         <form className="dash-card evento-inline-form" onSubmit={submit} noValidate>
-          <h3 className="content-card-title">Nuevo bloque</h3>
+          <h3 className="content-card-title">
+            {editing ? 'Reprogramar bloque' : 'Nuevo bloque'}
+          </h3>
           <p className="content-field-hint">
             Sede, cancha, fecha y rango del partido. Si la franja se solapa, tus datos
             se conservan para corregir.
@@ -203,8 +240,17 @@ export function EventoCalendario({
           <div className="content-field-row">
             <label className="content-field">
               <span>Partido</span>
-              <select value={matchId} onChange={(event) => setMatchId(event.target.value)}>
+              <select
+                value={matchId}
+                disabled={Boolean(editing)}
+                onChange={(event) => setMatchId(event.target.value)}
+              >
                 <option value="">Elige partido</option>
+                {editing ? (
+                  <option value={editing.match.id}>
+                    {editing.match.homeName} vs {editing.match.awayName}
+                  </option>
+                ) : null}
                 {availableMatches.map((match) => (
                   <option key={match.id} value={match.id}>
                     {match.id.slice(0, 8)} · {match.scheduledAt ? 'programado' : 'sin fecha'}
@@ -215,7 +261,11 @@ export function EventoCalendario({
             </label>
             <label className="content-field">
               <span>Sede</span>
-              <select value={venueId} onChange={(event) => setVenueId(event.target.value)}>
+              <select
+                value={venueId}
+                disabled={Boolean(editing)}
+                onChange={(event) => setVenueId(event.target.value)}
+              >
                 {venues.map((venue) => (
                   <option key={venue.id} value={venue.id}>
                     {venue.name}
@@ -274,12 +324,25 @@ export function EventoCalendario({
           ) : null}
           {error ? <Alert error={error} /> : null}
           <div className="content-actions">
+            {editing ? (
+              <button
+                type="button"
+                className="button button-ghost button-compact"
+                onClick={cancelEdit}
+              >
+                Cancelar edición
+              </button>
+            ) : null}
             <button
               type="submit"
               className="button button-primary button-compact"
               disabled={create.isPending || !rangeValid}
             >
-              {create.isPending ? 'Reservando…' : 'Reservar bloque'}
+              {create.isPending
+                ? 'Reservando…'
+                : editing
+                  ? 'Guardar bloque'
+                  : 'Reservar bloque'}
             </button>
           </div>
         </form>
@@ -324,14 +387,23 @@ export function EventoCalendario({
                   <td>{block.durationMinutes} min</td>
                   {canManage ? (
                     <td>
-                      <button
-                        type="button"
-                        className="button button-ghost button-compact"
-                        onClick={() => remove.mutate(block.id)}
-                        disabled={remove.isPending}
-                      >
-                        Liberar
-                      </button>
+                      <div className="inline-actions">
+                        <button
+                          type="button"
+                          className="button button-ghost button-compact"
+                          onClick={() => startEdit(block)}
+                        >
+                          Reprogramar
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-ghost button-compact"
+                          onClick={() => remove.mutate(block.id)}
+                          disabled={remove.isPending}
+                        >
+                          Liberar
+                        </button>
+                      </div>
                     </td>
                   ) : null}
                 </tr>

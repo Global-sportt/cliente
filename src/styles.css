@@ -8075,3 +8075,14 @@ a.odash-action:hover {
   padding-top: 12px;
   border-top: 1px solid #e6eef6;
 }
+
+.evento-table-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+.evento-table-actions .button {
+  width: auto;
+  min-height: 36px;
+}

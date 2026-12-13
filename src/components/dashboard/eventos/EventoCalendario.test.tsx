@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   fetchCalendar: vi.fn(),
   fetchMatches: vi.fn(),
   createScheduleBlock: vi.fn(),
+  updateScheduleBlock: vi.fn(),
   deleteScheduleBlock: vi.fn(),
   fetchSpaces: vi.fn(),
 }));
@@ -20,6 +21,7 @@ vi.mock('../../../api/eventos', async (importOriginal) => {
     fetchCalendar: api.fetchCalendar,
     fetchMatches: api.fetchMatches,
     createScheduleBlock: api.createScheduleBlock,
+    updateScheduleBlock: api.updateScheduleBlock,
     deleteScheduleBlock: api.deleteScheduleBlock,
   };
 });
@@ -101,6 +103,7 @@ beforeEach(() => {
   api.fetchCalendar.mockReset().mockResolvedValue([]);
   api.fetchMatches.mockReset().mockResolvedValue([match]);
   api.createScheduleBlock.mockReset();
+  api.updateScheduleBlock.mockReset().mockResolvedValue(block);
   api.deleteScheduleBlock.mockReset().mockResolvedValue(undefined);
   api.fetchSpaces
     .mockReset()
@@ -164,6 +167,29 @@ describe('EventoCalendario', () => {
     expect((screen.getByLabelText('Fecha') as HTMLInputElement).value).toBe('2027-03-05');
     expect((screen.getByLabelText('Inicio') as HTMLInputElement).value).toBe('10:00');
     expect((screen.getByLabelText('Fin') as HTMLInputElement).value).toBe('11:30');
+  });
+
+  it('reprograma un bloque existente sin crear otro', async () => {
+    api.fetchCalendar.mockResolvedValue([block]);
+
+    renderCalendar();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprogramar' }));
+
+    expect((screen.getByLabelText('Fecha') as HTMLInputElement).value).toBe('2027-03-05');
+    fireEvent.change(screen.getByLabelText('Fin'), { target: { value: '12:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar bloque' }));
+
+    await waitFor(() => expect(api.updateScheduleBlock).toHaveBeenCalledTimes(1));
+    expect(api.updateScheduleBlock.mock.calls[0].slice(0, 3)).toEqual([
+      'est-1',
+      'c1',
+      'block-1',
+    ]);
+    expect(api.updateScheduleBlock.mock.calls[0][3]).toMatchObject({
+      spaceId: 'space-1',
+    });
+    expect(api.createScheduleBlock).not.toHaveBeenCalled();
   });
 
   it('avisa cuando la API no publica el calendario', async () => {

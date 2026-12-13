@@ -166,7 +166,7 @@ describe('eventos API del calendario', () => {
     transport.setHandler(() => ({ status: 204 }));
     await deleteScheduleBlock('est-1', 'c1', 'block-1');
     expect(transport.requests[1].url).toBe(
-      '/establishments/est-1/eventos/competencias/c1/bloques/block-1',
+      '/establishments/est-1/eventos/competencias/c1/calendario/block-1',
     );
     expect(transport.requests[1].method).toBe('delete');
   });

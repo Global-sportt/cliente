@@ -490,9 +490,10 @@ export function fetchStandings(
 /**
  * Calendario de bloques de una competencia.
  *
- * Contrato del servicio `EventScheduleService` de la rama de eventos de la API.
- * Mientras esa rama no se despliegue, la ruta responde 404 y la pantalla lo
- * comunica sin inventar bloques locales.
+ * Contrato de `EventScheduleService`: la API expone `GET .../calendario` y
+ * `POST .../partidos/:matchId/bloque`, y el 409 `SCHEDULE_CONFLICT` trae el
+ * detalle de la franja ocupada. Si la rama aún no está desplegada, la pantalla
+ * informa el 404 sin inventar bloques locales.
  */
 export function fetchCalendar(
   establishmentId: string,
@@ -528,7 +529,7 @@ export function updateScheduleBlock(
   patch: SchedulePatch,
 ): Promise<ScheduleBlock> {
   return request<ScheduleBlock>(
-    competitionPath(establishmentId, competitionId, `/bloques/${encodeURIComponent(blockId)}`),
+    competitionPath(establishmentId, competitionId, `/calendario/${encodeURIComponent(blockId)}`),
     { method: 'PATCH', data: patch },
   );
 }
@@ -539,7 +540,7 @@ export function deleteScheduleBlock(
   blockId: string,
 ): Promise<void> {
   return request<void>(
-    competitionPath(establishmentId, competitionId, `/bloques/${encodeURIComponent(blockId)}`),
+    competitionPath(establishmentId, competitionId, `/calendario/${encodeURIComponent(blockId)}`),
     { method: 'DELETE' },
   );
 }
