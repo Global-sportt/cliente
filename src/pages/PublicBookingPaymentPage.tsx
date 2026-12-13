@@ -9,6 +9,7 @@ import { resolvePublicBookingForPayment } from '../api/resolveBooking';
 import type { Booking } from '../api/venue';
 import { AuthLayout } from '../components/AuthLayout';
 import { BookingPaymentModal } from '../components/dashboard/BookingPaymentModal';
+import { BookingTransferInstructions } from '../components/dashboard/BookingTransferInstructions';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { useToast } from '../components/ToastProvider';
 import { STATUS_LABEL } from '../dashboard/bookingView';
@@ -48,6 +49,10 @@ export function PublicBookingPaymentPage() {
   const cardSettled = booking ? isCardPaymentSettled(booking) : false;
   const payable =
     booking?.status === 'pending_payment' && booking.paymentMethod === 'card' && !cardSettled;
+  // La llave de transferencia solo se pide en una reserva pendiente por
+  // transferencia: la API responde 409 en cualquier otro caso.
+  const transferPending =
+    booking?.status === 'pending_payment' && booking.paymentMethod === 'transfer';
 
   const handlePaid = (updated: Booking) => {
     setConfirmed(updated);
@@ -120,6 +125,21 @@ export function PublicBookingPaymentPage() {
             Volver al inicio
           </Link>
         </section>
+      </AuthLayout>
+    );
+  }
+
+  if (transferPending) {
+    return (
+      <AuthLayout>
+        <h1>Reserva {booking.publicCode}</h1>
+        <p>
+          Estado: <strong>{STATUS_LABEL[booking.status]}</strong> · {schedule.schedule}
+        </p>
+        <BookingTransferInstructions bookingId={booking.id} timeZone={timeZone} />
+        <Link className="header-link" to="/">
+          Volver al inicio
+        </Link>
       </AuthLayout>
     );
   }
