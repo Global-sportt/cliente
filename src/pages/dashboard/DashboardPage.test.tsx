@@ -60,10 +60,13 @@ const base = {
   ],
   activityState: 'ready' as const,
   content: {
-    promotionsActive: 3,
-    codesCreated: 5,
     news: [],
-    promotions: [],
+  },
+  promotions: {
+    state: 'ready' as const,
+    active: 3,
+    codes: 5,
+    feed: [],
   },
   role: { owner: true, staff: false },
   hasVenues: true,
@@ -166,6 +169,68 @@ describe('DashboardPage', () => {
       screen.getByText('No pudimos cargar la actividad de todas tus sedes.'),
     ).toBeTruthy();
     expect(screen.queryByText('42')).toBeNull();
+  });
+
+  it('toma las promociones del inicio de la API de la sede', () => {
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      promotions: {
+        state: 'ready' as const,
+        active: 2,
+        codes: 4,
+        feed: [
+          {
+            id: 'p1',
+            name: 'Noche de fútbol',
+            description: 'Dos horas al precio de una.',
+            spaceName: 'Cancha 1',
+            discountPercentage: 20,
+            startsAt: '2026-12-01T05:00:00.000Z',
+            endsAt: '2026-12-31T04:59:59.999Z',
+            createdAt: '2026-12-01T10:00:00.000Z',
+            timeZone: 'America/Bogota',
+            venueName: 'Cancha La Estrella',
+          },
+        ],
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Promociones' }));
+
+    const panel = screen.getByRole('tabpanel', { name: 'Promociones' });
+    expect(within(panel).getByText('Noche de fútbol')).toBeTruthy();
+    expect(within(panel).getByText('Cancha 1')).toBeTruthy();
+    // La vigencia se pinta en el calendario local de la sede, no en UTC.
+    expect(
+      within(panel).getByText(/Vigencia: 01\/12\/2026 - 30\/12\/2026/),
+    ).toBeTruthy();
+    expect(within(panel).queryByText('Aún no hay promociones activas')).toBeNull();
+  });
+
+  it('sin datos fiables de descuentos los KPI quedan en guion', () => {
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      promotions: { state: 'error' as const, active: null, codes: null, feed: [] },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    const promotionsKpi = screen.getByText('Promociones activas').closest('.odash-kpi');
+    const codesKpi = screen.getByText('Códigos creados').closest('.odash-kpi');
+    expect(within(promotionsKpi as HTMLElement).getByText('—')).toBeTruthy();
+    expect(within(codesKpi as HTMLElement).getByText('—')).toBeTruthy();
+    expect(screen.queryByText('3')).toBeNull();
+    expect(screen.queryByText('5')).toBeNull();
   });
 
   it('muestra el checklist de primer acceso del dueño', () => {

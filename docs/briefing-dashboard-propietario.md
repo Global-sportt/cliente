@@ -226,3 +226,22 @@ Brechas de contrato que quedan del lado de la API: no hay valor fijo ni cupo
 máximo de reclamos (el código es de un solo uso), no hay asociación a un
 cliente, no hay borrado de promociones y la imagen/categoría de la promoción no
 existe en el modelo.
+
+## 11. Actualización: el inicio ya no inventa cifras
+
+Fecha: 13 de diciembre de 2026 · rama `feature/cu-comercial` (integración).
+
+- «Promociones activas» y «Códigos creados» se calculan con
+  `GET /establishments/:id/promotions` y `.../discount-codes` de cada sede.
+  Una promoción cuenta como activa solo si la API la marca activa y el instante
+  actual cae dentro de su vigencia (el servidor no expone «vigente ahora»).
+- Si la consulta falla o la membresía no tiene `price:read`, el KPI muestra
+  `—`: nunca un número de demostración. La pestaña de promociones del feed usa
+  la misma consulta y su estado vacío.
+- «Novedades» (noticias) sigue siendo lo único de demostración, porque la API
+  no expone el módulo; la nota al pie lo dice así.
+- La ciudad de la tarjeta de sede sale de `establishment.city`; sin ciudad la
+  línea no se pinta.
+- Recaudo no vuelve al panel: sigue en `/panel/:establishmentId/recaudo`, con
+  el permiso `report:read` de la sede, y fuera de la navegación principal.
+
