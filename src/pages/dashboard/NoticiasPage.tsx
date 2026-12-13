@@ -20,6 +20,7 @@ import {
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { useToast } from '../../components/ToastProvider';
 import { useVenueContext } from '../../dashboard/useVenueContext';
+import { dayEndIso } from '../../dashboard/venueTime';
 import {
   NEWS_BODY_MAX,
   NEWS_TITLE_MAX,
@@ -46,9 +47,15 @@ function emptyDraft(): Draft {
 /**
  * Convierte el día elegido en el instante de cierre local, que es lo que el API
  * espera (`endsAt` ISO-8601). Sin fecha no se envía la clave.
+ *
+ * El día es el de la sede: con el navegador en otra zona (UTC, por ejemplo) el
+ * 20 de diciembre de Bogotá termina el 21 a las 04:59:59.999Z, no a medianoche
+ * UTC.
+ * Una noticia general sin sede conserva el respaldo del navegador.
  */
-function endsAtInstant(day: string): string | undefined {
+function endsAtInstant(day: string, timeZone?: string | null): string | undefined {
   if (!day) return undefined;
+  if (timeZone) return dayEndIso(day, timeZone);
   const local = new Date(`${day}T23:59:59`);
   return Number.isNaN(local.getTime()) ? undefined : local.toISOString();
 }
@@ -163,7 +170,7 @@ export function NoticiasPage() {
     publish.mutate({
       title: draft.title.trim(),
       body: draft.body.trim(),
-      endsAt: endsAtInstant(draft.endsAt),
+      endsAt: endsAtInstant(draft.endsAt, data.timeZone),
       scope,
     });
   };
