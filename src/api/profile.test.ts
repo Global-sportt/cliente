@@ -250,6 +250,110 @@ describe('perfil propio (mtuf)', () => {
     expect(transport.requests).toHaveLength(0);
   });
 
+  it('no sube ni guarda la foto si la sesión cambió mientras se firmaba', async () => {
+    let finishPresign!: (reply: TransportReply) => void;
+    const presign = new Promise<TransportReply>((resolve) => {
+      finishPresign = resolve;
+    });
+    let markPresign!: () => void;
+    const presigning = new Promise<void>((resolve) => {
+      markPresign = resolve;
+    });
+    let userId = 'u1';
+    transport.setHandler(({ url }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: userId }, accessToken: userId },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      if (url === '/me/uploads/avatar') {
+        markPresign();
+        return presign;
+      }
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await login('first@example.test', 'password');
+    try {
+      const replacement = replaceAvatar(imageFile());
+      const result = expect(replacement).rejects.toMatchObject({
+        code: 'SESSION_CHANGED',
+      });
+      await presigning;
+
+      // Misma cuenta, sesión nueva: la marca de versión cambia aunque el id
+      // del usuario sea el mismo.
+      await logout();
+      userId = 'u1';
+      await login('first@example.test', 'password');
+      finishPresign({ status: 201, data: TICKET });
+      await result;
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(
+        transport.requests.filter(({ url }) => url === '/me/profile'),
+      ).toHaveLength(0);
+    } finally {
+      await logout();
+    }
+  });
+
+  it('no guarda el avatar si la sesión cambió durante el PUT, con el mismo id', async () => {
+    let finishUpload!: (response: Response) => void;
+    let markUpload!: () => void;
+    const uploading = new Promise<void>((resolve) => {
+      markUpload = resolve;
+    });
+    const fetchMock = vi.fn(() => {
+      markUpload();
+      return new Promise<Response>((resolve) => {
+        finishUpload = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let userId = 'u1';
+    transport.setHandler(({ url }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: userId }, accessToken: userId },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      if (url === '/me/uploads/avatar') return { status: 201, data: TICKET };
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      const replacement = replaceAvatar(imageFile());
+      const result = expect(replacement).rejects.toMatchObject({
+        code: 'SESSION_CHANGED',
+      });
+      await uploading;
+
+      // Cerrar y volver a entrar con la misma cuenta invalida el paso tardío:
+      // el PATCH no puede guardar la foto que subió la sesión anterior.
+      await logout();
+      userId = 'u1';
+      await login('first@example.test', 'password');
+      finishUpload(new Response(null, { status: 200 }));
+      await result;
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(
+        transport.requests.filter(({ url }) => url === '/me/profile'),
+      ).toHaveLength(0);
+    } finally {
+      await logout();
+    }
+  });
+
   it('valida tipo, tamaño y archivo vacío', () => {
     expect(avatarFileProblem(imageFile('image/jpeg', 1024))).toBeNull();
     expect(avatarFileProblem(imageFile('application/pdf', 1024))).toBe('type');

@@ -1,9 +1,18 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EstablishmentDetail } from '../../api/establishments';
+import {
+  establishmentKeys,
+  type EstablishmentDetail,
+} from '../../api/establishments';
 import { EstablecimientosPage } from './EstablecimientosPage';
 
 const api = vi.hoisted(() => ({
@@ -30,11 +39,18 @@ vi.mock('../../dashboard/useOwnerDashboard', async (importOriginal) => {
   return { ...actual, useOwnerDashboard: dashboardApi.useOwnerDashboard };
 });
 
-// Dueño con permiso de perfil pero sin el permiso propio de la llave.
+// Permisos por prueba: el perfil y la llave son permisos independientes.
+const permissions = vi.hoisted(() => ({
+  profile: true,
+  transferKey: false,
+}));
+
 vi.mock('../../auth/usePermissions', () => ({
   usePermissions: () => ({
     requirePermission: (code: string) =>
-      code !== 'establishment:transfer-key',
+      code === 'establishment:transfer-key'
+        ? permissions.transferKey
+        : permissions.profile,
   }),
 }));
 
@@ -75,7 +91,7 @@ function renderAt(path: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
@@ -87,6 +103,7 @@ function renderAt(path: string) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { client };
 }
 
 beforeEach(() => {
@@ -95,6 +112,8 @@ beforeEach(() => {
   api.rotateTransferKey.mockReset();
   api.fetchEstablishment.mockResolvedValue(detail());
   api.updateEstablishment.mockResolvedValue(detail());
+  permissions.profile = true;
+  permissions.transferKey = false;
   dashboardApi.useOwnerDashboard.mockReturnValue({
     pending: false,
     hasVenues: true,
@@ -160,5 +179,54 @@ describe('mis establecimientos: editor de la sede que enlaza el checklist', () =
     const address = (await screen.findByLabelText('Dirección')) as HTMLInputElement;
     expect(address.value).toBe('Calle 1');
     expect(api.fetchEstablishment).toHaveBeenLastCalledWith('est-2');
+  });
+
+  it('no revierte la ciudad de un refetch al editar la dirección', async () => {
+    const { client } = renderAt('/panel/establecimientos?editar=est-1');
+
+    const address = (await screen.findByLabelText('Dirección')) as HTMLInputElement;
+    const city = screen.getByLabelText('Ciudad') as HTMLInputElement;
+    expect(city.value).toBe('Cali');
+
+    // Otra pestaña cambió la ciudad y el detalle se refresca.
+    api.fetchEstablishment.mockResolvedValue(detail({ city: 'Bogotá' }));
+    await client.invalidateQueries({
+      queryKey: establishmentKeys.detail('est-1'),
+    });
+    await waitFor(() => expect(city.value).toBe('Bogotá'));
+
+    fireEvent.change(address, { target: { value: 'Calle 2' } });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Guardar datos de la sede' }),
+    );
+
+    expect(
+      await screen.findByText('Datos de la sede actualizados.'),
+    ).toBeTruthy();
+    expect(api.updateEstablishment).toHaveBeenCalledWith('est-1', {
+      address: 'Calle 2',
+    });
+  });
+
+  it('permite rotar la llave sin permiso para editar el perfil', async () => {
+    permissions.profile = false;
+    permissions.transferKey = true;
+    renderAt('/panel/establecimientos?editar=est-1');
+
+    const address = (await screen.findByLabelText('Dirección')) as HTMLInputElement;
+    expect(address.disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Llave de transferencia'), {
+      target: { value: 'llave-nueva' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Guardar datos de la sede' }),
+    );
+
+    expect(
+      await screen.findByText('Datos de la sede actualizados.'),
+    ).toBeTruthy();
+    expect(api.rotateTransferKey).toHaveBeenCalledWith('est-1', 'llave-nueva');
+    expect(api.updateEstablishment).not.toHaveBeenCalled();
   });
 });

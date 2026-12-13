@@ -56,17 +56,6 @@ vi.mock('../../dashboard/useVenueData', () => ({
 
 const resolve = vi.hoisted(() => ({ resolveEstablishmentBooking: vi.fn() }));
 
-const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
-
-vi.mock('../../auth/AuthProvider', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../../auth/AuthProvider')>();
-  return {
-    ...actual,
-    useOptionalAuth: () => (auth.user ? ({ user: auth.user } as never) : null),
-  };
-});
-
 vi.mock('../../api/resolveBooking', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/resolveBooking')>();
   return {
@@ -76,7 +65,9 @@ vi.mock('../../api/resolveBooking', async (importOriginal) => {
 });
 
 import { ToastProvider } from '../../components/ToastProvider';
-import { ApiError } from '../../api/client';
+import { ApiError, login, logout } from '../../api/client';
+import { installTransport } from '../../api/testTransport';
+import { PREVIEW_USER } from '../../auth/routePreview';
 import { ReservationsPage } from './ReservationsPage';
 
 afterEach(() => {
@@ -236,7 +227,6 @@ describe('ReservationsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
-    auth.user = { id: 'first-user' };
     api.data = baseData();
     api.fetchEstablishmentBookings.mockImplementation(
       (_id: string, query: { cursor?: string; playerId?: string } = {}) => {
@@ -571,7 +561,7 @@ describe('ReservationsPage', () => {
         }),
     );
 
-    const view = renderPage();
+    renderPage();
 
     fireEvent.change(courtSelect(), { target: { value: 'c1' } });
     await waitForSlots();
@@ -582,18 +572,36 @@ describe('ReservationsPage', () => {
 
     await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
 
-    // Otra cuenta entra con la primera reserva todavía en vuelo: su respuesta
-    // no se da por buena y la segunda franja no se escribe.
-    auth.user = { id: 'second-user' };
-    view.rerender();
-    finishFirst(booking(99, 'confirmed'));
+    const transport = installTransport(({ url }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: {
+            user: { ...PREVIEW_USER, id: 'second-user' },
+            accessToken: 'tok',
+          },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+    try {
+      // Otra cuenta entra con la primera reserva todavía en vuelo: su
+      // respuesta no se da por buena y la segunda franja no se escribe.
+      await logout();
+      await login('second@example.test', 'password');
+      finishFirst(booking(99, 'confirmed'));
 
-    await waitFor(() =>
-      expect(
-        screen.getAllByText(/Tu sesión expiró/).length,
-      ).toBeGreaterThan(0),
-    );
-    expect(api.createTenantBooking).toHaveBeenCalledTimes(1);
+      await waitFor(() =>
+        expect(
+          screen.getAllByText(/Tu sesión expiró/).length,
+        ).toBeGreaterThan(0),
+      );
+      expect(api.createTenantBooking).toHaveBeenCalledTimes(1);
+    } finally {
+      await logout();
+      transport.restore();
+    }
   });
 
   it('con un hueco el código de descuento sigue exigiendo una sola reserva', async () => {

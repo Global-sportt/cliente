@@ -9,6 +9,7 @@ import {
   fetchMyEstablishments,
   fetchSpaceAvailability,
   fetchSpaces,
+  rotateTransferKey,
   updateEstablishment,
   updateSpace,
 } from './establishments';
@@ -246,6 +247,28 @@ describe('establishments API client', () => {
 
     expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
     expect(urls.filter((url) => url === '/establishments/e1')).toHaveLength(1);
+  });
+
+  it('rota la llave por su endpoint propio', async () => {
+    await rotateTransferKey('e1', 'llave-nueva');
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/e1/transfer-key');
+    expect(request.method).toBe('put');
+    expect(request.data).toBe(JSON.stringify({ transferKey: 'llave-nueva' }));
+  });
+
+  it('no rota la llave bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () => rotateTransferKey('e1', 'llave-nueva'),
+      { url: '/establishments/e1/transfer-key', method: 'put' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(
+      urls.filter((url) => url === '/establishments/e1/transfer-key'),
+    ).toHaveLength(1);
   });
 });
 

@@ -8,17 +8,6 @@ const api = vi.hoisted(() => ({
   uploadEstablishmentImage: vi.fn(),
 }));
 
-const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
-
-vi.mock('../../auth/AuthProvider', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../../auth/AuthProvider')>();
-  return {
-    ...actual,
-    useOptionalAuth: () => (auth.user ? ({ user: auth.user } as never) : null),
-  };
-});
-
 vi.mock('../../api/establishments', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../api/establishments')>();
@@ -30,11 +19,13 @@ vi.mock('../../api/uploads', async (importOriginal) => {
   return { ...actual, uploadEstablishmentImage: api.uploadEstablishmentImage };
 });
 
-import { ApiError } from '../../api/client';
+import { ApiError, login, logout } from '../../api/client';
 import {
   establishmentKeys,
   type EstablishmentDetail,
 } from '../../api/establishments';
+import { installTransport } from '../../api/testTransport';
+import { PREVIEW_USER } from '../../auth/routePreview';
 import { VenueBrandingForm } from './VenueBrandingForm';
 
 const detail = (overrides: Partial<EstablishmentDetail> = {}): EstablishmentDetail => ({
@@ -73,11 +64,11 @@ function renderForm(options: {
   return {
     queryClient,
     invalidate,
-    // Vuelve a pintar con la sesión vigente antes de que responda el paso que
-    // está en vuelo.
-    rerender: () => view.rerender(tree()),
+    unmount: view.unmount,
   };
 }
+
+let transport: ReturnType<typeof installTransport>;
 
 beforeEach(() => {
   api.updateEstablishment.mockReset();
@@ -86,17 +77,34 @@ beforeEach(() => {
     ...detail(),
     ...patch,
   }));
-  auth.user = { id: 'first-user' };
+  transport = installTransport(({ url }) => {
+    if (url === '/auth/login') {
+      return {
+        status: 200,
+        data: { user: { ...PREVIEW_USER, id: 'first-user' }, accessToken: 'tok' },
+      };
+    }
+    if (url === '/auth/logout') return { status: 204 };
+    throw new Error(`Solicitud inesperada: ${url}`);
+  });
   Object.defineProperty(URL, 'createObjectURL', {
     value: vi.fn(() => 'blob:preview'),
     configurable: true,
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await logout();
+  transport.restore();
   cleanup();
   delete (URL as { createObjectURL?: unknown }).createObjectURL;
 });
+
+/** Cierra y vuelve a entrar con la misma cuenta: cambia la versión, no el id. */
+async function reenterSameAccount() {
+  await logout();
+  await login('first@example.test', 'password');
+}
 
 describe('VenueBrandingForm', () => {
   it('muestra el logo, banner y colores actuales', () => {
@@ -269,6 +277,39 @@ describe('VenueBrandingForm', () => {
           finishUpload = resolve;
         }),
     );
+    renderForm();
+    const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {
+      type: 'image/png',
+    });
+
+    fireEvent.change(screen.getByLabelText('Subir logo'), {
+      target: { files: [file] },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Guardar identidad visual' }),
+    );
+    await waitFor(() =>
+      expect(api.uploadEstablishmentImage).toHaveBeenCalledTimes(1),
+    );
+
+    // Cerrar y volver a entrar con la misma cuenta cambia la versión de la
+    // sesión: la URL pública no puede escribirse con esa identidad nueva.
+    await reenterSameAccount();
+    finishUpload('https://cdn.example.com/est-1/profile/new.png');
+
+    expect(await screen.findByText(/Tu sesión expiró/)).toBeTruthy();
+    expect(api.updateEstablishment).not.toHaveBeenCalled();
+    expect(screen.queryByText('Identidad visual actualizada.')).toBeNull();
+  });
+
+  it('no guarda la marca si la sesión cambia con el formulario desmontado', async () => {
+    let finishUpload!: (url: string) => void;
+    api.uploadEstablishmentImage.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          finishUpload = resolve;
+        }),
+    );
     const view = renderForm();
     const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {
       type: 'image/png',
@@ -284,15 +325,14 @@ describe('VenueBrandingForm', () => {
       expect(api.uploadEstablishmentImage).toHaveBeenCalledTimes(1),
     );
 
-    // Otra cuenta toma la sesión mientras la imagen viaja a la URL firmada: la
-    // URL pública no puede escribirse en la sede con esa identidad.
-    auth.user = { id: 'second-user' };
-    view.rerender();
+    // El formulario ya no está en pantalla, pero la mutación sigue en vuelo.
+    view.unmount();
+    await reenterSameAccount();
     finishUpload('https://cdn.example.com/est-1/profile/new.png');
 
-    expect(await screen.findByText(/Tu sesión expiró/)).toBeTruthy();
-    expect(api.updateEstablishment).not.toHaveBeenCalled();
-    expect(screen.queryByText('Identidad visual actualizada.')).toBeNull();
+    await waitFor(() =>
+      expect(api.updateEstablishment).not.toHaveBeenCalled(),
+    );
   });
 
   it('sin permiso muestra el aviso y no ofrece guardar ni quitar', () => {

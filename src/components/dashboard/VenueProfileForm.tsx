@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   apiMessage,
@@ -8,10 +8,28 @@ import {
   type EstablishmentDetail,
   type EstablishmentPatch,
 } from '../../api/establishments';
+import {
+  assertSessionScope,
+  currentSessionScope,
+  type SessionScope,
+} from '../../api/sessionScope';
 import { transferKeyUpdateSchema, venueContactSchema } from '../../lib/schemas';
 
 type ContactField = 'address' | 'city' | 'contactPhone';
 type ContactErrors = Partial<Record<ContactField, string>>;
+type ContactDirty = Record<ContactField, boolean>;
+
+const CONTACT_FIELDS: readonly ContactField[] = [
+  'address',
+  'city',
+  'contactPhone',
+];
+
+const NO_DIRTY: ContactDirty = {
+  address: false,
+  city: false,
+  contactPhone: false,
+};
 
 interface VenueProfileDraft {
   address: string;
@@ -38,9 +56,16 @@ function draftOf(detail: EstablishmentDetail): VenueProfileDraft {
  * guardar no puede perder esos campos ni cambiar de sede: la petición usa
  * siempre `establishmentId` y nunca toca la sede activa del panel.
  *
+ * Cada campo editado se compara contra la última base conocida del servidor:
+ * si un refetch trae cambios ajenos (por ejemplo otra ciudad), guardar la
+ * dirección no los revierte porque solo viajan los campos que tocó la persona.
+ * Un fallo de la llave después de guardar el contacto refresca el detalle para
+ * que el reintento no reenvíe el contacto ya escrito.
+ *
  * Permisos separados, como en el API: `establishment:update` para el contacto
  * y `establishment:transfer-key` para la llave. Sin el segundo, la llave ni
- * siquiera se muestra y el campo queda bloqueado.
+ * siquiera se muestra; con el segundo y sin el primero, rotar la llave sigue
+ * siendo posible.
  */
 export function VenueProfileForm({
   establishmentId,
@@ -56,25 +81,77 @@ export function VenueProfileForm({
   onCancel?: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [base, setBase] = useState<VenueProfileDraft>(() => draftOf(detail));
   const [draft, setDraft] = useState<VenueProfileDraft>(() => draftOf(detail));
+  const [dirty, setDirty] = useState<ContactDirty>(NO_DIRTY);
+  const [keyDirty, setKeyDirty] = useState(false);
   const [errors, setErrors] = useState<ContactErrors>({});
   const [keyError, setKeyError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
+  // El efecto de sincronización corre solo cuando cambia el detalle; los
+  // borradores sucios se leen por ref para no pisar lo que la persona escribe.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const keyDirtyRef = useRef(keyDirty);
+  keyDirtyRef.current = keyDirty;
+
+  useEffect(() => {
+    const next = draftOf(detail);
+    const dirtyNow = dirtyRef.current;
+    const keyDirtyNow = keyDirtyRef.current;
+    setBase(next);
+    setDraft((current) => ({
+      address: dirtyNow.address ? current.address : next.address,
+      city: dirtyNow.city ? current.city : next.city,
+      contactPhone: dirtyNow.contactPhone
+        ? current.contactPhone
+        : next.contactPhone,
+      transferKey: keyDirtyNow ? current.transferKey : next.transferKey,
+    }));
+  }, [detail]);
+
   const mutation = useMutation({
     mutationFn: async (payload: {
       patch: EstablishmentPatch;
       key: { value: string | null } | null;
+      startedBy: SessionScope;
     }) => {
+      assertSessionScope(payload.startedBy);
+      let result: EstablishmentDetail | undefined;
+      let patchSaved = false;
       if (Object.keys(payload.patch).length > 0) {
-        await updateEstablishment(establishmentId, payload.patch);
+        result = await updateEstablishment(establishmentId, payload.patch);
+        patchSaved = true;
       }
       if (payload.key) {
-        await rotateTransferKey(establishmentId, payload.key.value);
+        try {
+          // El PUT de la llave no se encadena si la sesión cambió después del
+          // PATCH o si un 401 tardío ya pertenece a otra cuenta.
+          assertSessionScope(payload.startedBy);
+          result = await rotateTransferKey(establishmentId, payload.key.value);
+        } catch (error) {
+          // El contacto quedó guardado: refresca la base para que el
+          // reintento de la llave no vuelva a escribir esos campos.
+          if (patchSaved) {
+            await queryClient.invalidateQueries({
+              queryKey: establishmentKeys.detail(establishmentId),
+            });
+          }
+          throw error;
+        }
       }
+      return result;
     },
-    onSuccess: async () => {
+    onSuccess: async (updated) => {
+      if (updated) {
+        const next = draftOf(updated);
+        setBase(next);
+        setDraft(next);
+      }
+      setDirty(NO_DIRTY);
+      setKeyDirty(false);
       setSaved('Datos de la sede actualizados.');
       await queryClient.invalidateQueries({
         queryKey: establishmentKeys.detail(establishmentId),
@@ -87,6 +164,7 @@ export function VenueProfileForm({
     setNotice(null);
     if (mutation.isError) mutation.reset();
     setErrors((current) => ({ ...current, [field]: undefined }));
+    setDirty((current) => ({ ...current, [field]: true }));
     setDraft((current) => ({ ...current, [field]: value }));
   }
 
@@ -95,53 +173,52 @@ export function VenueProfileForm({
     setNotice(null);
     setKeyError(null);
     if (mutation.isError) mutation.reset();
+    setKeyDirty(true);
     setDraft((current) => ({ ...current, transferKey: value }));
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canEditProfile) return;
+    if (!canEditProfile && !canEditTransferKey) return;
     setSaved(null);
     setNotice(null);
 
-    const contact = venueContactSchema.safeParse({
-      address: draft.address,
-      city: draft.city,
-      contactPhone: draft.contactPhone,
-    });
-    if (!contact.success) {
-      const next: ContactErrors = {};
-      for (const issue of contact.error.issues) {
-        const field = issue.path[0] as ContactField | undefined;
-        if (field && !next[field]) next[field] = issue.message;
-      }
-      setErrors(next);
-      return;
-    }
-    setErrors({});
-
-    // Solo se envía lo que cambió, para no reescribir campos ajenos al paso.
+    // Solo se valida y se envía lo que la persona editó. Un refetch puede
+    // traer otra ciudad mientras se corrige la dirección; esa ciudad no es un
+    // cambio local y no debe viajar en el PATCH.
     const patch: EstablishmentPatch = {};
-    if (contact.data.address !== (detail.address ?? '').trim()) {
-      patch.address = contact.data.address;
-    }
-    if (contact.data.city !== (detail.city ?? '').trim()) {
-      patch.city = contact.data.city;
-    }
-    if (contact.data.contactPhone !== (detail.contactPhone ?? '').trim()) {
-      patch.contactPhone = contact.data.contactPhone;
+    if (canEditProfile) {
+      const nextErrors: ContactErrors = {};
+      for (const field of CONTACT_FIELDS) {
+        if (!dirty[field]) continue;
+        const parsed = venueContactSchema.shape[field].safeParse(draft[field]);
+        if (!parsed.success) {
+          nextErrors[field] =
+            parsed.error.issues[0]?.message ?? 'Dato inválido.';
+          continue;
+        }
+        if (parsed.data !== (base[field] ?? '').trim()) {
+          patch[field] = parsed.data;
+        }
+      }
+      if (Object.keys(nextErrors).length > 0) {
+        setErrors(nextErrors);
+        return;
+      }
+      setErrors({});
+    } else {
+      setErrors({});
     }
 
     let key: { value: string | null } | null = null;
-    if (canEditTransferKey) {
+    if (canEditTransferKey && keyDirty) {
       const keyInput = transferKeyUpdateSchema.safeParse(draft.transferKey);
       if (!keyInput.success) {
         setKeyError(keyInput.error.issues[0]?.message ?? 'Llave inválida.');
         return;
       }
       setKeyError(null);
-      const currentKey = detail.transferKey ?? '';
-      if (keyInput.data !== currentKey.trim()) {
+      if (keyInput.data !== (base.transferKey ?? '').trim()) {
         key = { value: keyInput.data === '' ? null : keyInput.data };
       }
     }
@@ -151,7 +228,7 @@ export function VenueProfileForm({
       return;
     }
 
-    mutation.mutate({ patch, key });
+    mutation.mutate({ patch, key, startedBy: currentSessionScope() });
   }
 
   return (
@@ -257,7 +334,9 @@ export function VenueProfileForm({
         <button
           className="dash-lime"
           type="submit"
-          disabled={!canEditProfile || mutation.isPending}
+          disabled={
+            (!canEditProfile && !canEditTransferKey) || mutation.isPending
+          }
         >
           {mutation.isPending ? 'Guardando…' : 'Guardar datos de la sede'}
         </button>

@@ -1,4 +1,5 @@
 import { ApiError, requestForCurrentSession } from './client';
+import { assertSessionScope, currentSessionScope } from './sessionScope';
 import { uploadBodyMismatch, signedUploadHeaders } from './uploads';
 
 /**
@@ -197,8 +198,16 @@ export function updateMyProfile(input: {
 /**
  * Flujo completo de reemplazo de foto: firmar, subir y guardar la URL.
  * Devuelve la URL pública que la ficha de la sede mostrará.
+ *
+ * La firma y el PATCH pasan por el cliente del portal, pero el PUT al
+ * almacenamiento no: entre esos pasos la sesión puede cambiar. La operación se
+ * ata a la versión vigente antes de pedir la firma y la vuelve a comprobar
+ * antes de subir, después del PUT (antes del PATCH) y al recibir la respuesta,
+ * para no guardar ni adoptar la foto de otra cuenta.
  */
 export async function replaceAvatar(file: File): Promise<string> {
+  const startedBy = currentSessionScope();
+
   const problem = avatarFileProblem(file);
   if (problem) {
     throw new ApiError(400, {
@@ -208,11 +217,15 @@ export async function replaceAvatar(file: File): Promise<string> {
     });
   }
 
+  assertSessionScope(startedBy);
   const ticket = await presignAvatar({
     contentType: file.type,
     sizeBytes: file.size,
   });
+  assertSessionScope(startedBy);
   await uploadAvatarFile(ticket, file);
+  assertSessionScope(startedBy);
   const profile = await updateMyProfile({ avatarUrl: ticket.publicUrl });
+  assertSessionScope(startedBy);
   return profile.avatarUrl ?? ticket.publicUrl;
 }
