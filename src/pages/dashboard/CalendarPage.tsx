@@ -23,6 +23,7 @@ import { useVenueData } from '../../dashboard/useVenueData';
 import { formatMonthTitle, formatSchedule, monthStart, shiftDate } from '../../dashboard/venueTime';
 import {
   EVENT_KIND_LABEL,
+  eventDurationLabel,
   eventRange,
   eventsForSpace,
   eventsOnDate,
@@ -278,7 +279,10 @@ function EventList({
           <span className="dash-event-dot" aria-hidden="true" />
           <span className="dash-event-body">
             <strong>{event.title}</strong>
-            <small>{eventRange(event)}</small>
+            <small>
+              {eventRange(event)}
+              {eventDurationLabel(event) ? ` · ${eventDurationLabel(event)}` : ''}
+            </small>
             {event.notes ? <small className="dash-event-notes">{event.notes}</small> : null}
           </span>
           <em className={`dash-event-kind is-${event.kind}`}>{EVENT_KIND_LABEL[event.kind]}</em>
