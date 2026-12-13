@@ -304,9 +304,30 @@ export function creditDay(credit: Pick<Credit, 'startsAt'>, timeZone: string): s
   return dateInTimeZone(timeZone, new Date(credit.startsAt));
 }
 
+let idempotencyFallbackSequence = 0;
+
+/**
+ * Entropía de respaldo cuando `crypto.randomUUID` no está disponible (por
+ * ejemplo fuera de un contexto seguro): `getRandomValues` sí suele existir.
+ * Sin Web Crypto se combina tiempo de alta resolución y una secuencia local,
+ * porque la clave solo necesita ser única, no impredecible.
+ */
+function idempotencyFallbackToken(): string {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+  idempotencyFallbackSequence += 1;
+  const origin =
+    typeof performance !== 'undefined' && typeof performance.timeOrigin === 'number'
+      ? Math.trunc(performance.timeOrigin)
+      : Date.now();
+  return `${origin.toString(16)}${idempotencyFallbackSequence.toString(16)}`;
+}
+
 /** Clave de idempotencia por envío; el reintento manual genera otra. */
 export function newIdempotencyKey(): string {
   const cryptoApi = globalThis.crypto;
   if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
-  return `credit-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `credit-${Date.now()}-${idempotencyFallbackToken()}`;
 }

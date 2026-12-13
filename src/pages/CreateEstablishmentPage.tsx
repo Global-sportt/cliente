@@ -128,7 +128,9 @@ function VenueForSession({ user }: { user: PublicUser }) {
       clearEstablishmentDraft();
       await queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
       selectEstablishment(created.id);
-      navigate('/panel', { replace: true });
+      // `navigate` puede devolver una promesa (router de datos): se espera para
+      // no dejar la navegación sin manejar dentro del flujo de creación.
+      await navigate('/panel', { replace: true });
     } catch (failure) {
       if (isSlugTaken(failure) || isIdempotencyKeyReused(failure)) {
         setError('slug', {
@@ -324,7 +326,7 @@ function NewOwnerWizard() {
       // el login funciona, el usuario entra directo al panel con su sede.
       if (await tryLogin(values.email, values.password)) {
         selectEstablishment(result.establishment.id);
-        navigate('/panel', { replace: true });
+        await navigate('/panel', { replace: true });
         return;
       }
       setCreated({ result, email: values.email });

@@ -136,7 +136,7 @@ export function formatOperatingHours(
     .map(([dayOfWeek, ranges]) => ({
       dayOfWeek,
       dayName: DAY_NAMES[dayOfWeek],
-      ranges: ranges.sort(),
+      ranges: ranges.sort((left, right) => left.localeCompare(right, 'es-CO')),
     }));
 }
 

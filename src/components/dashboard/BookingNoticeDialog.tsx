@@ -203,11 +203,20 @@ export function BookingNoticeDialog({
               <button
                 type="button"
                 className="button button-ghost button-compact"
-                onClick={() => {
+                onClick={async () => {
                   onClose();
-                  navigate(
-                    `/panel/reservas?reserva=${encodeURIComponent(notice.bookingId)}`,
-                  );
+                  try {
+                    await navigate(
+                      `/panel/reservas?reserva=${encodeURIComponent(notice.bookingId)}`,
+                    );
+                  } catch {
+                    // Si el router rechaza la navegación (guard o loader con
+                    // error) el usuario se queda en el panel: se le avisa en
+                    // lugar de perder la acción en silencio.
+                    toast.error(
+                      'No pudimos abrir la reserva. Intenta de nuevo desde la lista de reservas.',
+                    );
+                  }
                 }}
               >
                 Ver reserva

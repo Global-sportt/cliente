@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Credit } from '../api/credits';
 import {
   CREDIT_STATUS_LABEL,
@@ -14,6 +14,7 @@ import {
   matchesCreditFilters,
   minorToPesosInput,
   normalizeCreditFilters,
+  newIdempotencyKey,
   paymentAmountError,
   paymentAmountErrorMessage,
   pesosToMinor,
@@ -180,5 +181,38 @@ describe('edad cumplida', () => {
     expect(ageLabel(null, '2026-12-13')).toBe('Sin registrar');
     expect(ageLabel('1990-04-18', '2026-12-13')).toBe('36 años');
     expect(ageLabel('2025-12-13', '2026-12-13')).toBe('1 año');
+  });
+});
+
+describe('clave de idempotencia', () => {
+  const realCrypto = globalThis.crypto;
+  const replaceCrypto = (value: unknown) => {
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      writable: true,
+      value,
+    });
+  };
+
+  afterEach(() => replaceCrypto(realCrypto));
+
+  it('usa randomUUID cuando el navegador lo expone', () => {
+    expect(newIdempotencyKey()).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('cae a getRandomValues cuando no hay randomUUID', () => {
+    replaceCrypto({ getRandomValues: realCrypto.getRandomValues.bind(realCrypto) });
+    const first = newIdempotencyKey();
+    const second = newIdempotencyKey();
+    expect(first).toMatch(/^credit-\d+-[0-9a-f]{32}$/);
+    expect(first).not.toBe(second);
+  });
+
+  it('mantiene el formato y la unicidad sin Web Crypto', () => {
+    replaceCrypto({});
+    const first = newIdempotencyKey();
+    const second = newIdempotencyKey();
+    expect(first).toMatch(/^credit-\d+-[0-9a-f]+$/);
+    expect(first).not.toBe(second);
   });
 });
