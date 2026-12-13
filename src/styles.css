@@ -8610,6 +8610,63 @@ a.odash-action:hover {
   line-height: 1.5;
 }
 
+.geo-pending-payment {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid rgba(8, 124, 193, 0.28);
+  border-radius: 14px;
+  background: rgba(8, 124, 193, 0.08);
+}
+
+.geo-pending-payment p {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.geo-app-download {
+  margin-top: 28px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line, #e3e9f1);
+}
+
+.geo-app-download h2 {
+  margin: 0 0 6px;
+}
+
+.geo-app-platforms {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.geo-app-platform {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line, #e3e9f1);
+  border-radius: 12px;
+  background: var(--paper, #fff);
+}
+
+.geo-app-platform-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.geo-app-platform-detail {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 @media (max-width: 860px) {
   .geo-detail-grid {
     grid-template-columns: 1fr;

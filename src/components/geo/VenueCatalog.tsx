@@ -87,12 +87,14 @@ export function VenueCatalog({
       fetchPublicVenues({
         city: cityFilter,
         sport,
-        cursor: pageParam,
+        page: pageParam,
         latitude: position?.latitude ?? null,
         longitude: position?.longitude ?? null,
       }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    initialPageParam: 1,
+    // El contrato pagina por número: la siguiente página es `page + 1`.
+    getNextPageParam: (lastPage) =>
+      lastPage.page < lastPage.totalPages ? lastPage.page + 1 : undefined,
     retry: 1,
   });
 

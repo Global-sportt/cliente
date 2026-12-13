@@ -13,7 +13,6 @@ export function GeoLayout({ children }: { children: ReactNode }) {
         <nav aria-label="Enlaces del catálogo">
           <Link to="/sedes">Sedes</Link>
           <Link to="/mapa-del-sitio">Mapa del sitio</Link>
-          <a href="/usar-la-app">Usar la app</a>
         </nav>
       </footer>
     </div>

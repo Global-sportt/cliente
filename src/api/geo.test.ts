@@ -9,10 +9,8 @@ import {
   normalizeVenueDetail,
   normalizeVenueList,
   PUBLIC_CATALOG_FILTERS_PATH,
-  PUBLIC_VENUES_MAX_CURSOR_SIZE,
   PUBLIC_VENUES_MAX_PAGE_SIZE,
   PUBLIC_VENUES_PAGE_SIZE,
-  resetCatalogPagination,
 } from './geo';
 import { installTransport } from './testTransport';
 
@@ -27,10 +25,6 @@ function pagePayload(items: unknown[] = [], total = items.length) {
     totalPages: total === 0 ? 0 : Math.ceil(total / 12),
   };
 }
-
-beforeEach(() => {
-  resetCatalogPagination();
-});
 
 describe('buildVenuesQueryParams', () => {
   it('usa page/pageSize del contrato por defecto', () => {
@@ -64,25 +58,16 @@ describe('buildVenuesQueryParams', () => {
     });
   });
 
-  it('en modo cursor envía limit/cursor y no page', () => {
-    expect(
-      buildVenuesQueryParams(
-        { city: 'Bogotá', pageSize: 200, cursor: 'abc==' },
-        'cursor',
-      ),
-    ).toEqual({
-      city: 'Bogotá',
-      limit: PUBLIC_VENUES_MAX_CURSOR_SIZE,
-      cursor: 'abc==',
-    });
-    expect(buildVenuesQueryParams({}, 'cursor')).toEqual({
-      limit: PUBLIC_VENUES_PAGE_SIZE,
-    });
+  it('nunca envía cursor: el contrato público pagina por número', () => {
+    const params = buildVenuesQueryParams({ page: 3 });
+    expect(params).not.toHaveProperty('cursor');
+    expect(params).not.toHaveProperty('limit');
+    expect(params).toEqual({ page: 3, pageSize: PUBLIC_VENUES_PAGE_SIZE });
   });
 });
 
 describe('normalizeVenueList', () => {
-  it('normaliza la página clásica y sintetiza el cursor de la siguiente', () => {
+  it('normaliza la página del contrato con la distancia y la foto del servicio', () => {
     const list = normalizeVenueList({
       items: [
         {
@@ -107,21 +92,17 @@ describe('normalizeVenueList', () => {
       totalPages: 2,
     });
 
-    expect(list.nextCursor).toBe('2');
-    expect(list.total).toBe(2);
-    expect(list.totalPages).toBe(2);
+    expect(list).toMatchObject({ page: 1, pageSize: 1, total: 2, totalPages: 2 });
     expect(list.items).toEqual([
       {
+        id: 'v1',
         slug: 'sede-1',
         name: 'Sede 1',
         city: 'Bogotá',
         address: null,
-        latitude: null,
-        longitude: null,
-        distanceMeters: 1520,
+        distanceKm: 1.52,
         sports: ['futbol', 'padel'],
-        photos: ['https://cdn.example/a.jpg'],
-        spacesCount: 0,
+        photoUrl: 'https://cdn.example/a.jpg',
         logoUrl: null,
         primaryColor: null,
         secondaryColor: null,
@@ -130,41 +111,28 @@ describe('normalizeVenueList', () => {
     ]);
   });
 
-  it('acepta la respuesta por cursor y no sintetiza página siguiente', () => {
-    expect(
-      normalizeVenueList({
-        data: [{ slug: 'sede-1', name: 'Sede 1', distanceMeters: 350 }],
-        nextCursor: 'next==',
-      }),
-    ).toMatchObject({
-      nextCursor: 'next==',
-      total: null,
-      totalPages: null,
-      items: [{ slug: 'sede-1', distanceMeters: 350 }],
-    });
-  });
-
-  it('tolera respuestas vacías o inválidas', () => {
-    for (const payload of [null, {}, { data: [] }]) {
+  it('tolera respuestas vacías o inválidas sin inventar sedes', () => {
+    for (const payload of [null, {}, { items: 'no' }]) {
       const list = normalizeVenueList(payload);
       expect(list.items).toEqual([]);
-      expect(list.nextCursor).toBeNull();
+      expect(list.totalPages).toBe(0);
     }
   });
 
   it('no inventa distancia cuando el servicio no la envía', () => {
     const [venue] = normalizeVenueList({
-      data: [{ slug: 'sede-1', name: 'Sede 1' }],
+      items: [{ slug: 'sede-1', name: 'Sede 1' }],
     }).items;
 
-    expect(venue.distanceMeters).toBeNull();
-    expect(venue.latitude).toBeNull();
+    expect(venue.distanceKm).toBeNull();
+    expect(venue.photoUrl).toBeNull();
   });
 });
 
 describe('normalizeVenueDetail', () => {
   it('convierte distanceKm, fotos y horarios del contrato', () => {
     const venue = normalizeVenueDetail({
+      id: 'v1',
       slug: 'sede-1',
       name: 'Sede 1',
       description: 'Canchas',
@@ -188,34 +156,59 @@ describe('normalizeVenueDetail', () => {
       ],
     });
 
-    expect(venue.distanceMeters).toBe(2400);
+    expect(venue.id).toBe('v1');
+    expect(venue.distanceKm).toBe(2.4);
     expect(venue.logoUrl).toBe('https://cdn.example/logo.png');
     expect(venue.spaces[0]).toMatchObject({
       id: 's1',
       photoUrl: 'https://cdn.example/s1.jpg',
-      operatingHours: [{ dayOfWeek: 1 }],
+      operatingHours: [{ dayOfWeek: 1, opensAtMinutes: 360 }],
     });
+  });
+
+  it('descarta horarios incompletos y usa presentationImageUrl si falta photoUrl', () => {
+    const venue = normalizeVenueDetail({
+      slug: 'sede-1',
+      name: 'Sede 1',
+      spaces: [
+        {
+          id: 's1',
+          name: 'Cancha 1',
+          presentationImageUrl: 'https://cdn.example/s1.jpg',
+          operatingHours: [{ dayOfWeek: 1 }],
+        },
+      ],
+    });
+
+    expect(venue.spaces[0].photoUrl).toBe('https://cdn.example/s1.jpg');
+    expect(venue.spaces[0].operatingHours).toEqual([]);
   });
 });
 
 describe('collectCatalogFacets', () => {
-  it('recorre el cursor, cuenta sedes y traduce el deporte', async () => {
-    const pages: Record<string, unknown> = {
-      '': {
-        data: [
+  it('recorre páginas del contrato, cuenta sedes y traduce el deporte', async () => {
+    const pages: Record<number, unknown> = {
+      1: {
+        items: [
           { slug: 'a', name: 'A', city: 'Bogotá', sports: ['futbol'] },
           { slug: 'b', name: 'B', city: 'Bogotá', sports: ['futbol', 'padel'] },
         ],
-        nextCursor: 'p2',
+        page: 1,
+        pageSize: 48,
+        total: 3,
+        totalPages: 2,
       },
-      p2: {
-        data: [{ slug: 'c', name: 'C', city: 'Medellín', sports: ['padel'] }],
-        nextCursor: null,
+      2: {
+        items: [{ slug: 'c', name: 'C', city: 'Medellín', sports: ['padel'] }],
+        page: 2,
+        pageSize: 48,
+        total: 3,
+        totalPages: 2,
       },
     };
 
-    const fetchPage = vi.fn(async ({ cursor }: { cursor?: string | null }) =>
-      normalizeVenueList(pages[cursor ?? '']),
+    const fetchPage = vi.fn(async ({ page }: { page?: number | null }) =>
+      normalizeVenueList(pages[page ?? 1]),
     );
 
     await expect(collectCatalogFacets(fetchPage)).resolves.toEqual({
@@ -230,22 +223,24 @@ describe('collectCatalogFacets', () => {
     });
     expect(fetchPage).toHaveBeenCalledTimes(2);
     expect(fetchPage).toHaveBeenNthCalledWith(1, {
-      pageSize: PUBLIC_VENUES_MAX_CURSOR_SIZE,
-      cursor: null,
+      page: 1,
+      pageSize: PUBLIC_VENUES_MAX_PAGE_SIZE,
     });
   });
 
-  it('corta una cadena de cursores repetidos', async () => {
-    const fetchPage = vi.fn(async () =>
+  it('se corta en MAX_FACET_PAGES y nunca recorre el catálogo completo', async () => {
+    const fetchPage = vi.fn(async ({ page }: { page?: number | null }) =>
       normalizeVenueList({
-        data: [{ slug: 'a', name: 'A', city: 'Cali', sports: [] }],
-        nextCursor: 'loop',
+        items: [{ slug: `s-${page}`, name: 'S', city: 'Cali', sports: [] }],
+        page: page ?? 1,
+        pageSize: 48,
+        total: 480,
+        totalPages: 10,
       }),
     );
 
     await collectCatalogFacets(fetchPage);
-    expect(fetchPage).toHaveBeenCalledTimes(2);
-    expect(fetchPage.mock.calls.length).toBeLessThan(MAX_FACET_PAGES);
+    expect(fetchPage).toHaveBeenCalledTimes(MAX_FACET_PAGES);
   });
 });
 
@@ -258,7 +253,6 @@ describe('catálogo público API', () => {
   afterEach(() => {
     transport.restore();
     vi.unstubAllGlobals();
-    resetCatalogPagination();
   });
 
   it('consulta el listado con page/pageSize, filtros y cercanía', async () => {
@@ -283,51 +277,18 @@ describe('catálogo público API', () => {
     });
   });
 
-  it('si el API rechaza page/pageSize, negocia cursor y lo reutiliza', async () => {
-    transport.setHandler((config) => {
-      if (config.params?.page !== undefined) {
-        return {
-          status: 400,
-          data: { code: 'VALIDATION_ERROR', message: 'Parámetros inválidos.' },
-        };
-      }
-      return {
-        status: 200,
-        data: { data: [{ slug: 'sede-1', name: 'Sede 1' }], nextCursor: 'n2' },
-      };
-    });
-
-    await expect(fetchPublicVenues({ city: 'Bogotá' })).resolves.toMatchObject({
-      nextCursor: 'n2',
-      items: [{ slug: 'sede-1' }],
-    });
-    expect(transport.requests).toHaveLength(2);
-    expect(transport.requests[1].params).toEqual({
-      city: 'Bogotá',
-      limit: PUBLIC_VENUES_PAGE_SIZE,
-    });
-
-    transport.requests.length = 0;
-    await fetchPublicVenues({ city: 'Bogotá', cursor: 'n2' });
-    expect(transport.requests).toHaveLength(1);
-    expect(transport.requests[0].params).toEqual({
-      city: 'Bogotá',
-      limit: PUBLIC_VENUES_PAGE_SIZE,
-      cursor: 'n2',
-    });
-  });
-
-  it('en modo paginado interpreta el cursor sintetizado como página', async () => {
-    transport.setHandler((config) => ({
+  it('devuelve la página normalizada con su total', async () => {
+    transport.setHandler(() => ({
       status: 200,
-      data: { ...pagePayload([], 30), page: config.params?.page ?? 1 },
+      data: pagePayload([{ slug: 'sede-1', name: 'Sede 1', distanceKm: 1.2 }], 30),
     }));
 
-    await fetchPublicVenues({ page: 1 });
-    const next = await fetchPublicVenues({ cursor: '2' });
-
-    expect(transport.requests.at(-1)!.params).toMatchObject({ page: 2 });
-    expect(next.page).toBe(2);
+    await expect(fetchPublicVenues({ page: 1 })).resolves.toMatchObject({
+      page: 1,
+      total: 30,
+      totalPages: 3,
+      items: [{ slug: 'sede-1', distanceKm: 1.2 }],
+    });
   });
 
   it('consulta la ficha por slug codificado y omite coordenadas inválidas', async () => {
@@ -367,6 +328,7 @@ describe('catálogo público API', () => {
       cities: [{ slug: 'bogota', name: 'Bogotá' }],
       sports: [],
     });
+    expect(transport.requests).toHaveLength(1);
   });
 
   it('deriva las facetas del catálogo si el endpoint responde 404', async () => {

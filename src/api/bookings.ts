@@ -73,6 +73,23 @@ export const fetchEstablishmentBooking = (
 export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
   request<Booking>(`/me/bookings/${encodeURIComponent(bookingId)}`);
 
+/**
+ * Reservas propias (`GET /me/bookings`). El API siempre las limita al jugador
+ * de la sesión; el filtro `status` lo aplica el servidor.
+ */
+export async function fetchMyBookings(
+  query: Pick<BookingListQuery, 'status' | 'limit' | 'cursor'> = {},
+): Promise<PaginatedBookings> {
+  const raw = await request<unknown>('/me/bookings', {
+    params: {
+      status: query.status,
+      limit: query.limit,
+      cursor: query.cursor,
+    },
+  });
+  return normalizePaginatedBookings(raw);
+}
+
 /** Acepta la respuesta paginada nueva o un array legacy (rollout/rollback de API). */
 export function normalizePaginatedBookings(data: unknown): PaginatedBookings {
   if (Array.isArray(data)) {

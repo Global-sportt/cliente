@@ -135,3 +135,11 @@ export function useAuth(): AuthContextValue {
   }
   return context;
 }
+
+/**
+ * Sesión opcional para páginas públicas: fuera de `AuthProvider` (tests,
+ * previsualización sin proveedor) devuelve `null` en vez de romper.
+ */
+export function useOptionalAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
+}

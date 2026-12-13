@@ -72,30 +72,32 @@ export function usePageMeta({
     const descriptionMeta = ensureMeta('description');
     const previousDescription = descriptionMeta.content;
     const robotsMeta = ensureMeta('robots');
-    const previousRobots = robotsMeta.content;
     const ogTitle = ensureProperty('og:title');
     const previousOgTitle = ogTitle.content;
     const ogDescription = ensureProperty('og:description');
     const previousOgDescription = ogDescription.content;
     const canonical = canonicalPath ? ensureCanonical() : null;
     const previousCanonical = canonical?.href ?? null;
+    const previousRobotsContent = robotsMeta.getAttribute('content');
 
     document.title = title;
     descriptionMeta.content = description;
     ogTitle.content = title;
     ogDescription.content = description;
     if (canonical && canonicalPath) canonical.href = absoluteUrl(canonicalPath);
-    if (noindex) robotsMeta.content = 'noindex,follow';
-    else robotsMeta.removeAttribute('content');
+    // Una página indexable declara `index,follow`: dejar el meta vacío hacía
+    // que un `noindex` previo o un contenido vacío se heredara entre rutas.
+    robotsMeta.content = noindex ? 'noindex,follow' : 'index,follow';
 
     return () => {
       document.title = previousTitle;
       descriptionMeta.content = previousDescription;
       ogTitle.content = previousOgTitle;
       ogDescription.content = previousOgDescription;
-      if (noindex) {
-        if (previousRobots) robotsMeta.content = previousRobots;
-        else robotsMeta.removeAttribute('content');
+      if (previousRobotsContent === null) {
+        robotsMeta.removeAttribute('content');
+      } else {
+        robotsMeta.content = previousRobotsContent;
       }
       if (canonical) {
         if (previousCanonical) canonical.href = previousCanonical;

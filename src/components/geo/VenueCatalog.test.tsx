@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PublicVenueSummary } from '../../api/geo';
@@ -36,16 +36,32 @@ vi.mock('../../lib/geolocation', async (importOriginal) => {
 
 function venue(overrides: Partial<PublicVenueSummary> = {}): PublicVenueSummary {
   return {
+    id: 'est-1',
     slug: 'sede-norte',
     name: 'Sede Norte',
     city: 'Bogotá',
     address: 'Calle 100',
-    latitude: 4.65,
-    longitude: -74.05,
-    distanceMeters: null,
+    distanceKm: null,
     sports: ['futbol'],
-    photos: [],
-    spacesCount: 1,
+    photoUrl: null,
+    logoUrl: null,
+    primaryColor: null,
+    secondaryColor: null,
+    bannerUrl: null,
+    ...overrides,
+  };
+}
+
+function page(
+  items: PublicVenueSummary[],
+  overrides: Record<string, number> = {},
+) {
+  return {
+    items,
+    page: 1,
+    pageSize: 12,
+    total: items.length,
+    totalPages: 1,
     ...overrides,
   };
 }
@@ -76,28 +92,24 @@ beforeEach(() => {
     cities: [{ slug: 'bogota', name: 'Bogotá', count: 2 }],
     sports: [{ slug: 'futbol', name: 'Fútbol', count: 2 }],
   });
-  api.fetchPublicVenues.mockResolvedValue({
-    items: [],
-    nextCursor: null,
-    total: 0,
-  });
+  api.fetchPublicVenues.mockResolvedValue(page([]));
 });
 
 afterEach(cleanup);
 
 describe('VenueCatalog', () => {
-  it('muestra la distancia del servicio y pide el siguiente cursor', async () => {
+  it('muestra la distancia del servicio y pide la página siguiente', async () => {
     api.fetchPublicVenues
-      .mockResolvedValueOnce({
-        items: [venue({ distanceMeters: 350 })],
-        nextCursor: 'cursor-2',
-        total: 2,
-      })
-      .mockResolvedValueOnce({
-        items: [venue({ slug: 'sede-sur', name: 'Sede Sur', distanceMeters: 1520 })],
-        nextCursor: null,
-        total: 2,
-      });
+      .mockResolvedValueOnce(
+        page([venue({ distanceKm: 0.35 })], { total: 2, totalPages: 2 }),
+      )
+      .mockResolvedValueOnce(
+        page([venue({ slug: 'sede-sur', name: 'Sede Sur', distanceKm: 1.52 })], {
+          page: 2,
+          total: 2,
+          totalPages: 2,
+        }),
+      );
 
     renderCatalog();
 
@@ -110,16 +122,21 @@ describe('VenueCatalog', () => {
     expect(await screen.findByText('Sede Sur')).toBeTruthy();
     expect(screen.getByText('A 1,5 km de ti')).toBeTruthy();
     expect(api.fetchPublicVenues).toHaveBeenLastCalledWith(
-      expect.objectContaining({ cursor: 'cursor-2' }),
+      expect.objectContaining({ page: 2 }),
     );
   });
 
+  it('no pide más páginas cuando el contrato informa una sola', async () => {
+    api.fetchPublicVenues.mockResolvedValue(page([venue()], { total: 1 }));
+
+    renderCatalog();
+
+    expect(await screen.findByText('Sede Norte')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cargar más sedes' })).toBeNull();
+  });
+
   it('si se niega la ubicación, sigue mostrando el catálogo sin distancias', async () => {
-    api.fetchPublicVenues.mockResolvedValue({
-      items: [venue()],
-      nextCursor: null,
-      total: 1,
-    });
+    api.fetchPublicVenues.mockResolvedValue(page([venue()]));
     const { GeolocationError } = await import('../../lib/geolocation');
     geo.requestGeolocation.mockRejectedValue(new GeolocationError('denied'));
 
@@ -149,16 +166,12 @@ describe('VenueCatalog', () => {
       await screen.findByText('No encontramos sedes en Bogotá'),
     ).toBeTruthy();
     expect(api.fetchPublicVenues).toHaveBeenCalledWith(
-      expect.objectContaining({ city: 'Bogotá', cursor: null }),
+      expect.objectContaining({ city: 'Bogotá', page: 1 }),
     );
   });
 
   it('usa las facetas derivadas para el selector de deportes', async () => {
-    api.fetchPublicVenues.mockResolvedValue({
-      items: [venue()],
-      nextCursor: null,
-      total: 1,
-    });
+    api.fetchPublicVenues.mockResolvedValue(page([venue()]));
 
     renderCatalog();
 
@@ -166,5 +179,98 @@ describe('VenueCatalog', () => {
     expect(
       screen.getByRole('option', { name: 'Fútbol' }),
     ).toBeTruthy();
+  });
+
+  it('aplica los filtros con el nombre de la ciudad y el slug del deporte', async () => {
+    api.fetchPublicVenues.mockResolvedValue(page([]));
+
+    renderCatalog();
+
+    // Las opciones llegan con las facetas del API: sin esperarlas, el select
+    // no tiene el valor que se quiere elegir.
+    await screen.findByRole('option', { name: 'Bogotá' });
+    fireEvent.change(screen.getByLabelText('Ciudad'), {
+      target: { value: 'bogota' },
+    });
+    fireEvent.change(screen.getByLabelText('Deporte'), {
+      target: { value: 'futbol' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+
+    await waitFor(() =>
+      expect(api.fetchPublicVenues).toHaveBeenLastCalledWith(
+        expect.objectContaining({ city: 'Bogotá', sport: 'futbol', page: 1 }),
+      ),
+    );
+    expect(screen.getByRole('link', { name: 'Limpiar filtros' })).toBeTruthy();
+  });
+
+  it('pide ubicación solo tras el clic y permite quitarla', async () => {
+    api.fetchPublicVenues.mockResolvedValue(page([venue()]));
+    geo.requestGeolocation.mockResolvedValue({
+      latitude: 4.65,
+      longitude: -74.05,
+    });
+
+    renderCatalog();
+
+    expect(await screen.findByText('Sede Norte')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Usar mi ubicación' }));
+
+    await waitFor(() =>
+      expect(api.fetchPublicVenues).toHaveBeenLastCalledWith(
+        expect.objectContaining({ latitude: 4.65, longitude: -74.05 }),
+      ),
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Quitar ubicación' }));
+
+    await waitFor(() =>
+      expect(api.fetchPublicVenues).toHaveBeenLastCalledWith(
+        expect.objectContaining({ latitude: null, longitude: null }),
+      ),
+    );
+  });
+
+  it('muestra el error del catálogo y reintenta la misma búsqueda', async () => {
+    api.fetchPublicVenues.mockRejectedValue(new Error('caído'));
+
+    renderCatalog();
+
+    expect(
+      await screen.findByText('Reintentar', {}, { timeout: 4000 }),
+    ).toBeTruthy();
+
+    api.fetchPublicVenues.mockResolvedValue(page([venue()]));
+    fireEvent.click(screen.getByText('Reintentar'));
+
+    expect(await screen.findByText('Sede Norte')).toBeTruthy();
+  });
+
+  it('una página de deporte sin resultados ofrece quitar los filtros', async () => {
+    renderCatalog({
+      mode: 'sport',
+      fixedSport: 'padel',
+      canonicalPath: '/sedes/deporte/padel',
+    });
+
+    expect(
+      await screen.findByText('No encontramos canchas de Padel'),
+    ).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Quitar filtros' })).toBeTruthy();
+    expect(screen.queryByLabelText('Deporte')).toBeNull();
+  });
+
+  it('sin facetas no inventa el directorio de ciudades ni deportes', async () => {
+    api.fetchPublicCatalogFilters.mockResolvedValue({ cities: [], sports: [] });
+    api.fetchPublicVenues.mockResolvedValue(page([venue()]));
+
+    renderCatalog();
+
+    expect(await screen.findByText('Sede Norte')).toBeTruthy();
+    expect(
+      screen.queryByRole('navigation', { name: 'Explorar por ciudad y deporte' }),
+    ).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Limpiar filtros' })).toBeNull();
   });
 });

@@ -12,7 +12,6 @@ export function GeoHeader() {
         <nav className="geo-header-nav" aria-label="Catálogo público">
           <Link to="/sedes">Sedes</Link>
           <Link to="/mapa-del-sitio">Mapa del sitio</Link>
-          <a href="/usar-la-app">Usar la app</a>
         </nav>
       </div>
     </header>

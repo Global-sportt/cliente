@@ -1,4 +1,5 @@
 import type { FilterOption, PublicOperatingHour } from '../api/geo';
+import { ESTABLISHMENT_SPORT_LABELS } from './establishmentSport';
 
 export const GLOBAL_SPORT_PRIMARY = '#082b55';
 export const GLOBAL_SPORT_SECONDARY = '#087cc1';
@@ -57,29 +58,30 @@ export function safeImageUrl(value: string | null | undefined): string | null {
 }
 
 /**
- * Etiqueta de distancia en metros. Devuelve `null` si el servicio no envió un
- * número válido: el portal no inventa distancias cuando falta la ubicación.
+ * Etiqueta de distancia a partir de los kilómetros que informa el servicio.
+ * Devuelve `null` si no hay un número válido: el portal no inventa distancias
+ * ni asume un origen cuando falta la ubicación.
  */
 export function venueDistanceLabel(
-  distanceMeters: number | null | undefined,
+  distanceKm: number | null | undefined,
 ): string | null {
   if (
-    typeof distanceMeters !== 'number' ||
-    !Number.isFinite(distanceMeters) ||
-    distanceMeters < 0
+    typeof distanceKm !== 'number' ||
+    !Number.isFinite(distanceKm) ||
+    distanceKm < 0
   ) {
     return null;
   }
 
-  if (distanceMeters < 1000) {
-    const meters = Math.max(0, Math.round(distanceMeters / 50) * 50);
+  if (distanceKm < 1) {
+    const meters = Math.round((distanceKm * 1000) / 50) * 50;
     return `${meters} m`;
   }
 
   const formatted = new Intl.NumberFormat('es-CO', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 1,
-  }).format(distanceMeters / 1000);
+  }).format(distanceKm);
   return `${formatted} km`;
 }
 
@@ -192,4 +194,18 @@ export function parsePageParam(value: string | null | undefined): number {
 export function venueSports(sports: string[] | null | undefined): string[] {
   if (!Array.isArray(sports)) return [];
   return [...new Set(sports.map((sport) => sport.trim()).filter(Boolean))];
+}
+
+/**
+ * Nombre visible de un deporte. La API publica el slug (`futbol`), así que la
+ * ficha y las tarjetas muestran la etiqueta; un slug desconocido se conserva.
+ */
+export function venueSportLabel(sport: string | null | undefined): string {
+  const slug = sport?.trim();
+  if (!slug) return '';
+  return (
+    ESTABLISHMENT_SPORT_LABELS[
+      slug as keyof typeof ESTABLISHMENT_SPORT_LABELS
+    ] ?? slug
+  );
 }

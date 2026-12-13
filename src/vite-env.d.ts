@@ -12,6 +12,10 @@ interface ImportMetaEnv {
   readonly VITE_PAYMENT_FLOW_MOCK?: string;
   /** `1`: clientes mock en códigos promocionales sin API de clientes. */
   readonly VITE_OWNER_CONTENT_DEMO?: string;
+  /** Descarga de la app por plataforma; sin valor se muestra «Próximamente». */
+  readonly VITE_APP_IOS_URL?: string;
+  readonly VITE_APP_ANDROID_URL?: string;
+  readonly VITE_APP_WEB_URL?: string;
 }
 
 interface ImportMeta {

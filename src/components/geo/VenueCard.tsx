@@ -5,6 +5,7 @@ import {
   venueBranding,
   venueDistanceLabel,
   venuePath,
+  venueSportLabel,
   venueSports,
 } from '../../lib/geo';
 
@@ -20,9 +21,9 @@ function initials(name: string): string {
 
 export function VenueCard({ venue }: { venue: PublicVenueSummary }) {
   const brand = venueBranding(venue);
-  const image = safeImageUrl(venue.photos[0]) ?? brand.bannerUrl;
+  const image = safeImageUrl(venue.photoUrl) ?? brand.bannerUrl;
   const logoUrl = safeImageUrl(venue.logoUrl);
-  const distance = venueDistanceLabel(venue.distanceMeters);
+  const distance = venueDistanceLabel(venue.distanceKm);
   const sports = venueSports(venue.sports);
 
   return (
@@ -69,7 +70,7 @@ export function VenueCard({ venue }: { venue: PublicVenueSummary }) {
             <ul className="geo-chips" aria-label="Deportes">
               {sports.map((sport) => (
                 <li key={sport} className="geo-chip">
-                  {sport}
+                  {venueSportLabel(sport)}
                 </li>
               ))}
             </ul>

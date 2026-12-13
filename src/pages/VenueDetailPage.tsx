@@ -3,7 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { fetchPublicVenue } from '../api/geo';
+import { findVenuePaymentBooking } from '../api/myPendingBooking';
+import { useOptionalAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
+import { AppDownload } from '../components/geo/AppDownload';
 import { GeoLayout } from '../components/geo/GeoLayout';
 import { VenueMap } from '../components/geo/VenueMap';
 import logo from '../assets/logo.png';
@@ -14,6 +17,7 @@ import {
   venueBranding,
   venueDistanceLabel,
   venuePath,
+  venueSportLabel,
   venueSports,
 } from '../lib/geo';
 import { SITE_NAME, usePageMeta } from '../lib/seo';
@@ -35,6 +39,7 @@ function contactHref(kind: 'tel' | 'mailto', value: string): string | null {
 export function VenueDetailPage() {
   const { slug } = useParams();
   const normalized = normalizeSlug(slug);
+  const auth = useOptionalAuth();
   const query = useQuery({
     queryKey: ['public-venue', normalized],
     queryFn: () => fetchPublicVenue(normalized),
@@ -59,6 +64,17 @@ export function VenueDetailPage() {
     (venue
       ? `${venue.name}${city ? ` en ${city}` : ''}: horarios, fotos, ubicación y contacto para reservar tu cancha con Global Sport.`
       : 'Ficha pública de una sede deportiva en Global Sport.');
+
+  // El enlace de pago solo tiene sentido para la persona con sesión: la pagina
+  // `/pagar/reserva/:id` resuelve la reserva con `/me/bookings/:id`.
+  const paymentQuery = useQuery({
+    queryKey: ['venue-pending-payment', venue?.id ?? ''],
+    queryFn: () => findVenuePaymentBooking(venue!.id),
+    enabled: auth?.status === 'authenticated' && Boolean(venue?.id),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const pendingPayment = paymentQuery.data ?? null;
 
   usePageMeta({
     title: notFound
@@ -133,7 +149,7 @@ export function VenueDetailPage() {
     ? contactHref('mailto', venue.contactEmail)
     : null;
   const spaces = venue.spaces ?? [];
-  const distance = venueDistanceLabel(venue.distanceMeters);
+  const distance = venueDistanceLabel(venue.distanceKm);
   const hasPolicies = Boolean(
     venue.cancellationPolicy || venue.usagePolicy || venue.rules,
   );
@@ -170,12 +186,12 @@ export function VenueDetailPage() {
               <ul className="geo-chips" aria-label="Deportes">
                 {sports.map((sport) => (
                   <li key={sport} className="geo-chip">
-                    {sport}
+                    {venueSportLabel(sport)}
                   </li>
                 ))}
               </ul>
             )}
-            <a className="button button-primary geo-detail-cta" href="/usar-la-app">
+            <a className="button button-primary geo-detail-cta" href="#descargar-app">
               Reservar en la app
             </a>
           </div>
@@ -190,11 +206,12 @@ export function VenueDetailPage() {
               ) : (
                 spaces.map((space) => {
                   const days = formatOperatingHours(space.operatingHours);
+                  const sport = venueSportLabel(space.sport);
                   return (
                     <div key={space.id} className="geo-space-hours">
                       <h3>
                         {space.name}
-                        {space.sport ? ` · ${space.sport}` : ''}
+                        {sport ? ` · ${sport}` : ''}
                       </h3>
                       {days.length === 0 ? (
                         <p className="geo-muted">Horarios por confirmar.</p>
@@ -268,6 +285,8 @@ export function VenueDetailPage() {
                 )}
               </section>
             )}
+
+            <AppDownload />
           </div>
 
           <aside className="geo-detail-aside" aria-labelledby="geo-detail-contact">
@@ -289,12 +308,22 @@ export function VenueDetailPage() {
                 <li className="geo-muted">Contacto por confirmar.</li>
               )}
             </ul>
+
+            {pendingPayment && (
+              <div className="geo-pending-payment">
+                <p>Tienes una reserva pendiente de pago en esta sede.</p>
+                <Link
+                  className="button button-primary"
+                  to={`/pagar/reserva/${encodeURIComponent(pendingPayment.id)}`}
+                >
+                  Pagar mi reserva
+                </Link>
+              </div>
+            )}
+
             <p className="geo-detail-note">
               Las reservas se gestionan desde la app de Global Sport.
             </p>
-            <a className="button button-primary" href="/usar-la-app">
-              Usar la app
-            </a>
           </aside>
         </div>
       </article>
