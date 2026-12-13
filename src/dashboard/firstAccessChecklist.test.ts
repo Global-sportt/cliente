@@ -128,6 +128,18 @@ describe('checklist de primer acceso', () => {
     expect(steps.find((step) => step.id === 'transferKey')!.done).toBe(true);
   });
 
+  it('lleva los pasos de la sede al editor de esa sede, no al listado', () => {
+    const steps = buildFirstAccessChecklist({
+      establishmentId: 'est-1',
+      establishment: establishment(),
+      spaces: [space()],
+    });
+
+    const editor = '/panel/establecimientos?editar=est-1#sede-est-1';
+    expect(steps.find((step) => step.id === 'venue')!.href).toBe(editor);
+    expect(steps.find((step) => step.id === 'transferKey')!.href).toBe(editor);
+  });
+
   it('persiste el descarte por sede y lo puede restaurar', () => {
     expect(isFirstAccessDismissed('est-1')).toBe(false);
 
