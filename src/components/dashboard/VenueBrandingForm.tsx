@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   apiMessage,
@@ -7,13 +7,16 @@ import {
   type EstablishmentDetail,
   type EstablishmentPatch,
 } from '../../api/establishments';
-import { assertSessionOwner, sessionOwner, type SessionOwner } from '../../api/sessionScope';
+import {
+  assertSessionScope,
+  currentSessionScope,
+  type SessionScope,
+} from '../../api/sessionScope';
 import {
   SPACE_IMAGE_ACCEPT,
   uploadEstablishmentImage,
   validateImageFile,
 } from '../../api/uploads';
-import { useOptionalAuth } from '../../auth/AuthProvider';
 
 /** Mismo patrón que la restricción de la API y de la base. */
 const BRAND_COLOR_PATTERN = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -27,7 +30,7 @@ interface BrandingDraft {
   primaryColor: string;
   secondaryColor: string;
   /** Sesión que inició el guardado; los pasos tardíos se atan a ella. */
-  startedBy: SessionOwner;
+  startedBy: SessionScope;
 }
 
 function currentBranding(detail: EstablishmentDetail) {
@@ -58,11 +61,6 @@ export function VenueBrandingForm({
   canEdit: boolean;
 }) {
   const queryClient = useQueryClient();
-  const auth = useOptionalAuth();
-  // Espejo en vivo de la sesión: la continuación de la mutación corre después
-  // de la subida, así que no puede leer la identidad del cierre del render.
-  const ownerRef = useRef<SessionOwner>(sessionOwner(auth?.user?.id));
-  ownerRef.current = sessionOwner(auth?.user?.id);
   const initial = currentBranding(detail);
   const [logoUrl, setLogoUrl] = useState(initial.logoUrl);
   const [bannerUrl, setBannerUrl] = useState(initial.bannerUrl);
@@ -79,6 +77,10 @@ export function VenueBrandingForm({
 
   const mutation = useMutation({
     mutationFn: async (draft: BrandingDraft) => {
+      // La marca se ata a la versión global de la sesión: también detecta un
+      // cierre y reapertura de la misma cuenta, y sigue leyendo la marca
+      // vigente aunque el formulario ya se haya desmontado.
+      assertSessionScope(draft.startedBy);
       let nextLogo = draft.logoUrl;
       let nextBanner = draft.bannerUrl;
       if (draft.logoFile) {
@@ -86,15 +88,17 @@ export function VenueBrandingForm({
           establishmentId,
           draft.logoFile,
         );
+        assertSessionScope(draft.startedBy);
       }
       if (draft.bannerFile) {
         // La subida firmada no pasa por el cliente del portal: el cambio de
         // sesión durante el PUT no lo detecta nadie más que este control.
-        assertSessionOwner(draft.startedBy, ownerRef.current);
+        assertSessionScope(draft.startedBy);
         nextBanner = await uploadEstablishmentImage(
           establishmentId,
           draft.bannerFile,
         );
+        assertSessionScope(draft.startedBy);
       }
 
       const patch: EstablishmentPatch = {};
@@ -108,7 +112,7 @@ export function VenueBrandingForm({
 
       // La marca se guarda solo en la sesión que subió las imágenes: si el
       // usuario cambió mientras viajaban, la URL pública no se escribe.
-      assertSessionOwner(draft.startedBy, ownerRef.current);
+      assertSessionScope(draft.startedBy);
       return updateEstablishment(establishmentId, patch);
     },
     onSuccess: async (updated) => {
@@ -226,7 +230,7 @@ export function VenueBrandingForm({
       bannerUrl,
       primaryColor,
       secondaryColor,
-      startedBy: ownerRef.current,
+      startedBy: currentSessionScope(),
     });
   }
 

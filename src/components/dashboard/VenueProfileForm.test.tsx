@@ -1,8 +1,20 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EstablishmentDetail } from '../../api/establishments';
+import { ApiError, login, logout } from '../../api/client';
+import {
+  establishmentKeys,
+  type EstablishmentDetail,
+} from '../../api/establishments';
+import { installTransport } from '../../api/testTransport';
+import { PREVIEW_USER } from '../../auth/routePreview';
 import { VenueProfileForm } from './VenueProfileForm';
 
 const api = vi.hoisted(() => ({
@@ -36,38 +48,66 @@ function detail(overrides: Partial<EstablishmentDetail> = {}): EstablishmentDeta
   };
 }
 
-function renderForm(
-  props: Partial<Parameters<typeof VenueProfileForm>[0]> = {},
-) {
+type FormProps = Partial<Parameters<typeof VenueProfileForm>[0]>;
+
+function renderForm(props: FormProps = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const data = props.detail ?? detail();
-  return render(
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  const baseProps = {
+    establishmentId: 'est-1',
+    canEditProfile: true,
+    canEditTransferKey: false,
+    ...props,
+  };
+  const tree = (data: EstablishmentDetail) => (
     <QueryClientProvider client={client}>
-      <VenueProfileForm
-        establishmentId="est-1"
-        detail={data}
-        canEditProfile
-        canEditTransferKey={false}
-        {...props}
-      />
-    </QueryClientProvider>,
+      <VenueProfileForm {...baseProps} detail={data} />
+    </QueryClientProvider>
   );
+  const view = render(tree(props.detail ?? detail()));
+  return {
+    client,
+    invalidate,
+    rerenderWith: (data: EstablishmentDetail) => view.rerender(tree(data)),
+  };
 }
 
 function field(label: string): HTMLInputElement {
   return screen.getByLabelText(label) as HTMLInputElement;
 }
 
+let transport: ReturnType<typeof installTransport>;
+
 beforeEach(() => {
   api.updateEstablishment.mockReset();
   api.rotateTransferKey.mockReset();
   api.updateEstablishment.mockResolvedValue(detail());
   api.rotateTransferKey.mockResolvedValue(detail());
+  transport = installTransport(({ url }) => {
+    if (url === '/auth/login') {
+      return {
+        status: 200,
+        data: { user: { ...PREVIEW_USER, id: 'first-user' }, accessToken: 'tok' },
+      };
+    }
+    if (url === '/auth/logout') return { status: 204 };
+    throw new Error(`Solicitud inesperada: ${url}`);
+  });
 });
 
-afterEach(cleanup);
+afterEach(async () => {
+  await logout();
+  transport.restore();
+  cleanup();
+});
+
+/** Cierra y vuelve a entrar con la misma cuenta: cambia la versión, no el id. */
+async function reenterSameAccount() {
+  await logout();
+  await login('first@example.test', 'password');
+}
 
 describe('editor de datos de la sede', () => {
   it('envía solo el campo que cambió y no reescribe el resto del perfil', async () => {
@@ -85,6 +125,28 @@ describe('editor de datos de la sede', () => {
       address: 'Calle 99',
     });
     expect(api.rotateTransferKey).not.toHaveBeenCalled();
+  });
+
+  it('al editar la dirección no revierte la ciudad que llegó en un refetch', async () => {
+    const { rerenderWith } = renderForm();
+
+    // Otra pestaña cambió la ciudad: el detalle se refresca con Bogotá.
+    rerenderWith(detail({ city: 'Bogotá' }));
+    await waitFor(() => expect(field('Ciudad').value).toBe('Bogotá'));
+
+    fireEvent.change(field('Dirección'), {
+      target: { value: 'Calle 99' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar datos de la sede' }));
+
+    expect(
+      await screen.findByText('Datos de la sede actualizados.'),
+    ).toBeTruthy();
+    // Solo viaja la dirección: la ciudad del refetch no se pisa con la base
+    // anterior del formulario.
+    expect(api.updateEstablishment).toHaveBeenCalledWith('est-1', {
+      address: 'Calle 99',
+    });
   });
 
   it('valida dirección, ciudad y teléfono antes de llamar al API', () => {
@@ -127,6 +189,22 @@ describe('editor de datos de la sede', () => {
     expect(api.updateEstablishment).not.toHaveBeenCalled();
   });
 
+  it('rota la llave con permiso propio aunque no pueda editar el perfil', async () => {
+    renderForm({ canEditProfile: false, canEditTransferKey: true });
+
+    expect(field('Dirección').disabled).toBe(true);
+    fireEvent.change(field('Llave de transferencia'), {
+      target: { value: 'llave-nueva' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar datos de la sede' }));
+
+    expect(
+      await screen.findByText('Datos de la sede actualizados.'),
+    ).toBeTruthy();
+    expect(api.rotateTransferKey).toHaveBeenCalledWith('est-1', 'llave-nueva');
+    expect(api.updateEstablishment).not.toHaveBeenCalled();
+  });
+
   it('rechaza una llave demasiado corta y limpia con el campo vacío', async () => {
     renderForm({ canEditTransferKey: true });
 
@@ -154,6 +232,96 @@ describe('editor de datos de la sede', () => {
 
     expect(screen.getByText('No hay cambios para guardar.')).toBeTruthy();
     expect(api.updateEstablishment).not.toHaveBeenCalled();
+    expect(api.rotateTransferKey).not.toHaveBeenCalled();
+  });
+
+  it('refresca el detalle cuando la llave falla después de guardar el contacto', async () => {
+    const { invalidate } = renderForm({ canEditTransferKey: true });
+    api.rotateTransferKey.mockRejectedValue(
+      new ApiError(500, {
+        status: 500,
+        code: 'INTERNAL',
+        message: 'No pudimos rotar la llave.',
+      }),
+    );
+
+    fireEvent.change(field('Dirección'), { target: { value: 'Calle 99' } });
+    fireEvent.change(field('Llave de transferencia'), {
+      target: { value: 'llave-nueva' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar datos de la sede' }));
+
+    expect(await screen.findByText('No pudimos rotar la llave.')).toBeTruthy();
+    expect(api.updateEstablishment).toHaveBeenCalledWith('est-1', {
+      address: 'Calle 99',
+    });
+    // El contacto ya quedó guardado: el detalle se refresca para que el
+    // reintento de la llave no vuelva a enviar esos campos.
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: establishmentKeys.detail('est-1'),
+      }),
+    );
+  });
+
+  it('no encadena el PUT de la llave si la sesión cambió tras el PATCH', async () => {
+    renderForm({ canEditTransferKey: true });
+    let finishPatch!: (value: EstablishmentDetail) => void;
+    api.updateEstablishment.mockImplementation(
+      () =>
+        new Promise<EstablishmentDetail>((resolve) => {
+          finishPatch = resolve;
+        }),
+    );
+
+    fireEvent.change(field('Dirección'), { target: { value: 'Calle 99' } });
+    fireEvent.change(field('Llave de transferencia'), {
+      target: { value: 'llave-nueva' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar datos de la sede' }));
+
+    await waitFor(() =>
+      expect(api.updateEstablishment).toHaveBeenCalledTimes(1),
+    );
+
+    // Cerrar y volver a entrar con la misma cuenta invalida el paso tardío.
+    await reenterSameAccount();
+    finishPatch(detail({ address: 'Calle 99' }));
+
+    expect(await screen.findByText(/Tu sesión expiró/)).toBeTruthy();
+    expect(api.rotateTransferKey).not.toHaveBeenCalled();
+  });
+
+  it('no rota la llave tras un 401 tardío del PATCH en otra sesión', async () => {
+    renderForm({ canEditTransferKey: true });
+    let rejectPatch!: (error: unknown) => void;
+    api.updateEstablishment.mockImplementation(
+      () =>
+        new Promise<EstablishmentDetail>((_resolve, reject) => {
+          rejectPatch = reject;
+        }),
+    );
+
+    fireEvent.change(field('Dirección'), { target: { value: 'Calle 99' } });
+    fireEvent.change(field('Llave de transferencia'), {
+      target: { value: 'llave-nueva' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar datos de la sede' }));
+
+    await waitFor(() =>
+      expect(api.updateEstablishment).toHaveBeenCalledTimes(1),
+    );
+
+    await reenterSameAccount();
+    rejectPatch(
+      new ApiError(401, {
+        status: 401,
+        code: 'SESSION_CHANGED',
+        message: 'La sesión cambió durante la solicitud.',
+      }),
+    );
+
+    expect(await screen.findByText(/Tu sesión expiró/)).toBeTruthy();
     expect(api.rotateTransferKey).not.toHaveBeenCalled();
   });
 });

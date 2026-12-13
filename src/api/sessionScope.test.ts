@@ -1,26 +1,42 @@
-import { describe, expect, it } from 'vitest';
-import { ApiError } from './client';
-import { assertSessionOwner, sessionOwner } from './sessionScope';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, login, logout } from './client';
+import { assertSessionScope, currentSessionScope } from './sessionScope';
+import { installTransport } from './testTransport';
+import { PREVIEW_USER } from '../auth/routePreview';
 
-describe('sesión dueña de una operación', () => {
-  it('normaliza la identidad publicada: sin usuario es `null`', () => {
-    expect(sessionOwner('user-1')).toBe('user-1');
-    expect(sessionOwner(null)).toBeNull();
-    expect(sessionOwner(undefined)).toBeNull();
+describe('marca de versión de la sesión', () => {
+  let transport: ReturnType<typeof installTransport>;
+
+  beforeEach(() => {
+    vi.stubGlobal('document', { cookie: '' });
+    transport = installTransport(({ url }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: 'same-user' }, accessToken: 'tok' },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
   });
 
-  it('deja pasar los pasos tardíos de la misma sesión', () => {
-    expect(() => assertSessionOwner('user-1', 'user-1')).not.toThrow();
-    // Sin proveedor (tests, previsualización) la identidad es `null` en ambos
-    // lados: no hay sesión que comparar y no se bloquea el guardado.
-    expect(() => assertSessionOwner(null, null)).not.toThrow();
-    expect(() => assertSessionOwner(null, undefined)).not.toThrow();
+  afterEach(async () => {
+    await logout();
+    transport.restore();
+    vi.unstubAllGlobals();
   });
 
-  it('aborta con SESSION_CHANGED si el paso tardío es de otra cuenta', () => {
+  it('acepta la misma versión vigente', () => {
+    expect(() => assertSessionScope(currentSessionScope())).not.toThrow();
+  });
+
+  it('aborta con SESSION_CHANGED si la versión ya no es la misma', () => {
+    const startedBy = currentSessionScope() + 1;
+
     let error: unknown = null;
     try {
-      assertSessionOwner('user-1', 'user-2');
+      assertSessionScope(startedBy);
     } catch (thrown) {
       error = thrown;
     }
@@ -31,8 +47,13 @@ describe('sesión dueña de una operación', () => {
     expect((error as ApiError).message).toMatch(/sesión cambió/i);
   });
 
-  it('también aborta si la sesión se cerró durante la operación', () => {
-    expect(() => assertSessionOwner('user-1', null)).toThrowError();
-    expect(() => assertSessionOwner('user-1', undefined)).toThrowError();
+  it('cambia aunque se cierre y se vuelva a entrar con el mismo id', async () => {
+    await login('same@example.test', 'password');
+    const startedBy = currentSessionScope();
+
+    await logout();
+    await login('same@example.test', 'password');
+
+    expect(() => assertSessionScope(startedBy)).toThrowError();
   });
 });

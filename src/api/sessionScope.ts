@@ -1,4 +1,4 @@
-import { ApiError } from './client';
+import { ApiError, currentSessionVersion } from './client';
 
 /**
  * Identidad de la sesión que inició una operación de varios pasos.
@@ -6,14 +6,18 @@ import { ApiError } from './client';
  * El cliente del portal ya impide reenviar una petición bajo otra sesión, pero
  * hay flujos que no pasan por él: la subida firmada (`presign` + PUT a la URL
  * del objeto) y los encadenados de varias escrituras. En esos casos cada paso
- * tardío comprueba que el usuario sigue siendo el mismo antes de ejecutarse, y
- * se aborta en vez de guardar el resultado bajo otra cuenta.
+ * tardío comprueba que la sesión sigue siendo la misma antes de ejecutarse.
+ *
+ * La marca es la versión global (`currentSessionVersion`), no el id del
+ * usuario: cerrar sesión y volver a entrar con la misma cuenta también debe
+ * abortar los pasos que quedaron en vuelo, incluso si el componente ya se
+ * desmontó. El id no cambia en ese escenario y dejaría pasar la escritura.
  */
-export type SessionOwner = string | null;
+export type SessionScope = number;
 
-/** Normaliza la identidad publicada por la sesión (`null` = sin sesión). */
-export function sessionOwner(userId: string | null | undefined): SessionOwner {
-  return userId ?? null;
+/** Versión de la sesión vigente, para atar una operación de varios pasos. */
+export function currentSessionScope(): SessionScope {
+  return currentSessionVersion();
 }
 
 /**
@@ -21,11 +25,8 @@ export function sessionOwner(userId: string | null | undefined): SessionOwner {
  * operación. El código es el mismo que emite el cliente HTTP, así que el copy
  * de sesión vencida del portal también cubre estos pasos.
  */
-export function assertSessionOwner(
-  startedBy: SessionOwner,
-  currentUserId: string | null | undefined,
-): void {
-  if (startedBy !== sessionOwner(currentUserId)) {
+export function assertSessionScope(startedBy: SessionScope): void {
+  if (startedBy !== currentSessionVersion()) {
     throw new ApiError(401, {
       status: 401,
       code: 'SESSION_CHANGED',

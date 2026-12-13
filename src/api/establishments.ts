@@ -220,7 +220,9 @@ export function rotateTransferKey(
   establishmentId: string,
   transferKey: string | null,
 ): Promise<EstablishmentDetail> {
-  return request<EstablishmentDetail>(
+  // La llave es una escritura autenticada: un 401 tardío no puede reenviarse
+  // bajo la cuenta que haya iniciado sesión mientras tanto.
+  return requestForCurrentSession<EstablishmentDetail>(
     `/establishments/${encodeURIComponent(establishmentId)}/transfer-key`,
     { method: 'PUT', data: { transferKey } },
   );
