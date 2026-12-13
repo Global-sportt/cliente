@@ -11,6 +11,7 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Shift, ShiftClose } from '../../api/shifts';
+import { ApiError } from '../../api/client';
 import type { Agenda, EstablishmentMembership } from '../../api/venue';
 
 const api = vi.hoisted(() => ({
@@ -323,6 +324,32 @@ describe('ShiftsPage', () => {
         responsibleUserId: 'user-leo',
       }),
     );
+  });
+
+  it('muestra el 409 de la API cuando el turno se solapa con otro abierto', async () => {
+    api.openShift.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'SHIFT_OVERLAP',
+        message: 'El turno se solapa con otro turno abierto de la sede o del responsable.',
+      }),
+    );
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Inicio (hora de la sede)'), {
+      target: { value: '20:00' },
+    });
+    fireEvent.change(screen.getByLabelText('Fin (hora de la sede)'), {
+      target: { value: '23:00' },
+    });
+    fireEvent.change(screen.getByLabelText('Responsable'), {
+      target: { value: 'user-leo' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir turno' }));
+
+    await waitFor(() => expect(api.openShift).toHaveBeenCalled());
+    expect((await screen.findByRole('alert')).textContent).toContain('se solapa');
   });
 
   it('reabre un turno cerrado con confirmación', async () => {
