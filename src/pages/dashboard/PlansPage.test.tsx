@@ -198,6 +198,10 @@ describe('PlansPage', () => {
     expect(
       await screen.findByText(/el plan nuevo se aplica cuando el proveedor confirma el pago/i),
     ).toBeTruthy();
+    // Cerrar el checkout no es cobrar: la pantalla no anuncia que DaviPay recibió
+    // nada, solo deja el ascenso en verificación.
+    expect(screen.queryByText(/DaviPay recibió/i)).toBeNull();
+    expect(await screen.findByText(/Cerraste el checkout de DaviPay/i)).toBeTruthy();
   });
 
   it('programa el descenso al final del ciclo pagado', async () => {
@@ -231,6 +235,8 @@ describe('PlansPage', () => {
     await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledWith(checkoutSession));
     expect(await screen.findByText(/se aplica cuando el proveedor confirma/)).toBeTruthy();
     expect(screen.queryByText(/pago confirmado/i)).toBeNull();
+    expect(screen.queryByText(/DaviPay recibió/i)).toBeNull();
+    expect(await screen.findByText(/Cerraste el checkout de DaviPay/i)).toBeTruthy();
   });
 
   it('avisa que la sede mantiene límites Free mientras el pago no se confirme', async () => {
