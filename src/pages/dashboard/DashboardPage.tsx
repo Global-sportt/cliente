@@ -17,11 +17,15 @@ import { CategoryChip, StatusPill } from '../../components/dashboard/content/Con
 import { PlanBanner } from '../../components/plans/PlanBanner';
 import { useOwnerPlan } from '../../dashboard/useOwnerPlan';
 import { upgradeBannerVisible } from '../../lib/plans';
+import { FirstAccessChecklist } from '../../components/dashboard/FirstAccessChecklist';
+import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
+import { useFirstAccessChecklist } from '../../dashboard/useFirstAccessChecklist';
 import {
   contentState,
   formatDate,
   type ContentState,
 } from '../../mocks/ownerContent';
+import { dayKeyFromInstant } from '../../dashboard/venueTime';
 
 type FeedTab = 'noticias' | 'promociones';
 
@@ -49,6 +53,14 @@ export function DashboardPage() {
     planId: ownerPlan.plan?.id ?? null,
     activePromotions: dashboard.content.promotionsActive,
   });
+  const pickedVenueId = useActiveEstablishmentId();
+  const checklistVenueId =
+    (pickedVenueId &&
+      dashboard.venues.some((item) => item.id === pickedVenueId) &&
+      pickedVenueId) ||
+    dashboard.venues[0]?.id ||
+    null;
+  const checklist = useFirstAccessChecklist(checklistVenueId);
   const [tab, setTab] = useState<FeedTab>('noticias');
   const tabRefs = useRef<Partial<Record<FeedTab, HTMLButtonElement | null>>>({});
 
@@ -70,16 +82,33 @@ export function DashboardPage() {
     meta: `Publicado el ${formatDate(item.createdAt.slice(0, 10))}`,
     venue: item.venueName,
   }));
-  const promotionFeed: FeedItem[] = dashboard.content.promotions.map((item) => ({
-    id: item.id,
-    title: item.title,
-    text: item.description,
-    imageUrl: item.imageUrl,
-    category: item.category,
-    state: contentState(item.status, item.endsAt, item.today),
-    meta: `Vigencia: ${formatDate(item.startsAt)} - ${formatDate(item.endsAt)}`,
-    venue: item.venueName,
-  }));
+  const promotionFeed: FeedItem[] = dashboard.promotions.feed.map((item) => {
+    const since = item.startsAt
+      ? formatDate(dayKeyFromInstant(item.startsAt, item.timeZone))
+      : null;
+    const until = item.endsAt
+      ? formatDate(dayKeyFromInstant(item.endsAt, item.timeZone))
+      : null;
+    const vigencia =
+      since && until
+        ? `Vigencia: ${since} - ${until}`
+        : since
+          ? `Desde ${since}`
+          : until
+            ? `Hasta ${until}`
+            : 'Sin vigencia definida';
+
+    return {
+      id: item.id,
+      title: item.name,
+      text: item.description ?? 'Sin descripción.',
+      imageUrl: null,
+      category: item.spaceName ?? 'Toda la sede',
+      state: 'active',
+      meta: vigencia,
+      venue: item.venueName,
+    };
+  });
 
   return (
     <div className="dash-home odash">
@@ -106,22 +135,47 @@ export function DashboardPage() {
         <KpiCard
           tone="violet"
           icon={<StarGlyph />}
-          value={formatCount(dashboard.content.promotionsActive)}
+          value={figure(
+            dashboard.promotions.state,
+            dashboard.promotions.active === null
+              ? '—'
+              : formatCount(dashboard.promotions.active),
+          )}
           label="Promociones activas"
           to="/panel/promociones"
         />
         <KpiCard
           tone="lime"
           icon={<TagGlyph />}
-          value={formatCount(dashboard.content.codesCreated)}
+          value={figure(
+            dashboard.promotions.state,
+            dashboard.promotions.codes === null
+              ? '—'
+              : formatCount(dashboard.promotions.codes),
+          )}
           label="Códigos creados"
           to="/panel/codigos"
         />
         </section>
         <p className="odash-demo-note">
-          Promociones, códigos y novedades usan datos de demostración.
+          Las novedades usan datos de demostración: la API aún no expone noticias.
+          Promociones y códigos salen de la API de tu sede.
         </p>
       </div>
+
+      {dashboard.role.owner && checklistVenueId ? (
+        <FirstAccessChecklist
+          steps={checklist.steps}
+          done={checklist.done}
+          total={checklist.total}
+          pending={checklist.pending}
+          failed={checklist.failed}
+          dismissed={checklist.dismissed}
+          onDismiss={checklist.dismiss}
+          onRestore={checklist.restore}
+        />
+      ) : null}
+
 
       <div className="odash-row">
         <section className="dash-card odash-panel" aria-labelledby="venues-title">

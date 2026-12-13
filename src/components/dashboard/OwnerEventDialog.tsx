@@ -4,7 +4,11 @@ import { useForm } from 'react-hook-form';
 import { useToast } from '../ToastProvider';
 import { ContentDialog } from './content/ContentDialog';
 import { ContentField } from './content/ContentUi';
-import { findEventConflict, type OwnerEvent } from '../../mocks/ownerEvents';
+import {
+  eventDurationLabel,
+  findEventConflict,
+  type OwnerEvent,
+} from '../../mocks/ownerEvents';
 import { createEvent } from '../../mocks/ownerEventsStore';
 import { ownerEventSchema, type OwnerEventValues } from '../../lib/schemas';
 
@@ -55,6 +59,12 @@ export function OwnerEventDialog({
   }, [open, defaultDate, reset]);
 
   const notes = watch('notes') ?? '';
+  // Inicio y fin son libres: la duración se calcula en vivo para que el dueño
+  // vea el bloque que va a ocupar la cancha antes de guardarlo.
+  const durationLabel = eventDurationLabel({
+    startsAt: watch('startsAt') ?? '',
+    endsAt: watch('endsAt') ?? '',
+  });
 
   const submit = handleSubmit(
     (values) => {
@@ -145,6 +155,12 @@ export function OwnerEventDialog({
               />
             </ContentField>
           </div>
+
+          <p className="field-hint" role="status" aria-live="polite">
+            {durationLabel
+              ? `Duración: ${durationLabel}.`
+              : 'La hora de fin debe ser posterior al inicio.'}
+          </p>
 
           <ContentField id="event-kind" label="Tipo">
             <select id="event-kind" {...register('kind')}>

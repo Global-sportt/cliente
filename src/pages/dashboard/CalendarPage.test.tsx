@@ -184,6 +184,8 @@ describe('CalendarPage', () => {
 
     expect(await screen.findByText('Clínica de saque')).toBeTruthy();
     expect(screen.getByText(/1 reservas · 2 eventos/)).toBeTruthy();
+    // El evento guarda su propio rango y el listado muestra la duración.
+    expect(screen.getByText(/9:00 a\. m\. – 10:30 a\. m\. · 1 h 30 min/)).toBeTruthy();
     expect(screen.getByText('Ana Pérez')).toBeTruthy();
 
     const events = listEvents('est-1');

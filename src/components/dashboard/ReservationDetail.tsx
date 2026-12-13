@@ -12,6 +12,12 @@ import {
   STATUS_ACTION_LABEL,
   type BookingView,
 } from '../../dashboard/bookingView';
+import {
+  PAYMENT_REQUIREMENT_HINT,
+  PAYMENT_REQUIREMENT_LABEL,
+  nextStatusesRequiringPayment,
+  paymentRequirement,
+} from '../../lib/paymentRequirement';
 
 export function ReservationDetail({
   reservation,
@@ -74,7 +80,18 @@ export function ReservationDetail({
 
   if (!reservation) return null;
 
-  const next = onStatus ? NEXT_STATUSES[reservation.status] : [];
+  const requirement = paymentRequirement({
+    status: reservation.status,
+    paymentMethod,
+  });
+  // Con tarjeta pendiente no se ofrece "Confirmar": la reserva requiere el
+  // cobro aprobado por la pasarela, no un cambio de estado manual.
+  const next = onStatus
+    ? nextStatusesRequiringPayment(
+        { status: reservation.status, paymentMethod },
+        NEXT_STATUSES[reservation.status],
+      )
+    : [];
   const settled =
     reservation.status === 'confirmed' ||
     reservation.status === 'checked_in' ||
@@ -134,6 +151,12 @@ export function ReservationDetail({
               </div>
             )}
           </dl>
+          {requirement !== 'none' ? (
+            <p className="dash-reservation-payment-requirement" role="status">
+              <strong>{PAYMENT_REQUIREMENT_LABEL[requirement]}</strong>{' '}
+              {PAYMENT_REQUIREMENT_HINT[requirement]}
+            </p>
+          ) : null}
           {(showPaymentLink || (reservation.status === 'pending_payment' && paymentReminder)) && (
             <section className="dash-reservation-pay-section" aria-label="Cobro con tarjeta">
               {showPaymentLink ? (

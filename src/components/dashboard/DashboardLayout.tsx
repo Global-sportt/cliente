@@ -3,8 +3,8 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
-import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
+import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { PANEL_SECTIONS } from '../../auth/panelAccess';
 import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
@@ -122,16 +122,6 @@ export function DashboardLayout() {
               {item.label}
             </NavLink>
           ))}
-          {recaudoPath ? (
-            <NavLink
-              to={recaudoPath}
-              className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
-              onClick={() => setNavOpen(false)}
-            >
-              <NavIcon name="credits" />
-              Recaudo
-            </NavLink>
-          ) : null}
           {isMaster && (
             <NavLink
               to="/panel/contrasenas"

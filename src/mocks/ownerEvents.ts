@@ -88,6 +88,43 @@ export function validateEventDraft(draft: OwnerEventDraft): EventFieldErrors {
   return errors;
 }
 
+/** `HH:MM` → minutos desde medianoche; `null` si no es una hora válida. */
+export function timeToMinutes(value: string): number | null {
+  if (!TIME_PATTERN.test(value)) return null;
+  const [hourText, minuteText] = value.split(':');
+  return Number(hourText) * 60 + Number(minuteText);
+}
+
+/**
+ * Duración de un evento con inicio y fin propios. `null` cuando el rango no
+ * es válido (fin igual o anterior al inicio): el formulario lo marca como
+ * error y el listado no inventa una duración.
+ */
+export function eventDurationMinutes(
+  event: Pick<OwnerEvent, 'startsAt' | 'endsAt'>,
+): number | null {
+  const start = timeToMinutes(event.startsAt);
+  const end = timeToMinutes(event.endsAt);
+  if (start === null || end === null || end <= start) return null;
+  return end - start;
+}
+
+/** `90` → `1 h 30 min`; `60` → `1 h`; `45` → `45 min`. */
+export function formatEventDuration(minutes: number | null): string {
+  if (minutes === null || !Number.isInteger(minutes) || minutes <= 0) return '';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours > 0 && rest > 0) return `${hours} h ${rest} min`;
+  if (hours > 0) return `${hours} h`;
+  return `${rest} min`;
+}
+
+export function eventDurationLabel(
+  event: Pick<OwnerEvent, 'startsAt' | 'endsAt'>,
+): string {
+  return formatEventDuration(eventDurationMinutes(event));
+}
+
 /** `18:30` → `6:30 p. m.` (hora local de la sede, sin convertir zonas). */
 export function formatEventTime(value: string): string {
   const [hourText, minuteText] = value.split(':');

@@ -11,8 +11,16 @@ import { dateInTimeZone } from './venueTime';
 const { useOwnerCourts } = vi.hoisted(() => ({ useOwnerCourts: vi.fn() }));
 const { fetchEstablishment } = vi.hoisted(() => ({ fetchEstablishment: vi.fn() }));
 const { fetchTenantBookings } = vi.hoisted(() => ({ fetchTenantBookings: vi.fn() }));
+const { listPromotions, listDiscountCodes } = vi.hoisted(() => ({
+  listPromotions: vi.fn(),
+  listDiscountCodes: vi.fn(),
+}));
 
 vi.mock('./useOwnerCourts', () => ({ useOwnerCourts }));
+vi.mock('../api/discounts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/discounts')>();
+  return { ...actual, listPromotions, listDiscountCodes };
+});
 vi.mock('../api/establishments', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/establishments')>();
   return { ...actual, fetchEstablishment };
@@ -22,6 +30,7 @@ vi.mock('../api/venue', async (importOriginal) => {
   return { ...actual, fetchTenantBookings };
 });
 
+import type { DiscountCode, Promotion } from '../api/discounts';
 import { useOwnerDashboard } from './useOwnerDashboard';
 
 const MONTH = dateInTimeZone('America/Bogota').slice(0, 7);
@@ -80,6 +89,40 @@ function detail(id: string, currency = 'COP') {
   };
 }
 
+function promotion(patch: Partial<Promotion> = {}): Promotion {
+  return {
+    id: 'p',
+    establishmentId: 'e1',
+    name: 'Noche de fútbol',
+    description: null,
+    active: true,
+    startsAt: null,
+    endsAt: null,
+    space: null,
+    discountCode: null,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-01T10:00:00.000Z',
+    ...patch,
+  };
+}
+
+function discountCode(patch: Partial<DiscountCode> = {}): DiscountCode {
+  return {
+    id: 'dc',
+    establishmentId: 'e1',
+    code: 'VERANO10',
+    percentage: 10,
+    validFrom: '2026-12-01T05:00:00.000Z',
+    validUntil: '2026-12-31T04:59:59.999Z',
+    active: true,
+    usedAt: null,
+    usedByBookingId: null,
+    createdAt: '2026-12-01T08:00:00.000Z',
+    updatedAt: '2026-12-01T08:00:00.000Z',
+    ...patch,
+  };
+}
+
 function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return createElement(QueryClientProvider, { client }, children);
@@ -90,6 +133,10 @@ describe('useOwnerDashboard', () => {
     useOwnerCourts.mockReset();
     fetchEstablishment.mockReset();
     fetchTenantBookings.mockReset();
+    listPromotions.mockReset();
+    listDiscountCodes.mockReset();
+    listPromotions.mockResolvedValue([]);
+    listDiscountCodes.mockResolvedValue([]);
     useOwnerCourts.mockReturnValue(owner);
   });
 
@@ -198,6 +245,65 @@ describe('useOwnerDashboard', () => {
     expect(result.current.totals.currency).toBeNull();
     expect(result.current.totals.income).toEqual({ COP: 100000n, USD: 5000n });
     expect(result.current.totals.incomeTrend).toBeNull();
+  });
+
+  it('cuenta promociones vigentes y códigos desde la API de descuentos', async () => {
+    fetchEstablishment.mockImplementation((id: string) => Promise.resolve(detail(id)));
+    fetchTenantBookings.mockResolvedValue([]);
+    listPromotions.mockImplementation((id: string) =>
+      id === 'e1'
+        ? [
+            promotion({ id: 'vigente', createdAt: '2026-12-02T10:00:00.000Z' }),
+            promotion({ id: 'apagada', active: false }),
+            promotion({ id: 'vencida', endsAt: '2020-01-01T00:00:00.000Z' }),
+          ]
+        : [promotion({ id: 'otra-sede', establishmentId: 'e2' })],
+    );
+    listDiscountCodes.mockImplementation((id: string) =>
+      Promise.resolve([discountCode({ id: `dc-${id}`, establishmentId: id })]),
+    );
+
+    const { result } = renderHook(() => useOwnerDashboard(), { wrapper });
+
+    await waitFor(() => expect(result.current.promotions.state).toBe('ready'));
+
+    // Solo la promoción activa y dentro de vigencia, de todas las sedes.
+    expect(result.current.promotions.active).toBe(2);
+    expect(result.current.promotions.codes).toBe(2);
+    expect(result.current.promotions.feed.map((item) => item.id)).toEqual([
+      'vigente',
+      'otra-sede',
+    ]);
+    expect(result.current.promotions.feed[0]).toEqual(
+      expect.objectContaining({
+        venueName: 'Sede Norte',
+        timeZone: 'America/Bogota',
+      }),
+    );
+  });
+
+  it('si la API de descuentos falla, el inicio no inventa cifras', async () => {
+    fetchEstablishment.mockImplementation((id: string) => Promise.resolve(detail(id)));
+    fetchTenantBookings.mockResolvedValue([]);
+    listPromotions.mockImplementation((id: string) =>
+      id === 'e1'
+        ? Promise.resolve([promotion({ id: 'vigente' })])
+        : Promise.reject(
+            new ApiError(403, {
+              status: 403,
+              code: 'TENANT_FORBIDDEN',
+              message: 'Sin acceso a la sede',
+            }),
+          ),
+    );
+
+    const { result } = renderHook(() => useOwnerDashboard(), { wrapper });
+
+    await waitFor(() => expect(result.current.promotions.state).toBe('error'));
+
+    expect(result.current.promotions.active).toBeNull();
+    expect(result.current.promotions.codes).toBeNull();
+    expect(result.current.promotions.feed).toEqual([]);
   });
 
   it('sin sedes no consulta reservas', () => {
