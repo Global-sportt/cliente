@@ -26,18 +26,22 @@ export interface UploadTicket {
   uploadUrl: string;
   method: 'PUT';
   /**
-   * Cabeceras que el navegador debe reenviar. La API no incluye
-   * `Content-Length` a propósito: va firmada con `sizeBytes`, pero es una
-   * cabecera prohibida en JavaScript y la calcula el navegador a partir del
-   * cuerpo. Enviarla a mano no funciona y además rompe la firma si no coincide.
+   * Cabeceras que el navegador debe reenviar. La API firma `content-length`
+   * con el tamaño declarado y lo devuelve aquí, pero es una cabecera prohibida
+   * en JavaScript: la calcula el navegador con el cuerpo real, así que
+   * `signedUploadHeaders` la quita antes del PUT.
    */
   headers: Record<string, string>;
   key: string;
   publicUrl: string;
   expiresAt: string;
   maxBytes: number;
-  /** Tamaño exacto con el que se firmó la URL: el cuerpo debe pesar eso. */
-  sizeBytes: number;
+  /**
+   * Tamaño con el que se firmó la URL, si la API lo envía como campo aparte.
+   * Los tickets reales no lo traen: el dato vive en la cabecera
+   * `Content-Length`, y `signedUploadSize` lee las dos formas.
+   */
+  sizeBytes?: number;
 }
 
 export interface PresignSpaceImageInput {
@@ -97,28 +101,60 @@ export function presignSpaceImage(
  * 403 de firma con un problema de permisos.
  *
  * Devuelve el mensaje para la persona o `null` si el cuerpo coincide. Un ticket
- * sin `sizeBytes` (API anterior) no se puede comprobar y no se bloquea.
+ * sin tamaño firmado (API anterior) no se puede comprobar y no se bloquea.
  */
 export function uploadBodyMismatch(
-  ticket: { sizeBytes?: number },
+  ticket: { sizeBytes?: number; headers?: Record<string, string> },
   body: { size: number },
 ): string | null {
-  if (typeof ticket.sizeBytes !== 'number' || !Number.isFinite(ticket.sizeBytes)) {
-    return null;
-  }
-  if (body.size === ticket.sizeBytes) return null;
+  const signed = signedUploadSize(ticket);
+  if (signed === null) return null;
+  if (body.size === signed) return null;
   return 'La imagen cambió de tamaño desde que se preparó la subida. Vuelve a elegirla.';
+}
+
+/**
+ * Tamaño exacto con el que se firmó la URL.
+ *
+ * La API no devuelve un campo `sizeBytes`: firma `content-length` con el
+ * tamaño declarado y lo reenvía en `headers` (ver `uploads.service.ts` de
+ * `api-cu-cuentas`, `expect(ticket.headers['Content-Length']).toBe('1024')`).
+ * Se aceptan las dos formas para no atarse a una en concreto.
+ */
+export function signedUploadSize(ticket: {
+  sizeBytes?: number;
+  headers?: Record<string, string>;
+}): number | null {
+  if (typeof ticket.sizeBytes === 'number' && Number.isFinite(ticket.sizeBytes)) {
+    return ticket.sizeBytes;
+  }
+  const header = Object.entries(ticket.headers ?? {}).find(
+    ([name]) => name.toLowerCase() === 'content-length',
+  );
+  if (!header) return null;
+  const parsed = Number(header[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * Cabeceras del PUT sin `content-length`: es una cabecera prohibida para
+ * `fetch` y la calcula el navegador con el cuerpo real, que es justo lo que la
+ * firma valida. Mandarla a mano no funciona.
+ */
+export function signedUploadHeaders(
+  headers: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).filter(
+      ([name]) => name.toLowerCase() !== 'content-length',
+    ),
+  );
 }
 
 /**
  * PUT directo a la URL firmada. No pasa por el cliente del portal: la firma es
  * el permiso y cualquier cabecera extra (`Authorization`, `X-CSRF-Token`)
  * invalidaría la firma.
- *
- * `content-length` va firmada con el `sizeBytes` del ticket y la pone el
- * navegador al enviar el cuerpo; el JS no puede fijarla. Si el cuerpo pesara
- * otra cosa, la firma no valida y el almacenamiento responde 403, así que se
- * comprueba antes de gastar la subida.
  */
 export async function uploadToSignedUrl(
   ticket: UploadTicket,
@@ -128,7 +164,7 @@ export async function uploadToSignedUrl(
   if (mismatch) throw new Error(mismatch);
   const response = await fetch(ticket.uploadUrl, {
     method: ticket.method,
-    headers: ticket.headers,
+    headers: signedUploadHeaders(ticket.headers),
     body,
   });
   if (!response.ok) {

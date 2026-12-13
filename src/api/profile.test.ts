@@ -88,6 +88,29 @@ describe('perfil propio (mtuf)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('usa el Content-Length del ticket real para comprobar el avatar', async () => {
+    // `POST /me/uploads/avatar` de `api-cu-cuentas` no devuelve `sizeBytes`:
+    // firma `content-length` y lo reenvía en `headers`.
+    const realTicket: AvatarUploadTicket = {
+      ...TICKET,
+      sizeBytes: undefined,
+      headers: { 'Content-Type': 'image/png', 'Content-Length': '2048' },
+    };
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await uploadAvatarFile(realTicket, imageFile());
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(Object.keys(init.headers as Record<string, string>)).toEqual([
+      'Content-Type',
+    ]);
+    await expect(
+      uploadAvatarFile(realTicket, imageFile('image/png', 1024)),
+    ).rejects.toMatchObject({ status: 400, code: 'AVATAR_FILE_INVALID' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('traduce un fallo del almacenamiento a ApiError', async () => {
     vi.stubGlobal(
       'fetch',

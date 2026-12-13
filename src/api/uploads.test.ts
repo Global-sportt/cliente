@@ -113,6 +113,38 @@ describe('carga de fotos de cancha (api-cu-gestion)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('deriva el tamaño firmado del Content-Length que devuelve la API', async () => {
+    // El ticket real no trae `sizeBytes`: la firma vive en la cabecera.
+    const realTicket: UploadTicket = {
+      ...ticket,
+      sizeBytes: undefined,
+      headers: { 'Content-Type': 'image/png', 'Content-Length': '3' },
+    };
+
+    await uploadToSignedUrl(realTicket, new Blob([new Uint8Array([1, 2, 3])]));
+
+    const [, init] = fetchMock.mock.calls[0];
+    // `content-length` es prohibida en `fetch`: la pone el navegador.
+    expect(Object.keys(init.headers as Record<string, string>)).toEqual([
+      'Content-Type',
+    ]);
+    await expect(
+      uploadToSignedUrl(realTicket, new Blob([new Uint8Array([1, 2])])),
+    ).rejects.toThrow('La imagen cambió de tamaño desde que se preparó la subida');
+  });
+
+  it('no bloquea una subida que el ticket no permite comprobar', async () => {
+    const legacy: UploadTicket = {
+      ...ticket,
+      sizeBytes: undefined,
+      headers: { 'Content-Type': 'image/png' },
+    };
+
+    await expect(
+      uploadToSignedUrl(legacy, new Blob([new Uint8Array([9])])),
+    ).resolves.toBeUndefined();
+  });
+
   it('firma, sube y devuelve la URL pública', async () => {
     const file = new File([new Uint8Array([1, 2, 3])], 'cancha.png', {
       type: 'image/png',

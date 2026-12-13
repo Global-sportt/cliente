@@ -1,5 +1,5 @@
 import { ApiError, requestForCurrentSession } from './client';
-import { uploadBodyMismatch } from './uploads';
+import { uploadBodyMismatch, signedUploadHeaders } from './uploads';
 
 /**
  * Perfil propio del cliente (mtuf): fecha de nacimiento y foto.
@@ -16,16 +16,21 @@ export interface AvatarUploadTicket {
   uploadUrl: string;
   method: 'PUT';
   /**
-   * Cabeceras a reenviar. La API omite `Content-Length`: va firmada con
-   * `sizeBytes`, pero la calcula el navegador porque el JS no puede fijarla.
+   * Cabeceras a reenviar. La API firma `content-length` con `sizeBytes` y lo
+   * devuelve aquí; el navegador lo recalcula del cuerpo real y la cabecera no
+   * se puede fijar desde JavaScript (`signedUploadHeaders` la quita).
    */
   headers: Record<string, string>;
   key: string;
   publicUrl: string;
   expiresAt: string;
   maxBytes: number;
-  /** Tamaño exacto con el que se firmó la subida. */
-  sizeBytes: number;
+  /**
+   * Tamaño con el que se firmó la subida, si la API lo envía como campo aparte.
+   * El contrato real lo firma en `headers['Content-Length']`; `signedUploadSize`
+   * lee las dos formas.
+   */
+  sizeBytes?: number;
 }
 
 /** Respuesta de `PATCH /me/profile`. */
@@ -159,7 +164,7 @@ export async function uploadAvatarFile(
   try {
     response = await fetch(ticket.uploadUrl, {
       method: ticket.method,
-      headers: ticket.headers,
+      headers: signedUploadHeaders(ticket.headers),
       body: file,
     });
   } catch {
