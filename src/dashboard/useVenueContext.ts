@@ -32,6 +32,9 @@ export function useVenueContext() {
     establishmentId,
     venues: owner.venues,
     pendingEstablishments: owner.pendingEstablishments,
+    detail: detail.data,
+    detailPending: detail.isPending,
+    detailError: detail.error,
     timeZone,
     today: timeZone ? dateInTimeZone(timeZone) : null,
   };

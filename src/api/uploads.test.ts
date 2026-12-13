@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTransport } from './testTransport';
 import {
   SPACE_IMAGE_MAX_BYTES,
+  presignEstablishmentImage,
   presignSpaceImage,
+  uploadEstablishmentImage,
   uploadSpaceImage,
   uploadToSignedUrl,
   validateImageFile,
@@ -119,6 +121,52 @@ describe('carga de fotos de cancha (api-cu-gestion)', () => {
   it('no firma un archivo inválido', async () => {
     const file = new File(['hola'], 'notas.txt', { type: 'text/plain' });
     await expect(uploadSpaceImage('est-1', 'space-1', file)).rejects.toThrow(
+      'Usa una imagen JPG, PNG o WebP.',
+    );
+    expect(transport.requests).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('carga de la identidad visual de la sede', () => {
+  it('pide la firma con kind=establishment y sin spaceId', async () => {
+    await presignEstablishmentImage('est-1', {
+      contentType: 'image/webp',
+      sizeBytes: 4096,
+    });
+
+    const request = transport.requests.at(-1)!;
+    expect(request.method).toBe('post');
+    expect(request.url).toBe('/establishments/est-1/uploads/images');
+    expect(JSON.parse(request.data as string)).toEqual({
+      kind: 'establishment',
+      contentType: 'image/webp',
+      sizeBytes: 4096,
+    });
+  });
+
+  it('firma, sube y devuelve la URL pública del logo', async () => {
+    const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {
+      type: 'image/png',
+    });
+
+    await expect(uploadEstablishmentImage('est-1', file)).resolves.toBe(
+      ticket.publicUrl,
+    );
+    expect(JSON.parse(transport.requests.at(-1)!.data as string)).toMatchObject({
+      kind: 'establishment',
+      contentType: 'image/png',
+      sizeBytes: file.size,
+    });
+    expect(JSON.parse(transport.requests.at(-1)!.data as string)).not.toHaveProperty(
+      'spaceId',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('no firma un archivo inválido', async () => {
+    const file = new File(['hola'], 'notas.txt', { type: 'text/plain' });
+    await expect(uploadEstablishmentImage('est-1', file)).rejects.toThrow(
       'Usa una imagen JPG, PNG o WebP.',
     );
     expect(transport.requests).toHaveLength(0);

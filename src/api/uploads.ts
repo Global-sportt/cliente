@@ -120,3 +120,37 @@ export async function uploadSpaceImage(
   await uploadToSignedUrl(ticket, file);
   return ticket.publicUrl;
 }
+
+/**
+ * Firma una imagen del perfil de la sede (`kind = establishment`). El objeto
+ * queda bajo `establishments/<id>/profile/` y la API exige
+ * `establishment:update` sobre esa sede.
+ */
+export function presignEstablishmentImage(
+  establishmentId: string,
+  input: { contentType: SpaceImageType; sizeBytes: number },
+): Promise<UploadTicket> {
+  return request<UploadTicket>(
+    `/establishments/${encodeURIComponent(establishmentId)}/uploads/images`,
+    {
+      method: 'POST',
+      data: { kind: 'establishment', ...input },
+    },
+  );
+}
+
+/** Firma, sube y devuelve la URL pública del logo o banner de la sede. */
+export async function uploadEstablishmentImage(
+  establishmentId: string,
+  file: File,
+): Promise<string> {
+  const validation = validateImageFile(file);
+  if (!validation.ok) throw new Error(validation.error);
+
+  const ticket = await presignEstablishmentImage(establishmentId, {
+    contentType: validation.contentType,
+    sizeBytes: validation.sizeBytes,
+  });
+  await uploadToSignedUrl(ticket, file);
+  return ticket.publicUrl;
+}

@@ -3,11 +3,19 @@ import { useMutation } from '@tanstack/react-query';
 import { apiMessage } from '../../api/establishments';
 import { changePassword } from '../../api/client';
 import { useAuth } from '../../auth/AuthProvider';
+import { usePermissions } from '../../auth/usePermissions';
+import { VenueBrandingForm } from '../../components/dashboard/VenueBrandingForm';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
+import { useVenueContext } from '../../dashboard/useVenueContext';
 
 export function SettingsPage() {
   const { user } = useAuth();
   const { venue, owner, staff } = useOwnerCourts();
+  const venueContext = useVenueContext();
+  const permissions = usePermissions(venueContext.establishmentId ?? undefined);
+  const canEditBranding = permissions.requirePermission('establishment:update', {
+    scope: 'tenant',
+  });
   const name = user?.displayName?.trim() || 'Propietario';
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -64,6 +72,29 @@ export function SettingsPage() {
           <input value={venue?.name ?? 'Sin sede activa'} readOnly />
         </label>
       </form>
+      {venueContext.establishmentId && venueContext.detail ? (
+        <VenueBrandingForm
+          key={venueContext.establishmentId}
+          establishmentId={venueContext.establishmentId}
+          detail={venueContext.detail}
+          canEdit={canEditBranding}
+        />
+      ) : (
+        <section className="dash-card dash-settings">
+          <h2>Identidad visual</h2>
+          {venueContext.detailPending ? (
+            <p className="dash-empty">Cargando la identidad visual de la sede…</p>
+          ) : venueContext.detailError ? (
+            <p className="dash-form-error" role="alert">
+              No pudimos cargar la identidad visual de la sede. Intenta de nuevo.
+            </p>
+          ) : (
+            <p className="dash-empty">
+              Sin sede activa: no hay identidad visual que editar.
+            </p>
+          )}
+        </section>
+      )}
       <form className="dash-card dash-settings" onSubmit={submitPassword}>
         <h2>Contraseña</h2>
         <p>Se envía la contraseña actual y la nueva. Esta sesión sigue abierta; las demás se cierran.</p>

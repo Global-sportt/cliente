@@ -7,6 +7,7 @@ import type { ReactElement } from 'react';
 
 const owner = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const dashboard = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+const venueContext = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const auth = vi.hoisted(() => ({
   user: { displayName: 'Ana Pérez', email: 'ana@mock.test' },
 }));
@@ -14,6 +15,7 @@ const api = vi.hoisted(() => ({ changePassword: vi.fn() }));
 
 vi.mock('../../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner.current }));
 vi.mock('../../dashboard/useOwnerDashboard', () => ({ useOwnerDashboard: () => dashboard.current }));
+vi.mock('../../dashboard/useVenueContext', () => ({ useVenueContext: () => venueContext.current }));
 vi.mock('../../auth/AuthProvider', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('../../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/client')>();
@@ -139,6 +141,24 @@ describe('SettingsPage', () => {
       owner: true,
       staff: false,
     };
+    venueContext.current = {
+      establishmentId: 'est-1',
+      detailPending: false,
+      detailError: null,
+      detail: {
+        id: 'est-1',
+        name: 'Sede Norte',
+        slug: 'sede-norte',
+        timezone: 'America/Bogota',
+        currency: 'COP',
+        status: 'active',
+        logoUrl: 'https://cdn.example.com/est-1/logo.png',
+        bannerUrl: null,
+        primaryColor: '#082b55',
+        secondaryColor: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    };
     api.changePassword.mockReset();
     api.changePassword.mockResolvedValue({ message: 'Contraseña cambiada' });
   });
@@ -162,6 +182,56 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText('Correo')).toHaveProperty('value', 'ana@mock.test');
     expect(screen.getByLabelText('Rol')).toHaveProperty('value', 'Propietario');
     expect(screen.getByLabelText('Sede')).toHaveProperty('value', 'Sede Norte');
+  });
+
+  it('muestra la identidad visual de la sede activa', () => {
+    renderPage(<SettingsPage />);
+
+    expect(screen.getByRole('heading', { name: 'Identidad visual' })).toBeTruthy();
+    expect(
+      (screen.getByLabelText('Color primario') as HTMLInputElement).value,
+    ).toBe('#082b55');
+    expect(screen.getByAltText('Logo actual de la sede').getAttribute('src')).toBe(
+      'https://cdn.example.com/est-1/logo.png',
+    );
+    expect(screen.getByText('Marca por defecto')).toBeTruthy();
+  });
+
+  it('muestra carga, error y ausencia de sede para la identidad visual', () => {
+    venueContext.current = {
+      establishmentId: null,
+      detail: undefined,
+      detailPending: true,
+      detailError: null,
+    };
+    renderPage(<SettingsPage />);
+    expect(
+      screen.getByText('Cargando la identidad visual de la sede…'),
+    ).toBeTruthy();
+
+    cleanup();
+    venueContext.current = {
+      establishmentId: 'est-1',
+      detail: undefined,
+      detailPending: false,
+      detailError: new Error('boom'),
+    };
+    renderPage(<SettingsPage />);
+    expect(
+      screen.getByText(/No pudimos cargar la identidad visual de la sede/),
+    ).toBeTruthy();
+
+    cleanup();
+    venueContext.current = {
+      establishmentId: null,
+      detail: undefined,
+      detailPending: false,
+      detailError: null,
+    };
+    renderPage(<SettingsPage />);
+    expect(
+      screen.getByText('Sin sede activa: no hay identidad visual que editar.'),
+    ).toBeTruthy();
   });
 
   it('valida la longitud y la confirmación de la contraseña', async () => {
