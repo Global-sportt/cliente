@@ -655,11 +655,20 @@ describe('ReservationsPage', () => {
     expect(await screen.findByText('sin conexión')).toBeTruthy();
   });
 
-  it('abre la reserva enlazada desde un aviso aunque no esté en la página', async () => {
-    resolve.resolveEstablishmentBooking.mockResolvedValue(booking(11, 'cancelled'));
-    renderPage('/panel/est-1/reservas?reserva=bk-11');
+  it('abre la reserva enlazada completa aunque no esté en la página', async () => {
+    // Una reserva con tarjeta pendiente que no viaja en la primera página: el
+    // detalle debe conservar el método de pago del objeto resuelto.
+    resolve.resolveEstablishmentBooking.mockResolvedValue(
+      booking(12, 'pending_payment', 'card'),
+    );
+    renderPage('/panel/est-1/reservas?reserva=bk-12');
 
-    expect(await screen.findByText('Detalle de la reserva · R-11')).toBeTruthy();
-    expect(resolve.resolveEstablishmentBooking).toHaveBeenCalledWith('est-1', 'bk-11');
+    expect(await screen.findByText('Detalle de la reserva · R-12')).toBeTruthy();
+    expect(resolve.resolveEstablishmentBooking).toHaveBeenCalledWith('est-1', 'bk-12');
+    const dialog = screen.getByRole('dialog');
+    // Sin `paymentMethod` (y sin `booking`) el detalle no monta el cobro con
+    // tarjeta: esto prueba que se usa el objeto enlazado, no la página.
+    expect(within(dialog).getByRole('region', { name: 'Cobro con tarjeta' })).toBeTruthy();
+    expect(within(dialog).getByText('Pendiente de pago')).toBeTruthy();
   });
 });
