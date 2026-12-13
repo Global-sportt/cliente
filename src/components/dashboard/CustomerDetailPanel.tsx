@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   creditKeys,
@@ -138,6 +138,18 @@ export function CustomerDetailPanel({
       setFormError(creditErrorMessage(error));
     },
   });
+
+  // Otro crédito es otra intención: el monto, la nota y la clave pendiente del
+  // crédito anterior no pueden sobrevivir al cambio (abonarían al crédito
+  // equivocado o reutilizarían una clave ajena).
+  useEffect(() => {
+    setAmount('');
+    setMethod('cash');
+    setNote('');
+    setFormError(null);
+    pendingIntent.current = null;
+    payment.reset();
+  }, [credit.id]);
 
   function submitPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
