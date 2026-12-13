@@ -132,6 +132,36 @@ describe('promociones: vigencia y formulario', () => {
     ).toBe('La promoción quedaría vencida desde el inicio.');
   });
 
+  it('conserva la vigencia que no se editó aunque ya esté vencida', () => {
+    const previous = {
+      ...draft(),
+      startsAt: '2026-11-01',
+      endsAt: '2026-11-20',
+    };
+    // El dueño solo cambia el nombre: las fechas viejas no bloquean el guardado.
+    expect(
+      validatePromotionDraft({ ...previous, name: 'Nuevo nombre' }, today, {
+        previous,
+      }),
+    ).toEqual({});
+
+    // Si mueve la fecha de fin al pasado, el error sí aparece.
+    expect(
+      validatePromotionDraft({ ...previous, endsAt: '2026-12-01' }, today, {
+        previous,
+      }).endsAt,
+    ).toBe('La promoción quedaría vencida desde el inicio.');
+  });
+
+  it('permite editar una promoción sin fecha de fin sin inventarle una', () => {
+    const previous = { ...draft(), startsAt: '2026-12-01', endsAt: '' };
+    expect(
+      validatePromotionDraft({ ...previous, name: 'Sin fin' }, today, {
+        previous,
+      }),
+    ).toEqual({});
+  });
+
   it('deriva el estado de la promoción con la fecha de la sede', () => {
     expect(promotionState(promotion, today, timeZone)).toBe('active');
     expect(promotionState({ ...promotion, active: false }, today, timeZone)).toBe(

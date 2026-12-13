@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { shouldRetry } from '../../api/client';
@@ -174,19 +174,27 @@ export function PromocionesPage() {
   const save = useMutation({
     mutationFn: async () => {
       if (!establishmentId) throw new Error('No hay una sede activa.');
-      const nextErrors = validatePromotionDraft(draft, today);
+      const current = editingId
+        ? promotions.find((item) => item.id === editingId)
+        : null;
+      if (editingId && !current) {
+        throw new Error('La promoción ya no está en el listado.');
+      }
+      const nextErrors = validatePromotionDraft(draft, today, {
+        previous: current
+          ? promotionDraftFrom(current, timeZone)
+          : undefined,
+      });
       if (Object.keys(nextErrors).length > 0) {
         setErrors(nextErrors);
         throw Object.assign(new Error('datos-invalidos'), {
           handled: true,
         });
       }
-      if (editingId) {
-        const current = promotions.find((item) => item.id === editingId);
-        if (!current) throw new Error('La promoción ya no está en el listado.');
+      if (current) {
         const patch = promotionUpdateInput(current, draft, timeZone);
         if (Object.keys(patch).length === 0) return current;
-        return updatePromotion(establishmentId, editingId, patch);
+        return updatePromotion(establishmentId, current.id, patch);
       }
       return createPromotion(establishmentId, promotionCreateInput(draft, timeZone));
     },
@@ -256,6 +264,29 @@ export function PromocionesPage() {
       setValidityError(mapped.formError ?? mapped.fields.endsAt ?? null);
     },
   });
+
+  /**
+   * El borrador pertenece a la sede donde se escribió. Al cambiar de sede se
+   * descartan borrador, edición y vigencia en curso: guardar desde la sede
+   * nueva no debe reutilizar lo que se estaba escribiendo en la anterior.
+   */
+  const lastVenueRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (lastVenueRef.current === undefined) {
+      lastVenueRef.current = establishmentId;
+      return;
+    }
+    if (lastVenueRef.current === establishmentId) return;
+    lastVenueRef.current = establishmentId;
+    setDraft(emptyDraft(today));
+    setErrors({});
+    setFormError(null);
+    setEditingId(null);
+    setSelectedId(null);
+    setValidity('');
+    setValidityError(null);
+    save.reset();
+  }, [establishmentId, today, save]);
 
   /**
    * La vigencia se valida antes de llamar a la API: el aviso aparece en el

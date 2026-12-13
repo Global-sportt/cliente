@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { shouldRetry } from '../../api/client';
@@ -153,6 +153,24 @@ export function CodigosPage() {
       setFormError(mapped.formError);
     },
   });
+
+  /**
+   * El borrador del código pertenece a la sede donde se escribió: al cambiar
+   * de sede se descarta para no crear el código en la sede equivocada.
+   */
+  const lastVenueRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (lastVenueRef.current === undefined) {
+      lastVenueRef.current = establishmentId;
+      return;
+    }
+    if (lastVenueRef.current === establishmentId) return;
+    lastVenueRef.current = establishmentId;
+    setDraft(emptyDiscountCodeDraft(today));
+    setErrors({});
+    setFormError(null);
+    create.reset();
+  }, [establishmentId, today, create]);
 
   const deactivate = useMutation({
     mutationFn: (code: DiscountCode) =>
