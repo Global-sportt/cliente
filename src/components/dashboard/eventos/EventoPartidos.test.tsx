@@ -310,3 +310,46 @@ describe('EventoPartidos: estados y ramas del resultado', () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe('EventoPartidos: éxito y error del resultado', () => {
+  it('guardar el resultado avisa y refresca la tabla', async () => {
+    const onChanged = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <EventoPartidos
+            establishmentId="est-1"
+            competitionId="c1"
+            sport={sport}
+            canManage
+            onChanged={onChanged}
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir resultado' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar resultado' }));
+
+    expect(await screen.findByText('Resultado guardado')).toBeTruthy();
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it('si el resultado falla muestra el mensaje del API', async () => {
+    api.registerMatchResult
+      .mockReset()
+      .mockRejectedValue(
+        new ApiError(409, { status: 409, code: 'MATCH_LOCKED', message: 'partido cerrado' }),
+      );
+    renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir resultado' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar resultado' }));
+
+    const alerts = await screen.findAllByText('partido cerrado');
+    expect(alerts.length).toBeGreaterThan(0);
+  });
+});
