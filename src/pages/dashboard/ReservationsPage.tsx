@@ -259,9 +259,19 @@ export function ReservationsPage() {
     [pageBookings, flowMock, tenantId],
   );
 
-  const selectedRaw = selected
-    ? bookingsSnapshot.find((booking) => booking.id === selected.id)
-    : undefined;
+  /**
+   * La reserva enlazada por un aviso (`?reserva=`) puede no estar en la página
+   * del listado. Se conserva el objeto completo que resolvió la API —no solo el
+   * id— para que el detalle siga teniendo método de pago, notas y cooldown de
+   * correo aunque la reserva no viaje en la página actual.
+   */
+  const selectedRaw = useMemo(() => {
+    if (!selected) return undefined;
+    const inPage = bookingsSnapshot.find((booking) => booking.id === selected.id);
+    if (inPage) return inPage;
+    const linked = requestedBooking.data;
+    return linked && linked.id === selected.id ? linked : undefined;
+  }, [selected, bookingsSnapshot, requestedBooking.data]);
   const selectedEmailNextAt = paymentLinkEmailNextAllowedAt(
     selectedRaw?.lastPaymentLinkEmailAt ?? null,
   );
@@ -957,16 +967,8 @@ export function ReservationsPage() {
             ? (status) => statusChange.mutate({ id: selected.id, status })
             : undefined
         }
-        paymentMethod={
-          selected
-            ? bookingsSnapshot.find((booking) => booking.id === selected.id)?.paymentMethod
-            : undefined
-        }
-        booking={
-          selected
-            ? bookingsSnapshot.find((booking) => booking.id === selected.id)
-            : undefined
-        }
+        paymentMethod={selectedRaw?.paymentMethod}
+        booking={selectedRaw}
         customers={customers}
         establishmentId={data.establishmentId}
         statusPending={statusChange.isPending}
