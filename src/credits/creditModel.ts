@@ -1,0 +1,296 @@
+import type {
+  Credit,
+  CreditFilters,
+  CreditPayment,
+  CreditPaymentMethod,
+  CreditStatus,
+  CreditSummary,
+} from '../api/credits';
+import { dateInTimeZone } from '../dashboard/venueTime';
+import { digitsOnly } from '../lib/digits';
+
+/** Estado editable de la barra de filtros; `all` no viaja a la API. */
+export interface CreditFilterForm {
+  nationalId: string;
+  createdFrom: string;
+  createdTo: string;
+  status: 'all' | CreditStatus;
+}
+
+export const EMPTY_CREDIT_FILTERS: CreditFilterForm = {
+  nationalId: '',
+  createdFrom: '',
+  createdTo: '',
+  status: 'all',
+};
+
+export const CREDIT_STATUS_LABEL: Record<CreditStatus, string> = {
+  open: 'Pendiente',
+  closed: 'Pagado',
+};
+
+export const CREDIT_PAYMENT_METHOD_LABEL: Record<CreditPaymentMethod, string> = {
+  cash: 'Efectivo',
+  transfer: 'Transferencia',
+  card: 'Tarjeta',
+};
+
+/** Normaliza cédula a dígitos y recorta fechas vacías. */
+export function normalizeCreditFilters(filters: CreditFilterForm): CreditFilterForm {
+  return {
+    nationalId: digitsOnly(filters.nationalId, 12),
+    createdFrom: filters.createdFrom.trim(),
+    createdTo: filters.createdTo.trim(),
+    status: filters.status,
+  };
+}
+
+/** Clave estable para la caché de React Query; no depende del orden del objeto. */
+export function creditFiltersKey(filters: CreditFilterForm): string {
+  return [
+    filters.nationalId,
+    filters.createdFrom,
+    filters.createdTo,
+    filters.status,
+  ].join('|');
+}
+
+/** Traduce el formulario al contrato de query: `all` y vacíos no viajan. */
+export function toCreditApiFilters(filters: CreditFilterForm): CreditFilters {
+  return {
+    nationalId: filters.nationalId || undefined,
+    createdFrom: filters.createdFrom || undefined,
+    createdTo: filters.createdTo || undefined,
+    status: filters.status === 'all' ? undefined : filters.status,
+  };
+}
+
+export function hasActiveCreditFilters(filters: CreditFilterForm): boolean {
+  return (
+    filters.nationalId.length > 0 ||
+    filters.createdFrom.length > 0 ||
+    filters.createdTo.length > 0 ||
+    filters.status !== 'all'
+  );
+}
+
+/** Un rango invertido no debe consultar ni exportar. */
+export function isCreditRangeInvalid(filters: CreditFilterForm): boolean {
+  return Boolean(
+    filters.createdFrom &&
+      filters.createdTo &&
+      filters.createdFrom > filters.createdTo,
+  );
+}
+
+/** La API rechaza rangos de creación mayores a 366 días. */
+export const CREDIT_MAX_RANGE_DAYS = 366;
+
+function dayNumber(day: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return null;
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86_400_000;
+}
+
+/** Días (inclusivos) del rango de creación, o null si falta un extremo. */
+export function creditRangeDays(filters: CreditFilterForm): number | null {
+  if (!filters.createdFrom || !filters.createdTo) return null;
+  const from = dayNumber(filters.createdFrom);
+  const to = dayNumber(filters.createdTo);
+  if (from === null || to === null || to < from) return null;
+  return to - from + 1;
+}
+
+export function isCreditRangeTooLong(filters: CreditFilterForm): boolean {
+  const days = creditRangeDays(filters);
+  return days !== null && days > CREDIT_MAX_RANGE_DAYS;
+}
+
+function bigintOrZero(value: string): bigint {
+  try {
+    return BigInt(String(value).split('.')[0] || '0');
+  } catch {
+    return 0n;
+  }
+}
+
+/** Saldo derivado de total y abonos; nunca negativo. */
+export function creditBalanceMinor(
+  credit: Pick<Credit, 'totalMinor' | 'paidMinor'>,
+): string {
+  const balance = bigintOrZero(credit.totalMinor) - bigintOrZero(credit.paidMinor);
+  return (balance > 0n ? balance : 0n).toString();
+}
+
+export function paidMinorFromPayments(payments: readonly CreditPayment[]): string {
+  return payments
+    .reduce((total, payment) => total + bigintOrZero(payment.amountMinor), 0n)
+    .toString();
+}
+
+export function isCreditSettled(credit: Pick<Credit, 'balanceMinor'>): boolean {
+  return bigintOrZero(credit.balanceMinor) === 0n;
+}
+
+/** El cierre es una acción explícita y solo procede con saldo cero. */
+export function canCloseCredit(
+  credit: Pick<Credit, 'status' | 'balanceMinor'>,
+): boolean {
+  return credit.status === 'open' && isCreditSettled(credit);
+}
+
+export function summarizeCredits(credits: readonly Credit[]): CreditSummary {
+  let total = 0n;
+  let paid = 0n;
+  let balance = 0n;
+  let openCount = 0;
+  let closedCount = 0;
+
+  for (const credit of credits) {
+    total += bigintOrZero(credit.totalMinor);
+    paid += bigintOrZero(credit.paidMinor);
+    balance += bigintOrZero(credit.balanceMinor);
+    if (credit.status === 'closed') closedCount += 1;
+    else openCount += 1;
+  }
+
+  return {
+    totalMinor: total.toString(),
+    paidMinor: paid.toString(),
+    balanceMinor: balance.toString(),
+    count: credits.length,
+    openCount,
+    closedCount,
+  };
+}
+
+export function sortCreditsNewestFirst(credits: readonly Credit[]): Credit[] {
+  return [...credits].sort((left, right) =>
+    right.createdAt.localeCompare(left.createdAt),
+  );
+}
+
+/** Filtro combinado (AND) sobre la página o sobre un conjunto local. */
+export function matchesCreditFilters(
+  credit: Credit,
+  filters: CreditFilterForm,
+  timeZone: string,
+): boolean {
+  if (filters.status !== 'all' && credit.status !== filters.status) return false;
+
+  if (filters.nationalId) {
+    const document = digitsOnly(credit.debtorNationalId, 12);
+    if (!document.includes(filters.nationalId)) return false;
+  }
+
+  if (filters.createdFrom || filters.createdTo) {
+    const createdDay = dateInTimeZone(timeZone, new Date(credit.createdAt));
+    if (filters.createdFrom && createdDay < filters.createdFrom) return false;
+    if (filters.createdTo && createdDay > filters.createdTo) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Convierte pesos escritos por la persona (`45000`, `45.000`) a unidades
+ * menores. Devuelve null para vacío, cero o valores no numéricos.
+ */
+export function pesosToMinor(raw: string): string | null {
+  const digits = digitsOnly(raw, 14);
+  if (!digits) return null;
+  const amount = BigInt(digits);
+  if (amount <= 0n) return null;
+  return (amount * 100n).toString();
+}
+
+/** Saldo en unidades menores a pesos editables, sin decimales de COP. */
+export function minorToPesosInput(minor: string): string {
+  return (bigintOrZero(minor) / 100n).toString();
+}
+
+export type PaymentAmountError =
+  | 'EMPTY'
+  | 'EXCEEDS_BALANCE'
+  | null;
+
+export function paymentAmountError(
+  raw: string,
+  balanceMinor: string,
+): PaymentAmountError {
+  const minor = pesosToMinor(raw);
+  if (!minor) return 'EMPTY';
+  if (BigInt(minor) > bigintOrZero(balanceMinor)) return 'EXCEEDS_BALANCE';
+  return null;
+}
+
+export function paymentAmountErrorMessage(
+  error: PaymentAmountError,
+  balanceMinor: string,
+): string | null {
+  if (error === 'EMPTY') return 'Ingresa un monto mayor a cero.';
+  if (error === 'EXCEEDS_BALANCE') {
+    return `El abono no puede superar el saldo pendiente (${minorToPesosInput(balanceMinor)} COP).`;
+  }
+  return null;
+}
+
+/**
+ * Años cumplidos a la fecha indicada (`YYYY-MM-DD`). Sin fecha válida no hay
+ * edad registrada; una fecha futura tampoco cuenta como cumplida.
+ */
+export function completedYears(
+  birthDate: string | null | undefined,
+  today: string,
+): number | null {
+  if (!birthDate) return null;
+  const birth = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate.trim());
+  const current = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today.trim());
+  if (!birth || !current) return null;
+
+  const birthYear = Number(birth[1]);
+  const birthMonth = Number(birth[2]);
+  const birthDay = Number(birth[3]);
+  const todayYear = Number(current[1]);
+  const todayMonth = Number(current[2]);
+  const todayDay = Number(current[3]);
+
+  if (
+    birthMonth < 1 ||
+    birthMonth > 12 ||
+    birthDay < 1 ||
+    birthDay > 31 ||
+    todayMonth < 1 ||
+    todayMonth > 12 ||
+    todayDay < 1 ||
+    todayDay > 31
+  ) {
+    return null;
+  }
+
+  const beforeBirthday =
+    todayMonth < birthMonth ||
+    (todayMonth === birthMonth && todayDay < birthDay);
+  const years = todayYear - birthYear - (beforeBirthday ? 1 : 0);
+  return years >= 0 ? years : null;
+}
+
+export function ageLabel(
+  birthDate: string | null | undefined,
+  today: string,
+): string {
+  const years = completedYears(birthDate, today);
+  if (years === null) return 'Sin registrar';
+  return years === 1 ? '1 año' : `${years} años`;
+}
+
+export function creditDay(credit: Pick<Credit, 'startsAt'>, timeZone: string): string {
+  return dateInTimeZone(timeZone, new Date(credit.startsAt));
+}
+
+/** Clave de idempotencia por envío; el reintento manual genera otra. */
+export function newIdempotencyKey(): string {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
+  return `credit-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}

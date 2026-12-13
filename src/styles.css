@@ -7980,6 +7980,51 @@ a.odash-action:hover {
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
+
+/* ── Cartera de créditos de clientes ─────────────────────────────────────── */
+
+.credit-ledger-page {
+  gap: 16px;
+}
+
+.credit-filters form {
+  display: grid;
+  gap: 14px;
+}
+
+.credit-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.credit-filters .filter-field {
+  min-width: 0;
+}
+
+.credit-filter-actions {
+  justify-content: flex-end;
+}
+
+.credit-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.credit-summary-item {
+  display: grid;
+  gap: 4px;
+}
+
+.credit-summary-item span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -8132,12 +8177,55 @@ a.odash-action:hover {
 
 .chat-composer-foot {
   display: flex;
+
+.credit-summary-item strong {
+  color: var(--ink);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-summary-balance strong {
+  color: var(--danger);
+}
+
+.credit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
 .chat-composer-hint {
+
+.credit-toolbar-count {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.credit-table-wrap {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.credit-table td {
+  vertical-align: top;
+}
+
+.credit-cell-doc {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.credit-when,
+.credit-schedule {
+  display: block;
+  white-space: nowrap;
+}
+
+.credit-schedule {
   color: var(--muted);
   font-size: 12px;
 }
@@ -8386,5 +8474,254 @@ a.odash-action:hover {
   .chat-booking-side {
     justify-items: start;
     text-align: left;
+
+.credit-row-selected {
+  background: #eef4ff;
+}
+
+.credit-row-actions {
+  text-align: right;
+}
+
+.credit-detail {
+  margin-top: 8px;
+}
+
+.credit-detail-head {
+  align-items: flex-start;
+}
+
+.credit-detail-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.credit-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.credit-detail-main {
+  display: grid;
+  gap: 18px;
+}
+
+.credit-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.credit-totals > div {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #f8fbfd;
+}
+
+.credit-totals dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.credit-totals dd {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-total-zero {
+  border-color: #bfe3cb !important;
+  background: #f1fbf4 !important;
+}
+
+.credit-total-zero dd {
+  color: #15803d;
+}
+
+.credit-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.credit-history-head h3,
+.credit-payment-form h3,
+.credit-close-box h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.credit-payments td,
+.credit-payments th {
+  padding: 10px 12px;
+}
+
+.credit-closed-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.credit-payment-form,
+.credit-close-box {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px dashed var(--line-strong);
+}
+
+.credit-payment-fields {
+  display: grid;
+  grid-template-columns: minmax(140px, 180px) minmax(140px, 180px) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.credit-payment-fields .filter-field {
+  min-width: 0;
+}
+
+.credit-payment-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.credit-payment-actions {
+  flex-wrap: wrap;
+}
+
+.credit-close-box p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.customer-profile {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: #f8fbfd;
+}
+
+.customer-profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.customer-profile-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.customer-profile-main {
+  display: grid;
+  gap: 14px;
+}
+
+.customer-photo-wrap {
+  display: grid;
+  justify-items: start;
+}
+
+.customer-photo {
+  display: grid;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #e7eef7;
+  border: 1px solid var(--line-strong);
+}
+
+.customer-photo-fallback {
+  place-items: center;
+  color: var(--ink-soft);
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.customer-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.customer-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.customer-facts dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-size: 14px;
+  word-break: break-word;
+}
+
+.customer-photo-actions {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.customer-photo-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .credit-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .credit-payment-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .credit-filter-actions {
+    justify-content: stretch;
+  }
+
+  .credit-filter-actions .button {
+    flex: 1 1 140px;
+  }
+}
+
+@media (max-width: 640px) {
+  .credit-toolbar {
+    align-items: stretch;
+  }
+
+  .credit-toolbar .button {
+    width: 100%;
+  }
+
+  .credit-summary-item strong {
+    font-size: 18px;
   }
 }

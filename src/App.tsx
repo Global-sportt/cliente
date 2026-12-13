@@ -26,6 +26,7 @@ import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
 import { CreditsPage } from './pages/dashboard/CreditsPage';
+import { CreditLedgerPage } from './pages/dashboard/CreditLedgerPage';
 import { ReservationsPage } from './pages/dashboard/ReservationsPage';
 import { SettingsPage } from './pages/dashboard/SettingsPage';
 import { BookingPaymentReturnPage } from './pages/BookingPaymentReturnPage';
@@ -92,6 +93,7 @@ export default function App() {
             <Route path="/panel/promociones" element={<PromocionesPage />} />
             <Route path="/panel/codigos" element={<CodigosPage />} />
             <Route path="/panel/creditos" element={<CreditsPage />} />
+            <Route path="/panel/cartera" element={<CreditLedgerPage />} />
             <Route path="/panel/calendario" element={<CalendarPage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />
             <Route path="/panel/configuracion" element={<SettingsPage />} />
