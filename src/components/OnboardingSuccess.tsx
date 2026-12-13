@@ -35,7 +35,7 @@ export function RegistrationSuccess({ email, message, verificationToken }: Regis
         <div className="register-user-success-actions">
           <Link
             className="button button-primary register-user-submit"
-            to="/registro/establecimiento"
+            to="/crear-establecimiento"
           >
             Crea tu establecimiento
           </Link>

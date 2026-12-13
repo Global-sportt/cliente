@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createEstablishmentSchema,
   emailSchema,
   forgotPasswordSchema,
   loginSchema,
+  ownerAccountSchema,
+  ownerEstablishmentSchema,
   passwordSchema,
   paymentReminderTemplateSchema,
   registerSchema,
@@ -119,5 +122,78 @@ describe('esquemas de formularios', () => {
         }),
       ),
     ).toBe('Las contraseñas no coinciden.');
+  });
+});
+
+describe('esquemas del alta de sede', () => {
+  const venue = {
+    name: '  Cancha Norte  ',
+    slug: 'cancha-norte',
+    timezone: 'America/Bogota',
+    currency: 'cop',
+    transferKey: '  llave-segura-2026  ',
+  };
+
+  it('normaliza la sede y exige zona IANA y moneda ISO', () => {
+    const parsed = ownerEstablishmentSchema.safeParse(venue);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({
+      name: 'Cancha Norte',
+      slug: 'cancha-norte',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      transferKey: 'llave-segura-2026',
+    });
+    expect(
+      firstError(ownerEstablishmentSchema.safeParse({ ...venue, timezone: 'Marte/Olympus' })),
+    ).toBe('Usa una zona IANA válida (ej. America/Bogota).');
+    expect(firstError(ownerEstablishmentSchema.safeParse({ ...venue, currency: 'PESOS' }))).toBe(
+      'Usa el código ISO de 3 letras (ej. COP).',
+    );
+    expect(firstError(ownerEstablishmentSchema.safeParse({ ...venue, transferKey: 'abc' }))).toBe(
+      'La llave debe tener al menos 4 caracteres.',
+    );
+  });
+
+  it('el alta del panel acepta moneda vacía o de tres letras', () => {
+    const venue = {
+      name: 'Cancha Norte',
+      slug: 'cancha-norte',
+      address: 'Calle 1 #2-3',
+      city: 'Bogotá',
+      contactEmail: 'ana@mock.test',
+      contactPhone: '3001112233',
+      sport: 'futbol',
+      transferKey: 'llave-segura-2026',
+      currency: 'COP',
+    };
+
+    expect(createEstablishmentSchema.safeParse(venue).success).toBe(true);
+    expect(
+      createEstablishmentSchema.safeParse({ ...venue, currency: '' }).success,
+    ).toBe(true);
+    expect(
+      firstError(createEstablishmentSchema.safeParse({ ...venue, currency: 'PESOS' })),
+    ).toBe('Usa el código de 3 letras (ej. COP).');
+  });
+
+  it('la cuenta del dueño pide confirmación solo para cuentas nuevas', () => {
+    const account = {
+      nationalId: '1012345678',
+      email: 'camila@mock.test',
+      displayName: 'Camila Ríos',
+      password: 'frase-larga-2026',
+      confirmPassword: 'frase-larga-2026',
+      terms: true,
+    };
+
+    expect(ownerAccountSchema.safeParse(account).success).toBe(true);
+    expect(
+      firstError(ownerAccountSchema.safeParse({ ...account, confirmPassword: 'otra-frase-2026' })),
+    ).toBe('Las contraseñas no coinciden.');
+    expect(firstError(ownerAccountSchema.safeParse({ ...account, terms: false }))).toBe(
+      'Debes aceptar los términos para continuar.',
+    );
   });
 });
