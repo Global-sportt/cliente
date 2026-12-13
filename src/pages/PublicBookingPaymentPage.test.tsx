@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -68,7 +68,7 @@ function transferRequests() {
 
 describe('pago público de una reserva', () => {
   it('muestra la llave solo en una transferencia pendiente', async () => {
-    const view = renderPage((config) => {
+    renderPage((config) => {
       const url = config.url ?? '';
       if (url.endsWith('/transfer-instructions')) {
         return {
