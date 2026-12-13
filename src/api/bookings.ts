@@ -75,7 +75,9 @@ export const fetchEstablishmentBooking = (
   );
 
 export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
-  request<Booking>(`/me/bookings/${encodeURIComponent(bookingId)}`);
+  requestForCurrentSession<Booking>(
+    `/me/bookings/${encodeURIComponent(bookingId)}`,
+  );
 
 export const myBookingKeys = {
   list: (query: BookingListQuery = {}) => ['me', 'bookings', 'list', query] as const,
@@ -88,7 +90,7 @@ export const myBookingKeys = {
 export async function fetchMyBookings(
   query: BookingListQuery = {},
 ): Promise<PaginatedBookings> {
-  const raw = await request<unknown>('/me/bookings', {
+  const raw = await requestForCurrentSession<unknown>('/me/bookings', {
     params: {
       status: query.status,
       limit: query.limit,

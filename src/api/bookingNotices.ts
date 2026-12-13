@@ -1,4 +1,4 @@
-import { request } from './client';
+import { requestForCurrentSession } from './client';
 import type { Booking, PaymentMethod } from './venue';
 
 /** Estado del aviso interno (entrega), no de la reserva. */
@@ -56,7 +56,7 @@ export function fetchBookingNotices(
   establishmentId: string,
   limit = 50,
 ): Promise<BookingNotice[]> {
-  return request<BookingNotice[]>(
+  return requestForCurrentSession<BookingNotice[]>(
     `/establishments/${encodeURIComponent(establishmentId)}/booking-notices`,
     { params: { limit } },
   );
@@ -70,7 +70,7 @@ export function markBookingNoticeRead(
   establishmentId: string,
   noticeId: string,
 ): Promise<BookingNoticeReadReceipt> {
-  return request<BookingNoticeReadReceipt>(
+  return requestForCurrentSession<BookingNoticeReadReceipt>(
     `/establishments/${encodeURIComponent(establishmentId)}/booking-notices/${encodeURIComponent(noticeId)}/read`,
     { method: 'POST', data: {} },
   );
@@ -84,7 +84,7 @@ export function approveBookingNotice(
   establishmentId: string,
   bookingId: string,
 ): Promise<Booking> {
-  return request<Booking>(
+  return requestForCurrentSession<Booking>(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings/${encodeURIComponent(bookingId)}/approve`,
     { method: 'POST', data: {} },
   );
@@ -98,7 +98,7 @@ export function denyBookingNotice(
   establishmentId: string,
   bookingId: string,
 ): Promise<Booking> {
-  return request<Booking>(
+  return requestForCurrentSession<Booking>(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings/${encodeURIComponent(bookingId)}/deny`,
     { method: 'POST', data: {} },
   );

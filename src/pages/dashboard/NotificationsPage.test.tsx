@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BookingNotice } from '../../api/bookingNotices';
+import { login, logout } from '../../api/client';
 import { installTransport } from '../../api/testTransport';
 import { ToastProvider } from '../../components/ToastProvider';
 import { NotificationsPage } from './NotificationsPage';
@@ -106,6 +107,24 @@ const booking = {
   expiresAt: null,
   createdAt: '2026-12-04T19:00:00.000Z',
   updatedAt: '2026-12-04T19:00:00.000Z',
+};
+
+const cancelledNotice: BookingNotice = {
+  ...notice,
+  id: 'notice-2',
+  kind: 'cancelled',
+  bookingId: 'bk-2',
+  recipient: {
+    role: 'staff',
+    status: 'delivered',
+    readAt: '2026-12-12T09:00:00.000Z',
+  },
+};
+
+const otherCancelledNotice: BookingNotice = {
+  ...cancelledNotice,
+  id: 'notice-3',
+  bookingId: 'bk-3',
 };
 
 let transport: ReturnType<typeof installTransport>;
@@ -496,6 +515,115 @@ describe('NotificationsPage', () => {
       ).toBeNull(),
     );
     expect(screen.queryByRole('button', { name: 'Reintentar marcado' })).toBeNull();
+  });
+
+  it('revierte solo el aviso fallido y conserva lo que llegó en un refetch', async () => {
+    let releaseRead: ((reply: { status: number; data?: unknown }) => void) | null =
+      null;
+    let list = [notice, cancelledNotice];
+    transport.setHandler((config) => {
+      if (config.url?.endsWith('/read')) {
+        return new Promise((resolve) => {
+          releaseRead = resolve;
+        });
+      }
+      if (config.url?.endsWith('/day-close-notices')) {
+        return { status: 200, data: { items: [] } };
+      }
+      if (config.url?.endsWith('/booking-notices')) {
+        return { status: 200, data: list };
+      }
+      return { status: 200, data: booking };
+    });
+    const { client } = renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Aviso sin leer: Reserva nueva/ }),
+    );
+    await waitFor(() => expect(releaseRead).not.toBeNull());
+
+    // Llega un aviso nuevo mientras la marca viaja: el rollback no puede
+    // reemplazar la lista por la copia que había antes de abrir el aviso.
+    list = [notice, cancelledNotice, otherCancelledNotice];
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: /Reserva cancelada/ }),
+      ).toHaveLength(2),
+    );
+
+    releaseRead!({ status: 403, data: { code: 'FORBIDDEN' } });
+
+    await waitFor(() =>
+      expect(
+        (client.getQueryData(['booking-notices', 'est-1']) as BookingNotice[])[0]
+          .recipient.readAt,
+      ).toBeNull(),
+    );
+    const cached = client.getQueryData([
+      'booking-notices',
+      'est-1',
+    ]) as BookingNotice[];
+    expect(cached).toHaveLength(3);
+    expect(cached.map((item) => item.id)).toEqual([
+      'notice-1',
+      'notice-2',
+      'notice-3',
+    ]);
+    expect(cached[1].recipient.readAt).toBe('2026-12-12T09:00:00.000Z');
+  });
+
+  it('no reescribe la lista en caché cuando la sesión cambió con la marca en vuelo', async () => {
+    let releaseRead: ((reply: { status: number; data?: unknown }) => void) | null =
+      null;
+    let list = [notice, cancelledNotice];
+    transport.setHandler((config) => {
+      if (config.url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { id: 'user-1' }, accessToken: 'tok-1' },
+        };
+      }
+      if (config.url === '/auth/logout') return { status: 204 };
+      if (config.url?.endsWith('/read')) {
+        return new Promise((resolve) => {
+          releaseRead = resolve;
+        });
+      }
+      if (config.url?.endsWith('/day-close-notices')) {
+        return { status: 200, data: { items: [] } };
+      }
+      if (config.url?.endsWith('/booking-notices')) {
+        return { status: 200, data: list };
+      }
+      return { status: 200, data: booking };
+    });
+    const { client } = renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Aviso sin leer: Reserva nueva/ }),
+    );
+    await waitFor(() => expect(releaseRead).not.toBeNull());
+
+    list = [notice, cancelledNotice, otherCancelledNotice];
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: /Reserva cancelada/ }),
+      ).toHaveLength(2),
+    );
+    const before = client.getQueryData(['booking-notices', 'est-1']);
+
+    // Cerrar y volver a entrar con la misma cuenta: la marca en vuelo ya no
+    // pertenece a la sesión vigente.
+    await logout();
+    await login('ana@test.com', 'secreta');
+    releaseRead!({ status: 403, data: { code: 'FORBIDDEN' } });
+
+    await screen.findByRole('button', { name: 'Reintentar marcado' });
+
+    // Ni rollback ni lista vieja: la caché de la sesión actual no se toca.
+    expect(client.getQueryData(['booking-notices', 'est-1'])).toBe(before);
   });
 
   it('restituye el estado en la lista de la sede donde se abrió el aviso', async () => {
