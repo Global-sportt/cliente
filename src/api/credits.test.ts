@@ -367,10 +367,32 @@ describe('créditos · mapeo tolerante', () => {
       amountMinor: '0',
       method: 'cash',
       note: null,
-      createdByUserId: '',
+      createdByUserId: null,
       settlesBalance: false,
     });
     expect(Number.isNaN(Date.parse(mapped.payments[0].createdAt))).toBe(false);
+  });
+
+  it('conserva el abono cuando la API ya no conoce a su autor', () => {
+    const mapped = mapApiCredit({
+      ...apiCredit,
+      payments: [
+        {
+          id: 'pay-deleted',
+          amountMinor: '9000000',
+          paymentMethod: 'cash',
+          paidAt: '2026-12-04T16:00:00.000Z',
+          note: null,
+          // `SET NULL` en la API: la cuenta del autor se eliminó y el abono sigue.
+          createdByUserId: null,
+        },
+      ],
+    });
+
+    expect(mapped.payments).toHaveLength(1);
+    expect(mapped.payments[0].createdByUserId).toBeNull();
+    // El cobro sigue contando para el saldo aunque su autor ya no exista.
+    expect(mapped.paidMinor).toBe('9000000');
   });
 
   it('deriva settlesBalance sólo del abono que alcanza el total', () => {

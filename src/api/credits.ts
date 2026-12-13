@@ -37,7 +37,12 @@ export interface CreditPayment {
   settlesBalance: boolean;
   note: string | null;
   createdAt: string;
-  createdByUserId: string;
+  /**
+   * Quién registró el abono, o `null` si esa cuenta ya no existe: la API
+   * conserva el abono (`ON DELETE SET NULL`) para no perder el historial de
+   * pagos del crédito.
+   */
+  createdByUserId: string | null;
 }
 
 export interface Credit {
@@ -120,7 +125,7 @@ interface ApiCreditPaymentDto {
   paidAt?: string;
   createdAt?: string;
   note?: string | null;
-  createdByUserId?: string;
+  createdByUserId?: string | null;
   settlesBalance?: boolean;
 }
 
@@ -219,7 +224,9 @@ function mapPayments(
       settlesBalance: payment.settlesBalance ?? (total > 0n && accumulated === total),
       note: payment.note ?? null,
       createdAt: payment.paidAt ?? payment.createdAt ?? new Date().toISOString(),
-      createdByUserId: payment.createdByUserId ?? '',
+      // `null` es un autor borrado, no un dato que falte: la API conserva el
+      // abono y deja la columna en null, así que se propaga tal cual.
+      createdByUserId: payment.createdByUserId ?? null,
     };
   });
 }
