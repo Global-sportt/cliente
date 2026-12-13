@@ -16,7 +16,7 @@ import {
 import { CategoryChip, StatusPill } from '../../components/dashboard/content/ContentUi';
 import { PlanBanner } from '../../components/plans/PlanBanner';
 import { useOwnerPlan } from '../../dashboard/useOwnerPlan';
-import { upgradeBannerVisible } from '../../lib/plans';
+import { planBannerVisible } from '../../lib/plans';
 import { FirstAccessChecklist } from '../../components/dashboard/FirstAccessChecklist';
 import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useFirstAccessChecklist } from '../../dashboard/useFirstAccessChecklist';
@@ -49,9 +49,11 @@ export function DashboardPage() {
   const dashboard = useOwnerDashboard();
   const ownerPlan = useOwnerPlan();
   const totals = dashboard.totals;
-  const showUpgrade = upgradeBannerVisible({
+  const showUpgrade = planBannerVisible({
+    isOwner: dashboard.role.owner,
     planId: ownerPlan.plan?.id ?? null,
-    activePromotions: dashboard.content.promotionsActive,
+    promotionsState: dashboard.promotions.state,
+    activePromotions: dashboard.promotions.active,
   });
   const pickedVenueId = useActiveEstablishmentId();
   const checklistVenueId =

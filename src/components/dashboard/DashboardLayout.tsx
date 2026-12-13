@@ -37,10 +37,6 @@ export function DashboardLayout() {
       }) &&
       (!item.capability || capabilities.hasCapability(item.capability)),
   );
-  const recaudoPath =
-    establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
-      ? `/panel/${establishmentId}/recaudo`
-      : null;
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);

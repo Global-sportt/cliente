@@ -292,6 +292,53 @@ describe('DashboardPage', () => {
     expect(screen.queryByRole('link', { name: 'Ver planes' })).toBeNull();
   });
 
+  it('no muestra el aviso si el estado de las promociones es desconocido', () => {
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'free', name: 'Free' },
+      capabilities: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      promotions: { state: 'error' as const, active: null, codes: null, feed: [] },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('link', { name: 'Ver planes' })).toBeNull();
+  });
+
+  it('no muestra el aviso de planes al equipo', () => {
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'free', name: 'Free' },
+      capabilities: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      role: { owner: false, staff: true },
+      promotions: { state: 'ready' as const, active: 0, codes: 0, feed: [] },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('link', { name: 'Ver planes' })).toBeNull();
+  });
+
   it('muestra el checklist de primer acceso del dueño', () => {
     render(
       <MemoryRouter>
