@@ -6,9 +6,30 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const authz = vi.hoisted(() => ({ canPublish: true, canGeneral: true }));
 
 vi.mock('../../components/dashboard/VenueSwitch', () => ({
   VenueSwitch: () => null,
+}));
+vi.mock('../../auth/useCapabilities', () => ({
+  useCapabilities: () => ({
+    requireCapability: (code: string) => authz.canPublish && code === 'noticias.crear',
+    isLoading: false,
+    error: null,
+  }),
+}));
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({
+    permissions: {
+      'news:create': authz.canGeneral ? 'platform' : 'establishment',
+    },
+    requirePermission: (code: string, options?: { scope?: string }) => {
+      if (code !== 'news:create' || !authz.canPublish) return false;
+      if (options?.scope === 'platform') return authz.canGeneral;
+      return true;
+    },
+    isLoading: false,
+  }),
 }));
 vi.mock('../../components/ToastProvider', () => ({
   useToast: () => toast,
@@ -23,7 +44,11 @@ vi.mock('../../dashboard/useVenueContext', () => ({
   }),
 }));
 import { installTransport } from '../../api/testTransport';
-import { listPromoCodes, resetOwnerContent } from '../../mocks/ownerContentStore';
+import {
+  listPromoCodes,
+  listPublicNews,
+  resetOwnerContent,
+} from '../../mocks/ownerContentStore';
 
 let transport: ReturnType<typeof installTransport>;
 import { CodigosPage } from './CodigosPage';
@@ -50,6 +75,8 @@ describe('pantallas de contenido del dueño', () => {
 
   beforeEach(() => {
     resetOwnerContent();
+    authz.canPublish = true;
+    authz.canGeneral = true;
     toast.success.mockReset();
     toast.error.mockReset();
     transport = installTransport((config) => {
@@ -78,6 +105,48 @@ describe('pantallas de contenido del dueño', () => {
 
     expect(await screen.findByText('Noticia de prueba')).toBeTruthy();
     expect(toast.success).toHaveBeenCalled();
+  });
+
+  it('noticias oculta el formulario cuando falta la capacidad del plan', async () => {
+    authz.canPublish = false;
+    renderWithRouter(<NoticiasPage />);
+
+    expect(await screen.findByText('¡Nuevas canchas disponibles!')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: /Crear noticia/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Publicar noticia' })).toBeNull();
+    expect(
+      screen.getByText(/Tu plan o tus permisos no permiten publicar noticias/),
+    ).toBeTruthy();
+  });
+
+  it('publica una noticia general cuando el permiso es de plataforma', async () => {
+    renderWithRouter(<NoticiasPage />);
+    await screen.findByText('¡Nuevas canchas disponibles!');
+
+    fireEvent.change(screen.getByLabelText(/Título/), {
+      target: { value: 'Aviso general del portal' },
+    });
+    fireEvent.change(screen.getByLabelText(/Categoría/), {
+      target: { value: 'Avisos' },
+    });
+    fireEvent.change(screen.getByLabelText(/Contenido/), {
+      target: { value: 'Contenido para todas las sedes' },
+    });
+    fireEvent.change(screen.getByLabelText(/Alcance/), {
+      target: { value: 'general' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
+
+    await waitFor(() => {
+      const general = listPublicNews().find(
+        (item) => item.title === 'Aviso general del portal',
+      );
+      expect(general?.scope).toBe('general');
+      expect(general?.establishmentId).toBeNull();
+    });
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Noticia publicada' }),
+    );
   });
 
   it('noticias valida antes de publicar', async () => {

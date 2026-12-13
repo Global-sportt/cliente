@@ -47,6 +47,7 @@ describe('noticias', () => {
   it('crea, edita y desactiva', () => {
     const created = createNews({
       establishmentId: VENUE,
+      scope: 'venue',
       title: 'Cancha nueva',
       category: 'Eventos',
       body: 'Contenido',

@@ -7,6 +7,7 @@ import {
   type ContentStatus,
   type NewsCategory,
   type NewsItem,
+  type NewsScope,
   type PromoCode,
   type PromoCodeDraft,
   type Promotion,
@@ -149,6 +150,8 @@ export function ensureOwnerContent(establishmentId: string): void {
     {
       id: `${establishmentId}:news:1`,
       establishmentId,
+      scope: 'venue',
+      demo: true,
       title: '¡Nuevas canchas disponibles!',
       category: 'Promociones',
       body:
@@ -162,6 +165,8 @@ export function ensureOwnerContent(establishmentId: string): void {
     {
       id: `${establishmentId}:news:2`,
       establishmentId,
+      scope: 'venue',
+      demo: true,
       title: 'Descuento Fin de Semana',
       category: 'Promociones',
       body:
@@ -175,6 +180,8 @@ export function ensureOwnerContent(establishmentId: string): void {
     {
       id: `${establishmentId}:news:3`,
       establishmentId,
+      scope: 'venue',
+      demo: true,
       title: 'Torneo Deportivo 2026',
       category: 'Eventos',
       body:
@@ -188,6 +195,8 @@ export function ensureOwnerContent(establishmentId: string): void {
     {
       id: `${establishmentId}:news:4`,
       establishmentId,
+      scope: 'venue',
+      demo: true,
       title: 'Horario Especial Festivo',
       category: 'Avisos',
       body:
@@ -201,6 +210,8 @@ export function ensureOwnerContent(establishmentId: string): void {
     {
       id: `${establishmentId}:news:5`,
       establishmentId,
+      scope: 'venue',
+      demo: true,
       title: 'Mantenimiento programado',
       category: 'Avisos',
       body:
@@ -395,8 +406,59 @@ function byNewest<T extends { createdAt: string }>(left: T, right: T): number {
 export function listNews(establishmentId: string): NewsItem[] {
   load();
   return state.news
-    .filter((item) => item.establishmentId === establishmentId)
+    .filter(
+      (item) =>
+        item.scope === 'venue' && item.establishmentId === establishmentId,
+    )
     .sort(byNewest);
+}
+
+export interface PublicNewsQuery {
+  /**
+   * Sede del visitante. Si viene, incluye sus noticias de sede y las
+   * generales; sin sede se listan todas las sedes publicadas.
+   */
+  establishmentId?: string | null;
+  today?: string;
+  limit?: number;
+}
+
+/**
+ * Noticias visibles en el portal: nunca las de demostración, nunca las
+ * inactivas ni vencidas. Las generales (`establishmentId: null`) aplican a
+ * cualquier sede.
+ */
+export function listPublicNews(query: PublicNewsQuery = {}): NewsItem[] {
+  load();
+  const today = query.today ?? todayKey();
+  const items = state.news
+    .filter((item) => !item.demo)
+    .filter((item) => item.status === 'active' && item.endsAt >= today)
+    .filter(
+      (item) =>
+        item.scope === 'general' ||
+        !query.establishmentId ||
+        item.establishmentId === query.establishmentId,
+    )
+    .sort(byNewest);
+
+  return query.limit ? items.slice(0, query.limit) : items;
+}
+
+export function findPublicNews(
+  newsId: string,
+  today = todayKey(),
+): NewsItem | null {
+  load();
+  return (
+    state.news.find(
+      (item) =>
+        item.id === newsId &&
+        !item.demo &&
+        item.status === 'active' &&
+        item.endsAt >= today,
+    ) ?? null
+  );
 }
 
 export function listPromotions(establishmentId: string): Promotion[] {
@@ -414,7 +476,9 @@ export function listPromoCodes(establishmentId: string): PromoCode[] {
 }
 
 export interface NewsInput {
-  establishmentId: string;
+  /** `null` para noticias generales. */
+  establishmentId: string | null;
+  scope: NewsScope;
   title: string;
   category: NewsCategory;
   body: string;
@@ -429,6 +493,7 @@ export function createNews(input: NewsInput): NewsItem {
     ...input,
     id: newId('news'),
     status: 'active',
+    demo: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -438,7 +503,7 @@ export function createNews(input: NewsInput): NewsItem {
 
 export function updateNews(
   id: string,
-  patch: Omit<Partial<NewsInput>, 'establishmentId'> & { status?: ContentStatus },
+  patch: Partial<NewsInput> & { status?: ContentStatus },
 ): void {
   load();
   commit({

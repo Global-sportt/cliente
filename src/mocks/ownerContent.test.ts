@@ -64,6 +64,7 @@ const newsDraft: NewsDraft = {
   body: 'Contenido',
   imageUrl: null,
   endsAt: '2026-12-31',
+  scope: 'venue',
 };
 
 const promoDraft: PromotionDraft = {

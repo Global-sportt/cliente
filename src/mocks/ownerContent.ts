@@ -20,6 +20,8 @@ export type PromotionCategory = (typeof PROMOTION_CATEGORIES)[number];
 
 export type DiscountType = 'percent' | 'fixed';
 export type ContentStatus = 'active' | 'inactive';
+/** Alcance de una noticia: una sede concreta o todo el portal. */
+export type NewsScope = 'venue' | 'general';
 export type ContentState = 'active' | 'inactive' | 'expired';
 export type PromoCodeState = 'active' | 'inactive' | 'expired' | 'exhausted';
 export type ContentFilter = 'all' | 'active' | 'inactive';
@@ -30,13 +32,20 @@ export const MOCK_CITY = 'Barranquilla';
 
 export interface NewsItem {
   id: string;
-  establishmentId: string;
+  /** `null` en noticias generales: no pertenecen a una sede. */
+  establishmentId: string | null;
+  scope: NewsScope;
   title: string;
   category: NewsCategory;
   body: string;
   imageUrl: string | null;
   endsAt: string;
   status: ContentStatus;
+  /**
+   * Contenido de demostración del panel. Nunca se publica en el portal: el
+   * listado público solo muestra lo que el dueño creó.
+   */
+  demo: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -81,6 +90,7 @@ export interface NewsDraft {
   body: string;
   imageUrl: string | null;
   endsAt: string;
+  scope: NewsScope;
 }
 
 export interface PromotionDraft {
@@ -229,10 +239,13 @@ export function validateNewsDraft(
   const title = draft.title.trim();
 
   if (title.length < 3) errors.title = 'Escribe un título de al menos 3 caracteres.';
-  else if (title.length > 100) errors.title = 'El título no puede superar 100 caracteres.';
+  else if (title.length > 160) errors.title = 'El título no puede superar 160 caracteres.';
 
   if (!draft.category) errors.category = 'Selecciona una categoría.';
   if (!draft.body.trim()) errors.body = 'Escribe el contenido de la noticia.';
+  if (draft.scope !== 'venue' && draft.scope !== 'general') {
+    errors.scope = 'Selecciona el alcance de la noticia.';
+  }
 
   if (!draft.endsAt) errors.endsAt = 'Selecciona la fecha de vigencia.';
   else if (draft.endsAt < today) errors.endsAt = 'La vigencia no puede quedar en el pasado.';

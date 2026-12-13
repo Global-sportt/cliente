@@ -73,6 +73,27 @@ export const fetchEstablishmentBooking = (
 export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
   request<Booking>(`/me/bookings/${encodeURIComponent(bookingId)}`);
 
+export const myBookingKeys = {
+  list: (query: BookingListQuery = {}) => ['me', 'bookings', 'list', query] as const,
+};
+
+/**
+ * `GET /me/bookings`: solo las reservas del jugador autenticado, paginadas.
+ * Se usa para lanzar una convocatoria desde una reserva propia.
+ */
+export async function fetchMyBookings(
+  query: BookingListQuery = {},
+): Promise<PaginatedBookings> {
+  const raw = await request<unknown>('/me/bookings', {
+    params: {
+      status: query.status,
+      limit: query.limit,
+      cursor: query.cursor,
+    },
+  });
+  return normalizePaginatedBookings(raw);
+}
+
 /** Acepta la respuesta paginada nueva o un array legacy (rollout/rollback de API). */
 export function normalizePaginatedBookings(data: unknown): PaginatedBookings {
   if (Array.isArray(data)) {

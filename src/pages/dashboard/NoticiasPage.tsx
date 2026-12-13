@@ -19,6 +19,8 @@ import {
   StatusPill,
   type ContentFilterCounts,
 } from '../../components/dashboard/content/ContentUi';
+import { useCapabilities } from '../../auth/useCapabilities';
+import { usePermissions } from '../../auth/usePermissions';
 import { useOwnerContent } from '../../dashboard/useOwnerContent';
 import { useVenueContext } from '../../dashboard/useVenueContext';
 import {
@@ -36,6 +38,7 @@ import {
   type NewsCategory,
   type NewsDraft,
   type NewsItem,
+  type NewsScope,
 } from '../../mocks/ownerContent';
 import {
   createNews,
@@ -43,23 +46,37 @@ import {
   updateNews,
 } from '../../mocks/ownerContentStore';
 
-const TITLE_LIMIT = 100;
+const TITLE_LIMIT = 160;
 
-function emptyDraft(): NewsDraft {
+function emptyDraft(scope: NewsScope = 'venue'): NewsDraft {
   return {
     title: '',
     category: '',
     body: '',
     imageUrl: null,
     endsAt: shiftDay(todayKey(), 7),
+    scope,
   };
 }
 
 export function NoticiasPage() {
   const data = useVenueContext();
   const content = useOwnerContent(data.establishmentId);
+  const capabilities = useCapabilities(data.establishmentId);
+  const permissions = usePermissions(data.establishmentId ?? undefined);
   const toast = useToast();
   const today = data.today ?? todayKey();
+
+  const canPublishVenue =
+    capabilities.requireCapability('noticias.crear') &&
+    permissions.requirePermission('news:create', { scope: 'tenant' });
+  // Publicar para todo el portal exige alcance de plataforma, no de sede, y la
+  // misma capacidad del plan que una noticia de sede.
+  const canPublishGeneral =
+    capabilities.requireCapability('noticias.crear') &&
+    permissions.permissions['news:create'] === 'platform';
+  const canPublish = canPublishVenue || canPublishGeneral;
+  const checkingPermissions = capabilities.isLoading || permissions.isLoading;
 
   const [draft, setDraft] = useState<NewsDraft>(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -111,6 +128,7 @@ export function NoticiasPage() {
       body: item.body,
       imageUrl: item.imageUrl,
       endsAt: item.endsAt,
+      scope: item.scope,
     });
     document
       .getElementById('news-form')
@@ -132,6 +150,7 @@ export function NoticiasPage() {
     if (Object.keys(nextErrors).length > 0) return;
 
     const category = draft.category as NewsCategory;
+    const scope: NewsScope = canPublishGeneral ? draft.scope : 'venue';
     if (editingId) {
       updateNews(editingId, {
         title: draft.title.trim(),
@@ -139,6 +158,8 @@ export function NoticiasPage() {
         body: draft.body.trim(),
         imageUrl: draft.imageUrl,
         endsAt: draft.endsAt,
+        scope,
+        establishmentId: scope === 'general' ? null : data.establishmentId,
       });
       toast.success({
         title: 'Noticia actualizada',
@@ -146,7 +167,8 @@ export function NoticiasPage() {
       });
     } else {
       createNews({
-        establishmentId: data.establishmentId,
+        establishmentId: scope === 'general' ? null : data.establishmentId,
+        scope,
         title: draft.title.trim(),
         category,
         body: draft.body.trim(),
@@ -155,7 +177,10 @@ export function NoticiasPage() {
       });
       toast.success({
         title: 'Noticia publicada',
-        message: `Visible para jugadores de ${MOCK_CITY} (demo local).`,
+        message:
+          scope === 'general'
+            ? 'Visible para todo el portal (demo local).'
+            : `Visible para jugadores de ${MOCK_CITY} (demo local).`,
       });
     }
     reset();
@@ -209,8 +234,21 @@ export function NoticiasPage() {
         <p className="dash-empty">No administras una sede activa.</p>
       ) : null}
 
+      {data.establishmentId && !checkingPermissions && !canPublish ? (
+        <p className="dash-empty">
+          Tu plan o tus permisos no permiten publicar noticias en esta sede.
+          Puedes leer el listado, pero no mostramos el formulario porque la API
+          rechazaría la publicación.
+        </p>
+      ) : null}
+
       {data.establishmentId ? (
-        <div className="content-grid">
+        <div
+          className={`content-grid${
+            canPublish && !checkingPermissions ? '' : ' content-grid-single'
+          }`}
+        >
+          {canPublish && !checkingPermissions ? (
           <section
             className="dash-card content-card"
             aria-labelledby="news-form-title"
@@ -221,6 +259,25 @@ export function NoticiasPage() {
             </h3>
 
             <form className="content-form" onSubmit={submit} noValidate>
+
+            {canPublishGeneral ? (
+              <ContentField id="news-scope" label="Alcance" required error={errors.scope}>
+                <select
+                  id="news-scope"
+                  value={draft.scope}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      scope: event.target.value as NewsScope,
+                    }))
+                  }
+                >
+                  <option value="venue">Solo esta sede</option>
+                  <option value="general">Todo el portal</option>
+                </select>
+              </ContentField>
+            ) : null}
+
               <ContentImageField
                 value={draft.imageUrl}
                 onChange={(imageUrl) => setDraft((current) => ({ ...current, imageUrl }))}
@@ -276,7 +333,7 @@ export function NoticiasPage() {
                 <textarea
                   id="news-body"
                   rows={6}
-                  maxLength={2000}
+                  maxLength={5000}
                   value={draft.body}
                   aria-invalid={Boolean(errors.body) || undefined}
                   aria-describedby={errors.body ? 'news-body-error' : undefined}
@@ -315,6 +372,7 @@ export function NoticiasPage() {
               </div>
             </form>
           </section>
+          ) : null}
 
           <section className="dash-card content-card" aria-labelledby="news-list-title">
             <div className="content-list-head">
@@ -462,9 +520,13 @@ export function NoticiasPage() {
                     <p>{selected.body}</p>
                   </div>
                   <p className="content-detail-note">
-                    {contentState(selected.status, selected.endsAt, today) === 'active'
-                      ? `Esta noticia está activa y visible para tus clientes de ${MOCK_CITY}.`
-                      : 'Esta noticia no es visible para los clientes.'}
+                    {selected.demo
+                      ? 'Noticia de demostración: se queda en el panel y no se publica en el portal.'
+                      : contentState(selected.status, selected.endsAt, today) !== 'active'
+                        ? 'Esta noticia no es visible en el portal.'
+                        : selected.scope === 'general'
+                          ? 'Noticia general activa y visible en todo el portal.'
+                          : 'Noticia de la sede activa y visible para sus jugadores.'}
                   </p>
                 </div>
               </div>
