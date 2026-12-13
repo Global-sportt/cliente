@@ -3644,6 +3644,44 @@ h3 {
   color: #6d829b;
 }
 
+/* Franja ocupada: sigue visible para que el rango elegido no desaparezca. */
+.dash-slots button.is-taken {
+  border-style: dashed;
+  border-color: #e2c7c4;
+  background: #fdf7f6;
+  color: #8c6b66;
+  cursor: not-allowed;
+}
+
+/* Resumen de la selección: rango, franjas separadas o cruce del servidor. */
+.dash-range {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1.5px solid #d5e2ef;
+  border-left: 3px solid #082b55;
+  border-radius: 12px;
+  background: #f4f7fb;
+  color: #33475b;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.dash-range.is-split {
+  border-left-color: #b4791f;
+  background: #fdf8ee;
+}
+
+.dash-range.is-conflict {
+  border-color: #e2c7c4;
+  border-left-color: #b42318;
+  background: #fdf7f6;
+  color: #7a2b23;
+}
+
+.dash-range .dash-slots {
+  margin-top: 8px;
+}
+
 .dash-form-error,
 .dash-form-ok {
   position: relative;
