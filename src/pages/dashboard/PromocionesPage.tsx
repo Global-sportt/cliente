@@ -84,6 +84,10 @@ export function PromocionesPage() {
 
   const timeZone = data.timeZone ?? FALLBACK_TIME_ZONE;
   const today = data.today ?? dateInTimeZone(timeZone);
+  // Hasta que la ficha de la sede diga su zona real, `timeZone` es un relleno:
+  // guardar con él desplazaría la vigencia (un día entero en algunos casos), así
+  // que el formulario no guarda mientras la zona sea provisional.
+  const zoneReady = Boolean(data.timeZone);
   const establishmentId = data.establishmentId;
   const canRead = requirePermission('price:read');
   const canManage = requirePermission('price:manage');
@@ -171,9 +175,16 @@ export function PromocionesPage() {
     ]);
   };
 
+  const ZONE_PENDING_MESSAGE =
+    'Esperando la zona horaria de la sede. Vuelve a intentarlo en un momento.';
+
   const save = useMutation({
     mutationFn: async () => {
       if (!establishmentId) throw new Error('No hay una sede activa.');
+      if (!zoneReady) {
+        setFormError(ZONE_PENDING_MESSAGE);
+        throw Object.assign(new Error('zona-provisional'), { handled: true });
+      }
       const current = editingId
         ? promotions.find((item) => item.id === editingId)
         : null;
@@ -246,6 +257,10 @@ export function PromocionesPage() {
   const saveValidity = useMutation({
     mutationFn: (value: string) => {
       if (!selected) throw new Error('No hay una promoción seleccionada.');
+      if (!zoneReady) {
+        setValidityError(ZONE_PENDING_MESSAGE);
+        throw Object.assign(new Error('zona-provisional'), { handled: true });
+      }
       return updatePromotion(establishmentId!, selected.id, {
         endsAt: dayEndIso(value, timeZone),
       });
@@ -260,6 +275,13 @@ export function PromocionesPage() {
       });
     },
     onError: (error: unknown) => {
+      if (
+        error &&
+        typeof error === 'object' &&
+        (error as { handled?: boolean }).handled
+      ) {
+        return;
+      }
       const mapped = promotionFormErrors(error);
       setValidityError(mapped.formError ?? mapped.fields.endsAt ?? null);
     },
@@ -343,6 +365,10 @@ export function PromocionesPage() {
     event.preventDefault();
     if (!canManage) return;
     setFormError(null);
+    if (!zoneReady) {
+      setFormError(ZONE_PENDING_MESSAGE);
+      return;
+    }
     save.mutate();
   };
 
@@ -520,7 +546,7 @@ export function PromocionesPage() {
                   <button
                     type="submit"
                     className="button button-primary"
-                    disabled={save.isPending}
+                    disabled={save.isPending || !zoneReady}
                   >
                     {save.isPending
                       ? 'Guardando…'
@@ -729,7 +755,7 @@ export function PromocionesPage() {
                     type="button"
                     className="button button-primary content-side-btn"
                     onClick={handleSaveValidity}
-                    disabled={pending}
+                    disabled={pending || !zoneReady}
                   >
                     Guardar vigencia
                   </button>

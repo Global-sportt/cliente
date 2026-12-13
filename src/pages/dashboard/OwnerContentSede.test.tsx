@@ -5,7 +5,10 @@ import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const venue = vi.hoisted(() => ({ establishmentId: 'est-1' as string | null }));
+const venue = vi.hoisted(() => ({
+  establishmentId: 'est-1' as string | null,
+  timeZone: 'America/Bogota' as string | null,
+}));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock('../../components/dashboard/VenueSwitch', () => ({
@@ -19,7 +22,7 @@ vi.mock('../../dashboard/useVenueContext', () => ({
     establishmentId: venue.establishmentId,
     pendingEstablishments: false,
     venues: [],
-    timeZone: 'America/Bogota',
+    timeZone: venue.timeZone,
     today: '2026-12-05',
   }),
 }));
@@ -69,6 +72,7 @@ function renderPage(ui: () => ReactElement) {
 
 beforeEach(() => {
   venue.establishmentId = 'est-1';
+  venue.timeZone = 'America/Bogota';
   toast.success.mockReset();
   toast.error.mockReset();
   transport = installTransport((config) => {
@@ -134,5 +138,68 @@ describe('contenido del dueño: borrador por sede', () => {
     expect(
       (screen.getByLabelText(/Porcentaje de descuento/) as HTMLInputElement).value,
     ).toBe('10');
+  });
+});
+
+describe('contenido del dueño: zona horaria de la sede', () => {
+  it('no guarda una promoción mientras la zona horaria de la sede es provisional', async () => {
+    venue.timeZone = null;
+    renderPage(() => <PromocionesPage />);
+    await screen.findByText('Noche de fútbol');
+
+    const name = screen.getByLabelText(/^Nombre/);
+    fireEvent.change(name, { target: { value: 'Promo sin zona' } });
+
+    // El botón queda deshabilitado, pero el formulario puede enviarse con Enter:
+    // el guardia vive en el envío, no solo en el botón.
+    const publish = screen.getByRole('button', {
+      name: 'Publicar promoción',
+    }) as HTMLButtonElement;
+    expect(publish.disabled).toBe(true);
+    fireEvent.submit(name.closest('form')!);
+
+    await waitFor(() =>
+      expect(screen.getByText(/Esperando la zona horaria de la sede/)).toBeTruthy(),
+    );
+    expect(
+      transport.requests.filter(({ method }) => (method ?? '').toLowerCase() === 'post'),
+    ).toEqual([]);
+  });
+
+  it('guarda con la zona real cuando la sede ya la informó', async () => {
+    const posts: Array<{ url?: string; data?: unknown }> = [];
+    transport.restore();
+    transport = installTransport((config) => {
+      const url = config.url ?? '';
+      const method = (config.method ?? 'get').toLowerCase();
+      if (method === 'get' && url.endsWith('/promotions')) {
+        return { status: 200, data: [promotion] };
+      }
+      if (method === 'get' && (url.endsWith('/discount-codes') || url.endsWith('/spaces'))) {
+        return { status: 200, data: [] };
+      }
+      if (method === 'post' && url.endsWith('/promotions')) {
+        posts.push({ url, data: config.data });
+        return { status: 201, data: { ...promotion, id: 'promo-2' } };
+      }
+      return { status: 404, data: {} };
+    });
+
+    renderPage(() => <PromocionesPage />);
+    await screen.findByText('Noche de fútbol');
+
+    fireEvent.change(screen.getByLabelText(/^Nombre/), {
+      target: { value: 'Promo con zona' },
+    });
+    fireEvent.submit(screen.getByLabelText(/^Nombre/).closest('form')!);
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    // La vigencia se ancla al día local de la sede (Bogotá, UTC-05), no a UTC:
+    // el inicio del 5 y el cierre del día 12 se envían ya convertidos.
+    expect(JSON.parse(String(posts[0]?.data))).toMatchObject({
+      name: 'Promo con zona',
+      startsAt: '2026-12-05T05:00:00.000Z',
+      endsAt: '2026-12-13T04:59:59.999Z',
+    });
   });
 });
