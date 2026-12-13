@@ -5,6 +5,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Competition, MyRegistration, Team } from '../api/eventos';
 
+const provider = vi.hoisted(() => ({ openDavipayCheckout: vi.fn() }));
+
+vi.mock('../lib/davipayCheckout', () => ({
+  openDavipayCheckout: provider.openDavipayCheckout,
+}));
+
 const api = vi.hoisted(() => ({
   fetchPlayerCompetition: vi.fn(),
   fetchMyRegistrations: vi.fn(),
@@ -116,13 +122,18 @@ beforeEach(() => {
   api.fetchTeamJoinRequests.mockReset().mockResolvedValue([]);
   api.resolveTeamJoinRequest.mockReset().mockResolvedValue({});
   api.registerIndividual.mockReset().mockResolvedValue(registration);
+  provider.openDavipayCheckout.mockReset().mockResolvedValue(undefined);
   api.startRegistrationCardPayment.mockReset().mockResolvedValue({
     paymentId: 'p1',
     reference: 'ref',
     status: 'pending',
     amountMinor: '50000',
     currency: 'COP',
-    checkout: { sessionId: 'sess-1' },
+    checkout: {
+      sessionId: 'sess-1',
+      checkoutScriptUrl: 'https://checkout.davipay.test/checkout.js',
+      testMode: true,
+    },
   });
 });
 
@@ -177,5 +188,90 @@ describe('EventoJugadorPage', () => {
     })) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(api.registerIndividual).not.toHaveBeenCalled();
+  });
+});
+
+describe('EventoJugadorPage: pago DaviPay con el contrato real', () => {
+  function renderWithPendingPayment() {
+    api.fetchPlayerCompetition.mockResolvedValue({
+      ...base,
+      modality: 'individual',
+      myRegistrationStatus: 'pending_payment',
+    });
+    api.fetchMyRegistrations.mockResolvedValue([registration]);
+    renderPage();
+  }
+
+  it('abre el checkout con sessionId y script, y no confirma en el cliente', async () => {
+    renderWithPendingPayment();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar con tarjeta' }));
+
+    await waitFor(() =>
+      expect(provider.openDavipayCheckout).toHaveBeenCalledWith(
+        expect.objectContaining({
+          checkout: {
+            sessionId: 'sess-1',
+            checkoutScriptUrl: 'https://checkout.davipay.test/checkout.js',
+            testMode: true,
+          },
+        }),
+        'onpage',
+      ),
+    );
+    expect(await screen.findByText('Pago en verificación')).toBeTruthy();
+    expect(screen.queryByText(/inscripción confirmada/i)).toBeNull();
+    expect(
+      (screen.getByText('Pendiente de pago') as HTMLElement).textContent,
+    ).toContain('Pendiente de pago');
+  });
+
+  it('si la pasarela falla muestra el error y permite reintentar', async () => {
+    provider.openDavipayCheckout
+      .mockRejectedValueOnce(new Error('No se pudo cargar el checkout de DaviPay.'))
+      .mockResolvedValueOnce(undefined);
+    renderWithPendingPayment();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar con tarjeta' }));
+    expect(
+      await screen.findByText('No se pudo cargar el checkout de DaviPay.'),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar con tarjeta' }));
+
+    await waitFor(() => expect(provider.openDavipayCheckout).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Pago en verificación')).toBeTruthy();
+    expect(api.startRegistrationCardPayment).toHaveBeenCalledTimes(2);
+  });
+
+  it('un equipo privado envía solicitud en vez de unirse directo', async () => {
+    api.fetchPlayerTeams.mockResolvedValue([{ ...team, visibility: 'private' }]);
+    api.joinTeam.mockResolvedValue({
+      teamId: 'team-1',
+      status: 'pending',
+      requestId: 'req-1',
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Solicitar ingreso' }));
+
+    await waitFor(() => expect(api.joinTeam).toHaveBeenCalledWith('team-1'));
+    expect(await screen.findByText('Solicitud enviada')).toBeTruthy();
+    expect(screen.getByText('El líder del equipo debe aprobar tu ingreso.')).toBeTruthy();
+  });
+
+  it('un fallo del API de pago conserva el estado pendiente y su mensaje', async () => {
+    api.startRegistrationCardPayment.mockRejectedValue(
+      new Error('La pasarela no está configurada.'),
+    );
+    renderWithPendingPayment();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar con tarjeta' }));
+
+    expect(
+      await screen.findByText('La pasarela no está configurada.'),
+    ).toBeTruthy();
+    expect(provider.openDavipayCheckout).not.toHaveBeenCalled();
+    expect(screen.getByText('Pendiente de pago')).toBeTruthy();
   });
 });

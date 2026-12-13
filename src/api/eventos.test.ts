@@ -20,6 +20,7 @@ import {
   fetchStandings,
   fetchTeamJoinRequests,
   joinTeam,
+  normalizeCardPaymentResult,
   payRegistration,
   registerIndividual,
   registerMatchResult,
@@ -292,7 +293,25 @@ describe('eventos API del jugador', () => {
   });
 
   it('inscribe individualmente, inicia el pago y lista mis inscripciones', async () => {
-    transport.setHandler(() => ({ status: 201, data: {} }));
+    transport.setHandler((request) =>
+      request.url?.includes('pago-davipay')
+        ? {
+            status: 201,
+            data: {
+              paymentId: 'p1',
+              reference: 'evt_1',
+              status: 'pending',
+              amountMinor: '50000',
+              currency: 'COP',
+              checkout: {
+                sessionId: 'sess-1',
+                checkoutScriptUrl: 'https://checkout.davipay.test/checkout.js',
+                testMode: true,
+              },
+            },
+          }
+        : { status: 201, data: {} },
+    );
 
     await registerIndividual('comp-1');
     await startRegistrationCardPayment('reg-1');
@@ -354,5 +373,84 @@ describe('eventos API de la sede (lecturas y ediciones)', () => {
       '/establishments/est-1/eventos/competencias/c1/calendario/b%2F1',
     );
     expect(transport.requests[0].method).toBe('patch');
+  });
+});
+
+describe('eventos API: sesión de pago DaviPay', () => {
+  const checkout = {
+    sessionId: 'sess-1',
+    checkoutScriptUrl: 'https://checkout.davipay.test/checkout.js',
+    testMode: true,
+  };
+  const payment = {
+    paymentId: 'p1',
+    reference: 'evt_1',
+    status: 'pending',
+    amountMinor: '50000',
+    currency: 'COP',
+    checkout,
+  };
+
+  it('acepta el contrato real: sessionId + checkoutScriptUrl + testMode', async () => {
+    transport.setHandler(() => ({ status: 201, data: payment }));
+
+    const result = await startRegistrationCardPayment('reg/1');
+
+    expect(transport.requests[0].url).toBe(
+      '/eventos/inscripciones/reg%2F1/pago-davipay',
+    );
+    expect(result).toEqual(payment);
+  });
+
+  function failureOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    throw new Error('Se esperaba un fallo de contrato');
+  }
+
+  it('sin script del proveedor falla en vez de inventar el cobro', () => {
+    expect(
+      failureOf(() =>
+        normalizeCardPaymentResult({ ...payment, checkout: { sessionId: 's' } } as never),
+      ),
+    ).toMatchObject({ status: 502, problem: { code: 'EVENT_CHECKOUT_SESSION_INVALID' } });
+  });
+
+  it('rechaza un script que no es http(s)', () => {
+    expect(
+      failureOf(() =>
+        normalizeCardPaymentResult({
+          ...payment,
+          checkout: { ...checkout, checkoutScriptUrl: 'javascript:alert(1)' },
+        } as never),
+      ),
+    ).toMatchObject({ status: 502, problem: { code: 'EVENT_CHECKOUT_SESSION_INVALID' } });
+  });
+
+  it('exige la referencia y el importe del pago', () => {
+    expect(
+      failureOf(() =>
+        normalizeCardPaymentResult({ ...payment, reference: undefined } as never),
+      ),
+    ).toMatchObject({ status: 502, problem: { code: 'EVENT_CHECKOUT_CONTRACT_INVALID' } });
+    expect(failureOf(() => normalizeCardPaymentResult(null))).toMatchObject({
+      status: 502,
+      problem: { code: 'EVENT_CHECKOUT_CONTRACT_INVALID' },
+    });
+  });
+
+  it('propaga el 409 de una inscripción ya pagada', async () => {
+    transport.setHandler(() => ({
+      status: 409,
+      data: { statusCode: 409, code: 'REGISTRATION_ALREADY_PAID', message: 'Pagada.' },
+    }));
+
+    await expect(startRegistrationCardPayment('r1')).rejects.toMatchObject({
+      status: 409,
+      code: 'REGISTRATION_ALREADY_PAID',
+    });
   });
 });
