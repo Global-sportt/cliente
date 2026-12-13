@@ -3,13 +3,13 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useOwnerDashboard, useOwnerPlan } = vi.hoisted(() => ({
+const { useOwnerDashboard, useFirstAccessChecklist } = vi.hoisted(() => ({
   useOwnerDashboard: vi.fn(),
-  useOwnerPlan: vi.fn(),
+  useFirstAccessChecklist: vi.fn(),
 }));
 
 vi.mock('../../dashboard/useOwnerDashboard', () => ({ useOwnerDashboard }));
-vi.mock('../../dashboard/useOwnerPlan', () => ({ useOwnerPlan }));
+vi.mock('../../dashboard/useFirstAccessChecklist', () => ({ useFirstAccessChecklist }));
 
 import { DashboardPage } from './DashboardPage';
 
@@ -60,14 +60,40 @@ const base = {
   ],
   activityState: 'ready' as const,
   content: {
-    promotionsActive: 3,
-    codesCreated: 5,
     news: [],
-    promotions: [],
   },
+  promotions: {
+    state: 'ready' as const,
+    active: 3,
+    codes: 5,
+    feed: [],
+  },
+  role: { owner: true, staff: false },
   hasVenues: true,
   pending: false,
   error: false,
+};
+
+const checklist = {
+  steps: [
+    {
+      id: 'space' as const,
+      label: 'Crea tu primera cancha',
+      hint: 'Nombre, deporte y duración del turno.',
+      href: '/panel/e1/espacios',
+      done: false,
+      optional: false,
+    },
+  ],
+  done: 0,
+  total: 1,
+  establishmentId: 'e1',
+  queryKey: 'reservas:first-access-dismissed:v1:e1',
+  pending: false,
+  failed: false,
+  dismissed: false,
+  dismiss: vi.fn(),
+  restore: vi.fn(),
 };
 
 describe('DashboardPage', () => {
@@ -76,15 +102,8 @@ describe('DashboardPage', () => {
   beforeEach(() => {
     useOwnerDashboard.mockReset();
     useOwnerDashboard.mockReturnValue(base);
-    useOwnerPlan.mockReset();
-    useOwnerPlan.mockReturnValue({
-      establishmentId: 'e1',
-      plan: { id: 'premium', name: 'Premium' },
-      capabilities: ['plans.promotions'],
-      isLoading: false,
-      error: null,
-      refetch: vi.fn(),
-    });
+    useFirstAccessChecklist.mockReset();
+    useFirstAccessChecklist.mockReturnValue(checklist);
   });
 
   it('pinta los KPI, las sedes y la actividad', () => {
@@ -152,18 +171,28 @@ describe('DashboardPage', () => {
     expect(screen.queryByText('42')).toBeNull();
   });
 
-  it('muestra el aviso de planes solo en el plan Free sin promociones vigentes', () => {
-    useOwnerPlan.mockReturnValue({
-      establishmentId: 'e1',
-      plan: { id: 'free', name: 'Free' },
-      capabilities: [],
-      isLoading: false,
-      error: null,
-      refetch: vi.fn(),
-    });
+  it('toma las promociones del inicio de la API de la sede', () => {
     useOwnerDashboard.mockReturnValue({
       ...base,
-      content: { ...base.content, promotionsActive: 0 },
+      promotions: {
+        state: 'ready' as const,
+        active: 2,
+        codes: 4,
+        feed: [
+          {
+            id: 'p1',
+            name: 'Noche de fútbol',
+            description: 'Dos horas al precio de una.',
+            spaceName: 'Cancha 1',
+            discountPercentage: 20,
+            startsAt: '2026-12-01T05:00:00.000Z',
+            endsAt: '2026-12-31T04:59:59.999Z',
+            createdAt: '2026-12-01T10:00:00.000Z',
+            timeZone: 'America/Bogota',
+            venueName: 'Cancha La Estrella',
+          },
+        ],
+      },
     });
 
     render(
@@ -172,20 +201,22 @@ describe('DashboardPage', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: /Publica promociones/ })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Ver planes' }).getAttribute('href')).toBe(
-      '/panel/planes',
-    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Promociones' }));
+
+    const panel = screen.getByRole('tabpanel', { name: 'Promociones' });
+    expect(within(panel).getByText('Noche de fútbol')).toBeTruthy();
+    expect(within(panel).getByText('Cancha 1')).toBeTruthy();
+    // La vigencia se pinta en el calendario local de la sede, no en UTC.
+    expect(
+      within(panel).getByText(/Vigencia: 01\/12\/2026 - 30\/12\/2026/),
+    ).toBeTruthy();
+    expect(within(panel).queryByText('Aún no hay promociones activas')).toBeNull();
   });
 
-  it('oculta el aviso de planes si hay promociones activas', () => {
-    useOwnerPlan.mockReturnValue({
-      establishmentId: 'e1',
-      plan: { id: 'free', name: 'Free' },
-      capabilities: [],
-      isLoading: false,
-      error: null,
-      refetch: vi.fn(),
+  it('sin datos fiables de descuentos los KPI quedan en guion', () => {
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      promotions: { state: 'error' as const, active: null, codes: null, feed: [] },
     });
 
     render(
@@ -194,6 +225,36 @@ describe('DashboardPage', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.queryByRole('link', { name: 'Ver planes' })).toBeNull();
+    const promotionsKpi = screen.getByText('Promociones activas').closest('.odash-kpi');
+    const codesKpi = screen.getByText('Códigos creados').closest('.odash-kpi');
+    expect(within(promotionsKpi as HTMLElement).getByText('—')).toBeTruthy();
+    expect(within(codesKpi as HTMLElement).getByText('—')).toBeTruthy();
+    expect(screen.queryByText('3')).toBeNull();
+    expect(screen.queryByText('5')).toBeNull();
+  });
+
+  it('muestra el checklist de primer acceso del dueño', () => {
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('Primeros pasos de tu sede')).toBeTruthy();
+    expect(screen.getByText('Crea tu primera cancha')).toBeTruthy();
+    expect(useFirstAccessChecklist).toHaveBeenCalledWith('e1');
+  });
+
+  it('no muestra el checklist al equipo', () => {
+    useOwnerDashboard.mockReturnValue({ ...base, role: { owner: false, staff: true } });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByText('Primeros pasos de tu sede')).toBeNull();
+    expect(useFirstAccessChecklist).toHaveBeenCalledWith('e1');
   });
 });

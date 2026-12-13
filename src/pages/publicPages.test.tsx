@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   resolveBookingForPayment: vi.fn(),
   resolvePublicBookingForPayment: vi.fn(),
   fetchEstablishment: vi.fn(),
+  fetchBookingTransferInstructions: vi.fn(),
 }));
 
 vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: auth.status }) }));
@@ -29,6 +30,14 @@ vi.mock('../api/resolveBooking', async (importOriginal) => {
 vi.mock('../api/establishments', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/establishments')>();
   return { ...actual, fetchEstablishment: api.fetchEstablishment };
+});
+vi.mock('../api/bookingTransferInstructions', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../api/bookingTransferInstructions')>();
+  return {
+    ...actual,
+    fetchBookingTransferInstructions: api.fetchBookingTransferInstructions,
+  };
 });
 
 import { ToastProvider } from '../components/ToastProvider';
@@ -271,6 +280,17 @@ describe('PublicBookingPaymentPage', () => {
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
     api.resolvePublicBookingForPayment.mockReset();
     api.fetchEstablishment.mockReset();
+    api.fetchBookingTransferInstructions.mockReset();
+    api.fetchBookingTransferInstructions.mockResolvedValue({
+      bookingId,
+      publicCode: 'R-1',
+      paymentMethod: 'transfer',
+      status: 'pending_payment',
+      totalMinor: '4500000',
+      currency: 'COP',
+      expiresAt: null,
+      transferKey: 'llave-demo-1234',
+    });
     api.fetchEstablishment.mockResolvedValue({
       id: 'est-1',
       name: 'Sede Norte',
@@ -303,6 +323,44 @@ describe('PublicBookingPaymentPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Pago exitoso' })).toBeTruthy();
     expect(screen.getByText('$ 45.000')).toBeTruthy();
+  });
+
+  it('muestra la llave de transferencia en una reserva pendiente por transferir', async () => {
+    api.resolvePublicBookingForPayment.mockResolvedValue({
+      ...booking,
+      paymentMethod: 'transfer',
+    });
+
+    renderPublic(<PublicBookingPaymentPage />, `/pagar/reserva-publica/${bookingId}`);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Paga por transferencia' }),
+    ).toBeTruthy();
+    expect(screen.getByText('llave-demo-1234')).toBeTruthy();
+    expect(api.fetchBookingTransferInstructions).toHaveBeenCalledWith(bookingId);
+  });
+
+  it('no pide la llave cuando la reserva es con tarjeta', async () => {
+    api.resolvePublicBookingForPayment.mockResolvedValue(booking);
+
+    renderPublic(<PublicBookingPaymentPage />, `/pagar/reserva-publica/${bookingId}`);
+
+    await screen.findByRole('heading', { name: 'Pago de tu reserva' });
+    expect(api.fetchBookingTransferInstructions).not.toHaveBeenCalled();
+  });
+
+  it('no muestra la llave si la transferencia ya se resolvió', async () => {
+    api.resolvePublicBookingForPayment.mockResolvedValue({
+      ...booking,
+      paymentMethod: 'transfer',
+      status: 'confirmed',
+    });
+
+    renderPublic(<PublicBookingPaymentPage />, `/pagar/reserva-publica/${bookingId}`);
+
+    expect(await screen.findByRole('heading', { name: 'Reserva R-1' })).toBeTruthy();
+    expect(api.fetchBookingTransferInstructions).not.toHaveBeenCalled();
+    expect(screen.queryByText('llave-demo-1234')).toBeNull();
   });
 
   it('explica cuando la reserva no tiene pago digital pendiente', async () => {

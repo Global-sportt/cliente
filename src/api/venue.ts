@@ -33,6 +33,10 @@ export interface Booking {
   status: BookingStatus;
   paymentMethod: PaymentMethod;
   totalMinor: string;
+  /** Descuento aplicado por el servidor, si la reserva usó un código. */
+  discountCode?: string | null;
+  discountPercent?: number | null;
+  discountMinor?: string;
   currency: string;
   expiresAt: string | null;
   lastPaymentReminderAt?: string | null;
@@ -47,6 +51,8 @@ export interface CreateTenantBookingInput {
   paymentMethod: PaymentMethod;
   startsAt: string;
   endsAt: string;
+  /** Código de descuento de la sede; el servidor valida y aplica el porcentaje. */
+  discountCode?: string;
 }
 
 export interface ListBookingsQuery {
@@ -210,6 +216,7 @@ export function createTenantBooking(
       paymentMethod: input.paymentMethod,
       startsAt: input.startsAt,
       endsAt: input.endsAt,
+      ...(input.discountCode ? { discountCode: input.discountCode } : {}),
     },
   });
 }

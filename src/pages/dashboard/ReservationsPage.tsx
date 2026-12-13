@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { sendBookingPaymentLinkEmail } from '../../api/bookingPaymentLinkEmail';
 import { ApiError, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
-import { establishmentKeys, fetchSpaceAvailability, type AvailabilitySlot } from '../../api/establishments';
+import { establishmentKeys, fetchSpaceAvailability } from '../../api/establishments';
 import {
   bookingKeys,
   fetchEstablishmentBookings,
@@ -57,6 +57,12 @@ import {
 } from '../../dashboard/playerIdentity';
 import { dateInTimeZone, formatClock } from '../../dashboard/venueTime';
 import {
+  formatDuration,
+  selectSlots,
+  slotsCovering,
+  slotTakenAlternatives,
+} from '../../dashboard/slotRange';
+import {
   canSendPaymentLinkEmail,
   paymentLinkEmailNextAllowedAt,
 } from '../../lib/paymentLinkEmailCooldown';
@@ -74,7 +80,13 @@ export function ReservationsPage() {
   const [playerDraft, setPlayerDraft] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [discountCode, setDiscountCode] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
+  // 409 SLOT_TAKEN: el servidor propone otras franjas y el formulario se
+  // conserva tal cual; el dueño solo ajusta el horario.
+  const [slotConflict, setSlotConflict] = useState<
+    Array<{ startsAt: string; endsAt: string; priceMinor: string }>
+  >([]);
   const [createdCardBookings, setCreatedCardBookings] = useState<Booking[]>([]);
   const [createdCardPlayerEmail, setCreatedCardPlayerEmail] = useState<string | null>(null);
   const [createdCardServerEmail, setCreatedCardServerEmail] = useState(true);
@@ -144,6 +156,8 @@ export function ReservationsPage() {
   });
 
   const freeSlots = (availability.data?.slots ?? []).filter((slot) => slot.available);
+  const slotGrid = availability.data?.slots ?? [];
+  const selection = selectSlots(slotGrid, chosen);
   const timeZone = availability.data?.timezone ?? data.timeZone ?? 'America/Bogota';
 
   // Un aviso de la bandeja enlaza a `/panel/reservas?reserva=<id>`. Se resuelve
@@ -320,7 +334,11 @@ export function ReservationsPage() {
   const customers = data.customers.data ?? [];
 
   const create = useMutation({
-    mutationFn: async (slots: AvailabilitySlot[]) => {
+    mutationFn: async (input: {
+      ranges: Array<{ startsAt: string; endsAt: string }>;
+      discountCode: string;
+    }) => {
+      const { ranges, discountCode: code } = input;
       const playerId =
         resolvePlayer(playerDraft, customerId, customers) ??
         (paymentFlowMockEnabled() ? MOCK_PLAYER_ID : null);
@@ -351,7 +369,7 @@ export function ReservationsPage() {
       }
       const bookings: Booking[] = [];
       const useMock = paymentFlowMockEnabled();
-      for (const slot of slots) {
+      for (const range of ranges) {
         if (useMock) {
           bookings.push(
             mockCreateBooking({
@@ -359,19 +377,24 @@ export function ReservationsPage() {
               spaceId,
               playerId,
               paymentMethod,
-              startsAt: slot.startsAt,
-              endsAt: slot.endsAt,
+              startsAt: range.startsAt,
+              endsAt: range.endsAt,
             }),
           );
         } else {
+          // Una reserva por rango: el servidor suma las franjas cubiertas y
+          // guarda exactamente el inicio y el fin elegidos.
           const booking = await createTenantBooking(
             data.establishmentId,
             {
             spaceId,
             playerId,
             paymentMethod,
-            startsAt: slot.startsAt,
-            endsAt: slot.endsAt,
+            startsAt: range.startsAt,
+            endsAt: range.endsAt,
+            // El código lo valida y consume el servidor dentro de la tx de
+            // esta reserva; por eso solo se envía cuando hay una sola.
+            ...(code ? { discountCode: code } : {}),
           },
           crypto.randomUUID(),
         );
@@ -423,6 +446,9 @@ export function ReservationsPage() {
               : `${result.count} reservas agendadas correctamente.`,
       });
       setChosen([]);
+      // El código queda consumido por el servidor: no se reutiliza en la
+      // siguiente reserva del formulario.
+      setDiscountCode('');
     },
     onSettled: async () => {
       if (!data.establishmentId) return;
@@ -436,6 +462,20 @@ export function ReservationsPage() {
       });
     },
     onError: (error) => {
+      const alternatives = slotTakenAlternatives(error);
+      if (alternatives) {
+        // El cruce lo detecta el servidor: el formulario (cancha, fecha,
+        // jugador, pago, código) sigue intacto y solo se ajusta el horario.
+        setSlotConflict(alternatives);
+        toast.error({
+          title: 'La franja se ocupó',
+          message:
+            alternatives.length > 0
+              ? 'Otra reserva tomó esa franja. Tu formulario sigue igual: elige una alternativa o cambia el horario.'
+              : 'Otra reserva tomó esa franja. Tu formulario sigue igual: cambia el horario.',
+        });
+        return;
+      }
       toast.error({ title: 'No se pudo crear', message: apiMessage(error) });
     },
   });
@@ -567,11 +607,41 @@ export function ReservationsPage() {
       });
       return;
     }
-    let slots = freeSlots.filter((slot) => chosen.includes(slot.startsAt));
-    if (slots.length === 0 && paymentFlowMockEnabled()) {
-      slots = [mockSlot()];
+    // Un tramo consecutivo es UNA reserva con sus bordes; con huecos se
+    // mantiene una reserva por franja.
+    let ranges: Array<{ startsAt: string; endsAt: string }> = [];
+    let bookingsToCreate = 0;
+    if (selection.kind === 'range') {
+      ranges = [
+        { startsAt: selection.range.startsAt, endsAt: selection.range.endsAt },
+      ];
+      bookingsToCreate = 1;
+    } else if (selection.kind === 'separate') {
+      ranges = selection.slots.map((slot) => ({
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+      }));
+      bookingsToCreate = ranges.length;
+    } else if (selection.kind === 'blocked') {
+      toast.error({
+        title: 'Franja no disponible',
+        message: 'La franja elegida ya no está libre. Elige otra para continuar.',
+      });
+      return;
+    } else if (selection.kind === 'mixed-currency') {
+      toast.error({
+        title: 'Monedas distintas',
+        message: 'Las franjas elegidas no comparten moneda. Reserva por separado.',
+      });
+      return;
     }
-    if (slots.length === 0) {
+
+    if (ranges.length === 0 && paymentFlowMockEnabled()) {
+      const mock = mockSlot();
+      ranges = [{ startsAt: mock.startsAt, endsAt: mock.endsAt }];
+      bookingsToCreate = 1;
+    }
+    if (ranges.length === 0) {
       toast.error({ title: 'Error', message: 'Selecciona al menos una franja libre.' });
       return;
     }
@@ -587,7 +657,18 @@ export function ReservationsPage() {
         return;
       }
     }
-    create.mutate(slots);
+    const code = discountCode.trim();
+    // El código se consume una sola vez: solo viaja cuando el envío crea una
+    // reserva (un rango o una franja suelta).
+    if (code && bookingsToCreate > 1) {
+      toast.error({
+        title: 'Un código por reserva',
+        message: 'El código se consume una sola vez: selecciona franjas consecutivas.',
+      });
+      return;
+    }
+    setSlotConflict([]);
+    create.mutate({ ranges, discountCode: code });
   }
 
   return (
@@ -728,36 +809,113 @@ export function ReservationsPage() {
             />
           </label>
           <ReservationPaymentMethods value={paymentMethod} onChange={setPaymentMethod} />
+          <label className="dash-field">
+            Código de descuento (opcional)
+            <input
+              value={discountCode}
+              onChange={(event) => setDiscountCode(event.target.value)}
+              placeholder="VERANO10"
+              autoComplete="off"
+              maxLength={32}
+            />
+            <span className="field-hint">
+              Con un rango o una franja; el servidor valida vigencia y aplica
+              el porcentaje.
+            </span>
+          </label>
           <div className="dash-slots">
             {!courtId || !date ? <p className="dash-empty">Selecciona cancha y fecha para ver franjas.</p> : null}
             {availability.isPending && courtId && date && <p className="dash-empty">Cargando disponibilidad…</p>}
             {availability.isSuccess && freeSlots.length === 0 && (
               <p className="dash-empty">No hay franjas libres ese día.</p>
             )}
-            {freeSlots.map((slot) => {
+            {/* Se pinta la grilla completa: una franja ocupada sigue visible y
+                la selección no desaparece si otra reserva se la lleva. */}
+            {slotGrid.map((slot) => {
               const on = chosen.includes(slot.startsAt);
               return (
                 <button
                   key={slot.startsAt}
                   type="button"
-                  className={on ? 'is-on' : undefined}
+                  className={`${on ? 'is-on' : ''}${slot.available ? '' : ' is-taken'}`.trim() || undefined}
                   aria-pressed={on}
-                  onClick={() =>
+                  aria-disabled={slot.available ? undefined : true}
+                  disabled={!slot.available}
+                  onClick={() => {
+                    setSlotConflict([]);
                     setChosen((current) =>
                       current.includes(slot.startsAt)
                         ? current.filter((item) => item !== slot.startsAt)
                         : [...current, slot.startsAt],
-                    )
-                  }
+                    );
+                  }}
                 >
                   <span>
                     {formatClock(slot.startsAt, timeZone)} – {formatClock(slot.endsAt, timeZone)}
                   </span>
-                  <small>{formatMinor(slot.priceMinor)}</small>
+                  <small>
+                    {slot.available ? 'Libre' : 'Ocupada'} · {formatMinor(slot.priceMinor)}
+                  </small>
                 </button>
               );
             })}
           </div>
+          {selection.kind === 'range' && selection.range.durationMinutes > 0 ? (
+            <p className="dash-range" role="status">
+              <strong>Una sola reserva</strong> ·{' '}
+              {formatClock(selection.range.startsAt, timeZone)} –{' '}
+              {formatClock(selection.range.endsAt, timeZone)} ·{' '}
+              {formatDuration(selection.range.durationMinutes)} ·{' '}
+              {formatMinor(selection.range.priceMinor)}
+            </p>
+          ) : null}
+          {selection.kind === 'separate' ? (
+            <p className="dash-range is-split" role="status">
+              Franjas no consecutivas: se crearán {selection.slots.length} reservas
+              independientes.
+            </p>
+          ) : null}
+          {selection.kind === 'blocked' ? (
+            <p className="field-error" role="alert">
+              Una franja elegida ya no está libre. Elige otra para continuar.
+            </p>
+          ) : null}
+          {slotConflict.length > 0 ? (
+            <div className="dash-range is-conflict" role="alert">
+              <p>
+                Otra reserva tomó esa franja. Tu formulario sigue igual: elige una
+                de estas alternativas o cambia el horario.
+              </p>
+              <div className="dash-slots">
+                {slotConflict.slice(0, 4).map((alternative) => (
+                  <button
+                    key={`${alternative.startsAt}-${alternative.endsAt}`}
+                    type="button"
+                    onClick={() => {
+                      setSlotConflict([]);
+                      setChosen(
+                        slotsCovering(
+                          slotGrid,
+                          alternative.startsAt,
+                          alternative.endsAt,
+                        ).map((item) => item.startsAt),
+                      );
+                    }}
+                  >
+                    <span>
+                      {formatClock(alternative.startsAt, timeZone)} –{' '}
+                      {formatClock(alternative.endsAt, timeZone)}
+                    </span>
+                    <small>
+                      {alternative.priceMinor
+                        ? formatMinor(alternative.priceMinor)
+                        : 'Sugerida'}
+                    </small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <button className="dash-lime" type="button" disabled={create.isPending} onClick={submit}>
             {create.isPending ? 'Creando…' : 'Crear Reserva'}
           </button>

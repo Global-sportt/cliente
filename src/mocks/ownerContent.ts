@@ -67,6 +67,8 @@ export interface PromotionDraft {
   imageUrl: string | null;
   startsAt: string;
   endsAt: string;
+  /** Código de descuento de la sede; vacío = la promoción se guarda sin código. */
+  codeId: string;
 }
 
 export interface PromoCodeDraft {

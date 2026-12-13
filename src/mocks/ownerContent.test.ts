@@ -63,6 +63,7 @@ const promoDraft: PromotionDraft = {
   imageUrl: null,
   startsAt: '2026-12-05',
   endsAt: '2026-12-12',
+  codeId: '',
 };
 
 describe('fechas', () => {
