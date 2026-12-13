@@ -156,6 +156,80 @@ export function hoursSignature(hours: readonly OperatingHour[]): string {
     .join('|');
 }
 
+export interface OperatingHoursPlan {
+  errors: Record<string, string>;
+  hours: OperatingHour[];
+  /** `true` solo si la grilla del borrador difiere de la que ya tenía la cancha. */
+  changed: boolean;
+}
+
+/**
+ * Une la grilla editada con las ventanas que la cancha ya tenía.
+ *
+ * El formulario edita solo la primera ventana de cada día; las demás no se
+ * muestran. Reemplazar la grilla completa con lo visible borraba las ventanas
+ * que el dueño no tocó (por ejemplo, dos turnos el mismo día). Aquí los días
+ * sin cambios conservan todas sus ventanas, y un día editado conserva las
+ * adicionales y solo reemplaza la primera. Apagar un día sí quita sus ventanas.
+ */
+export function planOperatingHours(
+  week: readonly CourtDayDraft[],
+  previous: readonly OperatingHour[],
+): OperatingHoursPlan {
+  const draft = buildOperatingHours(week);
+  const errors = { ...draft.errors };
+  const previousByDay = new Map<number, OperatingHour[]>();
+  for (const hour of previous) {
+    const windows = previousByDay.get(hour.dayOfWeek) ?? [];
+    windows.push(hour);
+    previousByDay.set(hour.dayOfWeek, windows);
+  }
+
+  let changed = false;
+  const hours: OperatingHour[] = [];
+
+  for (const day of week) {
+    const windows = (previousByDay.get(day.dayOfWeek) ?? [])
+      .slice()
+      .sort((left, right) => left.opensAtMinutes - right.opensAtMinutes);
+    previousByDay.delete(day.dayOfWeek);
+    const draftHour =
+      draft.hours.find((hour) => hour.dayOfWeek === day.dayOfWeek) ?? null;
+    const first = windows[0] ?? null;
+    const sameFirst =
+      first === null
+        ? draftHour === null
+        : draftHour !== null &&
+          first.opensAtMinutes === draftHour.opensAtMinutes &&
+          first.closesAtMinutes === draftHour.closesAtMinutes;
+
+    if (sameFirst) {
+      hours.push(...windows);
+      continue;
+    }
+
+    changed = true;
+    // Apagar el día quita sus ventanas; editarlo reemplaza solo la primera.
+    if (!draftHour) continue;
+    hours.push(draftHour, ...windows.slice(1));
+  }
+
+  // Un día que llegara fuera de la grilla visible se conserva intacto.
+  for (const windows of previousByDay.values()) hours.push(...windows);
+
+  hours.sort(
+    (left, right) =>
+      left.dayOfWeek - right.dayOfWeek ||
+      left.opensAtMinutes - right.opensAtMinutes,
+  );
+
+  if (hours.length > MAX_OPERATING_HOURS) {
+    errors.week = `La grilla admite como máximo ${MAX_OPERATING_HOURS} franjas.`;
+  }
+
+  return { errors, hours, changed };
+}
+
 export type CourtImageChoice =
   | { kind: 'default' }
   | { kind: 'custom'; url: string };
