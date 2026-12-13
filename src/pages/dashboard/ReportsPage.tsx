@@ -67,7 +67,7 @@ export function ReportsPage() {
   const [movementsView, setMovementsView] = useState<string | null>(null);
   const [ledgerRequested, setLedgerRequested] = useState(false);
   const month = data.timeZone && data.today && data.bookings.data
-    ? monthSummary(data.bookings.data, data.timeZone, data.today)
+    ? monthSummary(data.bookings.data, data.timeZone, data.today, data.currency)
     : null;
   const series = data.timeZone && data.today && data.bookings.data
     ? chartFromBookings(data.bookings.data, data.timeZone, data.today)

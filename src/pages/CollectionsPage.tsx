@@ -224,8 +224,9 @@ export function CollectionsPage() {
   );
 
   const loyal = useMemo(
-    () => loyalCustomers(report?.bookings ?? [], 10),
-    [report?.bookings],
+    // Solo las reservas de la moneda del informe entran en el acumulado.
+    () => loyalCustomers(report?.bookings ?? [], currency, 10),
+    [report?.bookings, currency],
   );
 
   useEffect(() => {

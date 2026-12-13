@@ -84,6 +84,7 @@ describe('bookingView', () => {
       ],
       'America/Bogota',
       '2026-03-01',
+      'COP',
     );
     expect(summary.reservations).toBe(1);
     expect(summary.income).toBe(5000000n);
@@ -102,6 +103,22 @@ describe('bookingView', () => {
       ],
       'America/Bogota',
       '2026-03-15',
+      'COP',
+    );
+    expect(summary.reservations).toBe(2);
+    expect(summary.income).toBe(5000000n);
+  });
+
+  it('monthSummary no suma en los ingresos una reserva de otra moneda', () => {
+    const summary = monthSummary(
+      [
+        booking,
+        // Cobrada en otra moneda: cuenta como reserva, no como ingreso en COP.
+        { ...booking, id: 'b-usd', totalMinor: '900000', currency: 'USD' },
+      ],
+      'America/Bogota',
+      '2026-03-01',
+      'COP',
     );
     expect(summary.reservations).toBe(2);
     expect(summary.income).toBe(5000000n);
@@ -119,6 +136,7 @@ describe('bookingView', () => {
       ],
       'America/Bogota',
       '2026-03-15',
+      'COP',
     );
     expect(summary.reservations).toBe(0);
     expect(summary.income).toBe(0n);

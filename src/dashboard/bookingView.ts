@@ -116,7 +116,20 @@ export function toBookingView(
   };
 }
 
-export function monthSummary(bookings: Booking[], timeZone: string, today: string) {
+/**
+ * Reservas e ingresos del mes en curso.
+ *
+ * `reservations` cuenta las reservas del mes; `income` solo suma las cobradas
+ * en la moneda de la sede, porque un acumulado con monedas distintas no
+ * significa nada y se rotula con una sola. Una reserva histórica en otra
+ * moneda sigue contando como reserva, no como ingreso de la sede.
+ */
+export function monthSummary(
+  bookings: Booking[],
+  timeZone: string,
+  today: string,
+  currency?: string | null,
+) {
   const prefix = today.slice(0, 7);
   let reservations = 0;
   let income = 0n;
@@ -124,7 +137,9 @@ export function monthSummary(bookings: Booking[], timeZone: string, today: strin
     const day = dateInTimeZone(timeZone, new Date(booking.startsAt));
     if (!day.startsWith(prefix)) continue;
     reservations += 1;
-    if (REVENUE_STATUSES.has(booking.status)) income += BigInt(booking.totalMinor);
+    if (!REVENUE_STATUSES.has(booking.status)) continue;
+    if (currency && booking.currency !== currency) continue;
+    income += BigInt(booking.totalMinor);
   }
   return { reservations, income };
 }

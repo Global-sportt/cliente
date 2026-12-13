@@ -97,7 +97,7 @@ describe('recaudoReport', () => {
       }),
     ];
 
-    const customers = loyalCustomers(rows);
+    const customers = loyalCustomers(rows, 'COP');
 
     expect(customers.map((customer) => customer.customerId)).toEqual(['p1', 'p2']);
     expect(customers[0]!.bookingsCount).toBe(2);
@@ -106,11 +106,34 @@ describe('recaudoReport', () => {
     expect(customers[1]!.email).toBe('b@t');
   });
 
+  it('no suma al acumulado una reserva en otra moneda', () => {
+    const customers = loyalCustomers(
+      [
+        booking({ id: '1', customer: { id: 'p1', displayName: 'Ana', email: 'a@t' }, finalMinor: '100000' }),
+        // Cobrada en dólares: sumarla como pesos daría un total falso.
+        booking({
+          id: '2',
+          customer: { id: 'p1', displayName: 'Ana', email: 'a@t' },
+          finalMinor: '900000',
+          currency: 'USD',
+        }),
+      ],
+      'COP',
+    );
+
+    expect(customers).toHaveLength(1);
+    expect(customers[0]!.bookingsCount).toBe(1);
+    expect(customers[0]!.totalMinor).toBe(100000n);
+  });
+
   it('desempata por valor cuando hay la misma cantidad de reservas', () => {
-    const customers = loyalCustomers([
-      booking({ id: '1', customer: { id: 'p1', displayName: 'Uno', email: '1@t' }, finalMinor: '100' }),
-      booking({ id: '2', customer: { id: 'p2', displayName: 'Dos', email: '2@t' }, finalMinor: '900' }),
-    ]);
+    const customers = loyalCustomers(
+      [
+        booking({ id: '1', customer: { id: 'p1', displayName: 'Uno', email: '1@t' }, finalMinor: '100' }),
+        booking({ id: '2', customer: { id: 'p2', displayName: 'Dos', email: '2@t' }, finalMinor: '900' }),
+      ],
+      'COP',
+    );
 
     expect(customers.map((customer) => customer.customerId)).toEqual(['p2', 'p1']);
   });

@@ -77,15 +77,22 @@ export interface LoyalCustomer {
  * «Clientes fieles» a partir de las reservas del mes: descarta las canceladas,
  * agrupa por cliente y acumula el valor final enviado por la API. Ordena por
  * cantidad, luego por valor, y desempata por id para ser estable.
+ *
+ * El acumulado es dinero de una sola moneda: se suman solo las reservas de la
+ * moneda del informe (`period.currency`), igual que hace la API. Una reserva
+ * histórica en otra moneda sigue en el listado con su propia moneda, pero no
+ * entra en un total que se rotula con la de la sede.
  */
 export function loyalCustomers(
   bookings: readonly MonthlyReportBooking[],
+  currency: string,
   limit = 10,
 ): LoyalCustomer[] {
   const byCustomer = new Map<string, LoyalCustomer>();
 
   for (const booking of bookings) {
     if (booking.status === 'cancelled') continue;
+    if (booking.currency !== currency) continue;
     const amount = minorValue(booking.finalMinor);
     const current = byCustomer.get(booking.customer.id);
 
