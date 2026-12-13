@@ -5,14 +5,23 @@ import { shouldRetry } from '../api/client';
 import { apiMessage } from '../api/establishments';
 import { resolveBookingForPayment } from '../api/resolveBooking';
 import { STATUS_LABEL } from '../dashboard/bookingView';
-import { isCardPaymentSettled } from '../lib/bookingPaymentPoll';
+import {
+  isBookingId,
+  paymentReturnCopy,
+  paymentReturnState,
+  retryPaymentPath,
+} from '../lib/paymentReturn';
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** Destino de retorno tras el checkout (`WEB_APP_URL/reservas/:id` en la API). */
+/**
+ * Destino de retorno tras el checkout (`WEB_APP_URL/reservas/:id` en la API).
+ *
+ * El estado (pagado, pendiente o fallido) sale siempre de la API; el id de la
+ * URL solo se acepta como UUID y los enlaces internos se arman con él, nunca
+ * con parámetros que traiga la pasarela.
+ */
 export function BookingPaymentReturnPage() {
   const { bookingId } = useParams<{ bookingId: string }>();
-  const validId = Boolean(bookingId && UUID_PATTERN.test(bookingId));
+  const validId = isBookingId(bookingId);
 
   const bookingQuery = useQuery({
     queryKey: bookingKeys.detail(bookingId ?? '', null),
@@ -24,17 +33,15 @@ export function BookingPaymentReturnPage() {
   });
 
   const booking = bookingQuery.data;
-  const cardSettled = booking ? isCardPaymentSettled(booking) : false;
-  const pendingCard =
-    booking?.status === 'pending_payment' && booking.paymentMethod === 'card';
+  const state = booking ? paymentReturnState(booking) : null;
+  const copy = state ? paymentReturnCopy(state) : null;
+  const paymentPath = retryPaymentPath(booking?.id ?? bookingId);
 
   return (
     <div className="app-shell">
       <main className="app-main">
         <section className="panel dash-payment-return">
-          <h1>
-            {cardSettled ? 'Pago confirmado' : pendingCard ? 'Estado de tu pago' : 'Estado de tu reserva'}
-          </h1>
+          <h1>{copy?.title ?? 'Estado de tu reserva'}</h1>
 
           {!validId && (
             <p className="dash-form-error">Falta un id de reserva válido en la URL.</p>
@@ -51,39 +58,26 @@ export function BookingPaymentReturnPage() {
             </>
           )}
 
-          {booking && (
+          {booking && copy && (
             <>
-              {cardSettled ? (
-                <p>
-                  La reserva <strong>{booking.publicCode}</strong> está{' '}
-                  <strong>{STATUS_LABEL[booking.status]}</strong>.
-                </p>
-              ) : (
-                <>
-                  <p>
-                    Reserva <strong>{booking.publicCode}</strong> —{' '}
-                    <strong>{STATUS_LABEL[booking.status] ?? booking.status}</strong>.
-                  </p>
-                  {pendingCard && (
-                    <p>
-                      Si el cobro no se completó, la reserva sigue pendiente. Puedes reintentar desde
-                      el panel.
-                    </p>
-                  )}
-                </>
+              <p role={copy.tone === 'warning' ? 'alert' : 'status'}>{copy.message}</p>
+              <p>
+                Reserva <strong>{booking.publicCode}</strong> —{' '}
+                <strong>{STATUS_LABEL[booking.status] ?? booking.status}</strong>.
+              </p>
+
+              {state === 'pending' && paymentPath && (
+                <Link className="button-primary" to={paymentPath}>
+                  Reintentar pago
+                </Link>
+              )}
+
+              {(state === 'paid' || state === 'pending') && paymentPath && (
+                <Link className="header-link" to={paymentPath}>
+                  Gestionar pago
+                </Link>
               )}
             </>
-          )}
-
-          {pendingCard && booking && (
-            <Link className="button-primary" to={`/pagar/reserva/${booking.id}`}>
-              Reintentar pago
-            </Link>
-          )}
-          {booking && (pendingCard || cardSettled) && (
-            <Link className="header-link" to={`/pagar/reserva/${booking.id}`}>
-              Gestionar pago
-            </Link>
           )}
         </section>
       </main>

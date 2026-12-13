@@ -163,11 +163,40 @@ describe('BookingPaymentReturnPage', () => {
 
     renderPublic(<BookingPaymentReturnPage />);
 
-    expect(await screen.findByRole('heading', { name: 'Estado de tu pago' })).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: 'Estamos confirmando tu pago' }),
+    ).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Reintentar pago' }).getAttribute('href')).toBe(
       `/pagar/reserva/${bookingId}`,
     );
-    expect(screen.getByText(/la reserva sigue pendiente/)).toBeTruthy();
+    expect(screen.getByText(/reserva sigue pendiente de pago/)).toBeTruthy();
+  });
+
+  it('declara fallido el pago cuando la reserva venció o se canceló', async () => {
+    api.resolveBookingForPayment.mockResolvedValue({ ...booking, status: 'expired' });
+
+    renderPublic(<BookingPaymentReturnPage />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'El pago no se completó' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(/no se confirmó/);
+    expect(screen.queryByRole('link', { name: 'Reintentar pago' })).toBeNull();
+  });
+
+  it('no muestra estado de pago para una reserva sin cobro con tarjeta', async () => {
+    api.resolveBookingForPayment.mockResolvedValue({
+      ...booking,
+      status: 'confirmed',
+      paymentMethod: 'cash',
+    });
+
+    renderPublic(<BookingPaymentReturnPage />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Estado de tu reserva' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Gestionar pago' })).toBeNull();
   });
 
   it('informa cuando no encuentra la reserva', async () => {
