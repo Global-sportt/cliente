@@ -1,0 +1,209 @@
+/** @vitest-environment jsdom */
+import { afterEach, describe, expect, it } from 'vitest';
+import { ApiError } from './client';
+import {
+  fetchPublicNews,
+  fetchPublicNewsItem,
+  fetchVenueNews,
+  newsErrorMessage,
+  normalizeNewsItem,
+  normalizeNewsPage,
+  publishGeneralNews,
+  publishVenueNews,
+} from './news';
+import { installTransport } from './testTransport';
+
+let transport: ReturnType<typeof installTransport> | undefined;
+
+afterEach(() => {
+  transport?.restore();
+  transport = undefined;
+});
+
+const publicItem = {
+  id: 'news-1',
+  establishmentId: 'est-1',
+  title: 'Torneo de fin de semana',
+  body: 'Inscripciones abiertas.',
+  publishedAt: '2026-12-10T10:00:00.000Z',
+  endsAt: null,
+};
+
+const panelItem = { ...publicItem, authorId: 'user-1' };
+
+function failure(status: number, code: string): ApiError {
+  return new ApiError(status, { status, code, message: 'x' });
+}
+
+describe('noticias: contrato', () => {
+  it('normaliza la noticia pública, que no trae authorId', () => {
+    const item = normalizeNewsItem(publicItem);
+
+    expect(item).toEqual(publicItem);
+    expect(item).not.toHaveProperty('authorId');
+  });
+
+  it('conserva la vigencia y el autor del panel', () => {
+    expect(
+      normalizeNewsItem({
+        ...panelItem,
+        endsAt: '2030-01-05T05:00:00.000Z',
+      }),
+    ).toMatchObject({ authorId: 'user-1', endsAt: '2030-01-05T05:00:00.000Z' });
+
+    expect(normalizeNewsItem({ ...panelItem, endsAt: undefined })?.endsAt).toBeNull();
+  });
+
+  it('descarta filas sin id, título, cuerpo o fecha', () => {
+    expect(normalizeNewsItem(null)).toBeNull();
+    expect(normalizeNewsItem({ ...publicItem, title: undefined })).toBeNull();
+    expect(normalizeNewsItem({ ...publicItem, publishedAt: 7 })).toBeNull();
+  });
+
+  it('acepta la página con cursor y también un array suelto', () => {
+    expect(
+      normalizeNewsPage({
+        items: [publicItem, { id: 'roto' }],
+        nextCursor: 'c-2',
+        hasMore: true,
+      }),
+    ).toEqual({ items: [publicItem], nextCursor: 'c-2', hasMore: true });
+
+    expect(normalizeNewsPage([publicItem])).toEqual({
+      items: [publicItem],
+      nextCursor: null,
+      hasMore: false,
+    });
+  });
+
+  it('rechaza un listado que no es una página', () => {
+    expect(() => normalizeNewsPage({ nope: true })).toThrow(
+      /listado de noticias inválido/,
+    );
+  });
+});
+
+describe('noticias: transporte', () => {
+  it('consulta las noticias de la sede con limit y cursor', async () => {
+    transport = installTransport(() => ({
+      status: 200,
+      data: { items: [panelItem], nextCursor: null, hasMore: false },
+    }));
+
+    const page = await fetchVenueNews('est-1', { limit: 50 });
+
+    expect(page.items).toHaveLength(1);
+    expect(transport.requests[0]?.url).toBe('/establishments/est-1/news');
+    expect(transport.requests[0]?.params).toEqual({ limit: 50, cursor: undefined });
+  });
+
+  it('publica en la sede y devuelve la noticia creada', async () => {
+    transport = installTransport(() => ({
+      status: 201,
+      data: { ...panelItem, title: 'Nueva', body: 'Cuerpo' },
+    }));
+
+    const created = await publishVenueNews('est-1', {
+      title: 'Nueva',
+      body: 'Cuerpo',
+    });
+
+    expect(created.title).toBe('Nueva');
+    expect(transport.requests[0]).toMatchObject({
+      url: '/establishments/est-1/news',
+      method: 'post',
+    });
+    expect(JSON.parse(String(transport.requests[0]?.data))).toEqual({
+      title: 'Nueva',
+      body: 'Cuerpo',
+    });
+  });
+
+  it('publica una noticia general en /news y envía la vigencia', async () => {
+    transport = installTransport(() => ({
+      status: 201,
+      data: { ...panelItem, establishmentId: null },
+    }));
+
+    await publishGeneralNews({
+      title: 'Aviso',
+      body: 'Contenido',
+      endsAt: '2030-01-05T05:00:00.000Z',
+    });
+
+    expect(transport.requests[0]?.url).toBe('/news');
+    expect(JSON.parse(String(transport.requests[0]?.data))).toEqual({
+      title: 'Aviso',
+      body: 'Contenido',
+      endsAt: '2030-01-05T05:00:00.000Z',
+    });
+  });
+
+  it('rechaza una respuesta de alta sin noticia', async () => {
+    transport = installTransport(() => ({ status: 201, data: { id: 'x' } }));
+
+    await expect(
+      publishVenueNews('est-1', { title: 'Nueva', body: 'Cuerpo' }),
+    ).rejects.toThrow(/no devolvió la noticia publicada/);
+  });
+
+  it('consulta el feed público sin token y su detalle', async () => {
+    transport = installTransport((config) => {
+      if (config.url === '/public/news/news-1') {
+        return { status: 200, data: publicItem };
+      }
+      return {
+        status: 200,
+        data: { items: [publicItem], nextCursor: null, hasMore: false },
+      };
+    });
+
+    const page = await fetchPublicNews({ limit: 20 });
+    const item = await fetchPublicNewsItem('news-1');
+
+    expect(page.items[0]?.id).toBe('news-1');
+    expect(item.title).toBe('Torneo de fin de semana');
+    expect(transport.requests[0]?.url).toBe('/public/news');
+    expect(transport.requests[0]?.headers.Authorization).toBeUndefined();
+    expect(transport.requests[1]?.url).toBe('/public/news/news-1');
+  });
+
+  it('propaga el 404 del detalle público', async () => {
+    transport = installTransport(() => ({
+      status: 404,
+      data: { status: 404, code: 'NEWS_NOT_FOUND', message: 'No existe.' },
+    }));
+
+    await expect(fetchPublicNewsItem('news-x')).rejects.toMatchObject({
+      status: 404,
+      code: 'NEWS_NOT_FOUND',
+    });
+  });
+});
+
+describe('noticias: copy de errores', () => {
+  it('no filtra el texto crudo de un 5xx', () => {
+    expect(
+      newsErrorMessage(
+        new ApiError(503, {
+          status: 503,
+          code: 'ERROR',
+          message: 'Internal Server Error',
+        }),
+        'list',
+      ),
+    ).toBe('El servidor no respondió correctamente. Intenta de nuevo en unos minutos.');
+  });
+
+  it('traduce capacidad, sesión y validación', () => {
+    expect(newsErrorMessage(failure(403, 'CAPABILITY_DENIED'), 'publish')).toContain(
+      'no incluye noticias',
+    );
+    expect(newsErrorMessage(failure(401, 'UNAUTHENTICATED'), 'list')).toContain(
+      'sesión expiró',
+    );
+    expect(newsErrorMessage(failure(400, 'VALIDATION_ERROR'), 'publish')).toContain(
+      'vigencia',
+    );
+  });
+});

@@ -19,6 +19,7 @@ import {
   formatDate,
   type ContentState,
 } from '../../mocks/ownerContent';
+import { formatNewsDate } from '../../public/news';
 
 type FeedTab = 'noticias' | 'promociones';
 
@@ -27,8 +28,9 @@ interface FeedItem {
   title: string;
   text: string;
   imageUrl: string | null;
-  category: string;
-  state: ContentState;
+  /** Las noticias del API no traen categoría ni estado: se omiten. */
+  category?: string;
+  state?: ContentState;
   meta: string;
   venue: string;
 }
@@ -56,10 +58,8 @@ export function DashboardPage() {
     id: item.id,
     title: item.title,
     text: item.body,
-    imageUrl: item.imageUrl,
-    category: item.category,
-    state: contentState(item.status, item.endsAt, item.today),
-    meta: `Publicado el ${formatDate(item.createdAt.slice(0, 10))}`,
+    imageUrl: null,
+    meta: `Publicado el ${formatNewsDate(item.publishedAt)}`,
     venue: item.venueName,
   }));
   const promotionFeed: FeedItem[] = dashboard.content.promotions.map((item) => ({
@@ -393,24 +393,28 @@ function FeedPreview({
         {item.imageUrl ? <img src={item.imageUrl} alt="" /> : icon}
       </div>
       <div className="odash-feed-body">
-        <div className="odash-feed-chips">
-          <CategoryChip label={item.category} />
-          <StatusPill
-            tone={
-              item.state === 'active'
-                ? 'ok'
-                : item.state === 'expired'
-                  ? 'expired'
-                  : 'off'
-            }
-          >
-            {item.state === 'active'
-              ? 'Activa'
-              : item.state === 'expired'
-                ? 'Vencida'
-                : 'Inactiva'}
-          </StatusPill>
-        </div>
+        {item.category || item.state ? (
+          <div className="odash-feed-chips">
+            {item.category ? <CategoryChip label={item.category} /> : null}
+            {item.state ? (
+              <StatusPill
+                tone={
+                  item.state === 'active'
+                    ? 'ok'
+                    : item.state === 'expired'
+                      ? 'expired'
+                      : 'off'
+                }
+              >
+                {item.state === 'active'
+                  ? 'Activa'
+                  : item.state === 'expired'
+                    ? 'Vencida'
+                    : 'Inactiva'}
+              </StatusPill>
+            ) : null}
+          </div>
+        ) : null}
         <h3>{item.title}</h3>
         <p>{item.text}</p>
         <small>

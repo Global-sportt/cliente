@@ -1,7 +1,17 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthLayout } from '../components/AuthLayout';
+import { NewsSpotlight } from '../components/public/NewsSpotlight';
+import { toNewsSummary } from '../public/news';
+import { usePublicNews } from '../public/usePublicNews';
 
 export function PresentationPage() {
+  const { items } = usePublicNews();
+  const latest = useMemo(
+    () => items.slice(0, 3).map(toNewsSummary),
+    [items],
+  );
+
   return (
     <AuthLayout>
       <div className="card-heading login-heading presentation-heading">
@@ -24,6 +34,18 @@ export function PresentationPage() {
           Crear usuario
         </Link>
       </div>
+
+      <NewsSpotlight items={latest} limit={3} className="presentation-news" />
+
+      <p className="presentation-links">
+        <Link className="text-link" to="/noticias">
+          Todas las noticias
+        </Link>
+        {' · '}
+        <Link className="text-link" to="/convocatorias">
+          Convocatorias abiertas
+        </Link>
+      </p>
     </AuthLayout>
   );
 }

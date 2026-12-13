@@ -5,8 +5,6 @@ import {
   shiftDay,
   todayKey,
   type ContentStatus,
-  type NewsCategory,
-  type NewsItem,
   type PromoCode,
   type PromoCodeDraft,
   type Promotion,
@@ -15,17 +13,17 @@ import {
 } from './ownerContent';
 
 /**
- * Persistencia local del contenido del dueño.
+ * Persistencia local del contenido del dueño (promociones y códigos).
  *
- * MOCK: no hay endpoints de noticias, promociones ni códigos en la API. Este
- * store existe para validar la UX y las reglas; cuando exista el contrato,
- * cada función se reemplaza por su llamada HTTP y las páginas no cambian.
+ * MOCK: la API todavía no expone promociones ni códigos. Este store existe
+ * para validar la UX y las reglas; cuando exista el contrato, cada función se
+ * reemplaza por su llamada HTTP. Las noticias ya no viven aquí: salen de
+ * `src/api/news.ts` contra `api-cu-planes`.
  */
 
-const STORAGE_KEY = 'globalsport.owner-content.v1';
+const STORAGE_KEY = 'globalsport.owner-content.v2';
 
 interface OwnerContentState {
-  news: NewsItem[];
   promotions: Promotion[];
   codes: PromoCode[];
   seeded: string[];
@@ -37,7 +35,7 @@ let version = 0;
 const listeners = new Set<() => void>();
 
 function emptyState(): OwnerContentState {
-  return { news: [], promotions: [], codes: [], seeded: [] };
+  return { promotions: [], codes: [], seeded: [] };
 }
 
 function storage(): Storage | null {
@@ -57,7 +55,6 @@ function readStorage(): OwnerContentState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<OwnerContentState>;
     return {
-      news: Array.isArray(parsed.news) ? parsed.news : [],
       promotions: Array.isArray(parsed.promotions) ? parsed.promotions : [],
       codes: Array.isArray(parsed.codes) ? parsed.codes : [],
       seeded: Array.isArray(parsed.seeded) ? parsed.seeded : [],
@@ -144,74 +141,6 @@ export function ensureOwnerContent(establishmentId: string): void {
   const base = new Date();
   const at = (minutesAgo: number) =>
     new Date(base.getTime() - minutesAgo * 60_000).toISOString();
-
-  const news: NewsItem[] = [
-    {
-      id: `${establishmentId}:news:1`,
-      establishmentId,
-      title: '¡Nuevas canchas disponibles!',
-      category: 'Promociones',
-      body:
-        'Disfruta de nuestras nuevas canchas con césped de última generación.\n\n¡Reserva ahora y juega como nunca! ⚽',
-      imageUrl: null,
-      endsAt: shiftDay(today, 26),
-      status: 'active',
-      createdAt: at(1),
-      updatedAt: at(1),
-    },
-    {
-      id: `${establishmentId}:news:2`,
-      establishmentId,
-      title: 'Descuento Fin de Semana',
-      category: 'Promociones',
-      body:
-        'Este fin de semana todas las reservas de la tarde tienen descuento especial.\n\nAprovecha antes de que se agoten los cupos.',
-      imageUrl: null,
-      endsAt: shiftDay(today, 4),
-      status: 'active',
-      createdAt: at(120),
-      updatedAt: at(120),
-    },
-    {
-      id: `${establishmentId}:news:3`,
-      establishmentId,
-      title: 'Torneo Deportivo 2026',
-      category: 'Eventos',
-      body:
-        'Inscripciones abiertas para el torneo de fútbol 5. Cupos limitados por categoría.',
-      imageUrl: null,
-      endsAt: shiftDay(today, 10),
-      status: 'active',
-      createdAt: at(180),
-      updatedAt: at(180),
-    },
-    {
-      id: `${establishmentId}:news:4`,
-      establishmentId,
-      title: 'Horario Especial Festivo',
-      category: 'Avisos',
-      body:
-        'El lunes festivo abrimos de 8:00 a. m. a 6:00 p. m. Las reservas de la noche quedan cerradas.',
-      imageUrl: null,
-      endsAt: shiftDay(today, 8),
-      status: 'inactive',
-      createdAt: at(1440),
-      updatedAt: at(1440),
-    },
-    {
-      id: `${establishmentId}:news:5`,
-      establishmentId,
-      title: 'Mantenimiento programado',
-      category: 'Avisos',
-      body:
-        'La cancha 3 estará en mantenimiento el próximo martes. Las reservas existentes se reubicarán sin costo.',
-      imageUrl: null,
-      endsAt: shiftDay(today, 7),
-      status: 'active',
-      createdAt: at(2880),
-      updatedAt: at(2880),
-    },
-  ];
 
   const promotions: Promotion[] = [
     {
@@ -381,7 +310,6 @@ export function ensureOwnerContent(establishmentId: string): void {
 
   commit({
     ...state,
-    news: [...state.news, ...news],
     promotions: [...state.promotions, ...promotions],
     codes: [...state.codes, ...codes],
     seeded: [...state.seeded, establishmentId],
@@ -390,13 +318,6 @@ export function ensureOwnerContent(establishmentId: string): void {
 
 function byNewest<T extends { createdAt: string }>(left: T, right: T): number {
   return right.createdAt.localeCompare(left.createdAt);
-}
-
-export function listNews(establishmentId: string): NewsItem[] {
-  load();
-  return state.news
-    .filter((item) => item.establishmentId === establishmentId)
-    .sort(byNewest);
 }
 
 export function listPromotions(establishmentId: string): Promotion[] {
@@ -411,46 +332,6 @@ export function listPromoCodes(establishmentId: string): PromoCode[] {
   return state.codes
     .filter((item) => item.establishmentId === establishmentId)
     .sort(byNewest);
-}
-
-export interface NewsInput {
-  establishmentId: string;
-  title: string;
-  category: NewsCategory;
-  body: string;
-  imageUrl: string | null;
-  endsAt: string;
-}
-
-export function createNews(input: NewsInput): NewsItem {
-  load();
-  const now = nowIso();
-  const item: NewsItem = {
-    ...input,
-    id: newId('news'),
-    status: 'active',
-    createdAt: now,
-    updatedAt: now,
-  };
-  commit({ ...state, news: [item, ...state.news] });
-  return item;
-}
-
-export function updateNews(
-  id: string,
-  patch: Omit<Partial<NewsInput>, 'establishmentId'> & { status?: ContentStatus },
-): void {
-  load();
-  commit({
-    ...state,
-    news: state.news.map((item) =>
-      item.id === id ? { ...item, ...patch, updatedAt: nowIso() } : item,
-    ),
-  });
-}
-
-export function setNewsStatus(id: string, status: ContentStatus): void {
-  updateNews(id, { status });
 }
 
 export interface PromotionInput {
