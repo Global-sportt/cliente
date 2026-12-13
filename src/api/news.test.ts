@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from './client';
 import {
   fetchGeneralNews,
@@ -12,7 +12,7 @@ import {
   publishGeneralNews,
   publishVenueNews,
 } from './news';
-import { installTransport } from './testTransport';
+import { installTransport, runLateSessionSwitch } from './testTransport';
 
 let transport: ReturnType<typeof installTransport> | undefined;
 
@@ -267,5 +267,30 @@ describe('noticias: feed general y detalle inválido', () => {
     expect(newsErrorMessage(failure(418, 'TEAPOT'), 'publish')).toBe(
       'No pudimos publicar la noticia. Intenta de nuevo.',
     );
+  });
+});
+
+describe('noticias: sesión que inició la publicación', () => {
+  let sessionTransport: ReturnType<typeof installTransport>;
+
+  beforeEach(() => {
+    sessionTransport = installTransport();
+  });
+
+  afterEach(() => {
+    sessionTransport.restore();
+  });
+
+  it('no republica en la sede bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      sessionTransport,
+      () => publishVenueNews('est-1', { title: 'Nueva', body: 'Cuerpo' }),
+      { url: '/establishments/est-1/news', method: 'post' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(
+      urls.filter((url) => url === '/establishments/est-1/news'),
+    ).toHaveLength(1);
   });
 });

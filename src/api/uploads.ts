@@ -1,4 +1,4 @@
-import { request } from './client';
+import { requestForCurrentSession } from './client';
 
 /**
  * Carga de imágenes del panel contra el servicio de gestión.
@@ -73,7 +73,7 @@ export function presignSpaceImage(
   establishmentId: string,
   input: PresignSpaceImageInput,
 ): Promise<UploadTicket> {
-  return request<UploadTicket>(
+  return requestForCurrentSession<UploadTicket>(
     `/establishments/${encodeURIComponent(establishmentId)}/uploads/images`,
     {
       method: 'POST',
@@ -130,7 +130,7 @@ export function presignEstablishmentImage(
   establishmentId: string,
   input: { contentType: SpaceImageType; sizeBytes: number },
 ): Promise<UploadTicket> {
-  return request<UploadTicket>(
+  return requestForCurrentSession<UploadTicket>(
     `/establishments/${encodeURIComponent(establishmentId)}/uploads/images`,
     {
       method: 'POST',

@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, request, requestForCurrentSession } from './client';
 
 /**
  * Noticias de `api-cu-planes`.
@@ -126,7 +126,7 @@ export async function fetchGeneralNews(
   query: NewsListQuery = {},
 ): Promise<NewsPage> {
   return normalizeNewsPage(
-    await request<unknown>('/news', {
+    await requestForCurrentSession<unknown>('/news', {
       params: { limit: query.limit, cursor: query.cursor },
     }),
   );
@@ -138,7 +138,7 @@ export async function fetchVenueNews(
   query: NewsListQuery = {},
 ): Promise<NewsPage> {
   return normalizeNewsPage(
-    await request<unknown>(
+    await requestForCurrentSession<unknown>(
       `/establishments/${encodeURIComponent(establishmentId)}/news`,
       { params: { limit: query.limit, cursor: query.cursor } },
     ),
@@ -148,7 +148,7 @@ export async function fetchVenueNews(
 /** Noticia general publicada por el Maestro (`POST /news`). */
 export async function publishGeneralNews(input: NewsInput): Promise<NewsItem> {
   return toCreated(
-    await request<unknown>('/news', { method: 'POST', data: input }),
+    await requestForCurrentSession<unknown>('/news', { method: 'POST', data: input }),
   );
 }
 
@@ -158,7 +158,7 @@ export async function publishVenueNews(
   input: NewsInput,
 ): Promise<NewsItem> {
   return toCreated(
-    await request<unknown>(
+    await requestForCurrentSession<unknown>(
       `/establishments/${encodeURIComponent(establishmentId)}/news`,
       { method: 'POST', data: input },
     ),

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installTransport } from './testTransport';
+import { installTransport, runLateSessionSwitch } from './testTransport';
 import {
   SPACE_IMAGE_MAX_BYTES,
   presignEstablishmentImage,
@@ -171,5 +171,22 @@ describe('carga de la identidad visual de la sede', () => {
     );
     expect(transport.requests).toHaveLength(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('no firma la portada de la sede bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () =>
+        presignEstablishmentImage('est-1', {
+          contentType: 'image/png',
+          sizeBytes: 1024,
+        }),
+      { url: '/establishments/est-1/uploads/images', method: 'post' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(
+      urls.filter((url) => url === '/establishments/est-1/uploads/images'),
+    ).toHaveLength(1);
   });
 });

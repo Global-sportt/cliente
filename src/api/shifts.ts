@@ -1,4 +1,4 @@
-import { request } from './client';
+import { requestForCurrentSession } from './client';
 
 /**
  * Turnos por sede (`/establishments/:id/shifts`).
@@ -86,14 +86,14 @@ export function fetchShifts(
   from: string,
   to: string,
 ): Promise<Shift[]> {
-  return request<Shift[]>(shiftsPath(establishmentId), { params: { from, to } });
+  return requestForCurrentSession<Shift[]>(shiftsPath(establishmentId), { params: { from, to } });
 }
 
 export function openShift(
   establishmentId: string,
   input: CreateShiftInput,
 ): Promise<Shift> {
-  return request<Shift>(shiftsPath(establishmentId), {
+  return requestForCurrentSession<Shift>(shiftsPath(establishmentId), {
     method: 'POST',
     data: input,
   });
@@ -104,7 +104,7 @@ export function closeShift(
   shiftId: string,
   input: CloseShiftInput = {},
 ): Promise<Shift> {
-  return request<Shift>(
+  return requestForCurrentSession<Shift>(
     `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/close`,
     { method: 'POST', data: input },
   );
@@ -114,7 +114,7 @@ export function reopenShift(
   establishmentId: string,
   shiftId: string,
 ): Promise<Shift> {
-  return request<Shift>(
+  return requestForCurrentSession<Shift>(
     `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/reopen`,
     { method: 'POST' },
   );
@@ -125,7 +125,7 @@ export function reassignShiftResponsible(
   shiftId: string,
   responsibleUserId: string,
 ): Promise<Shift> {
-  return request<Shift>(
+  return requestForCurrentSession<Shift>(
     `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/responsible`,
     { method: 'PATCH', data: { responsibleUserId } },
   );

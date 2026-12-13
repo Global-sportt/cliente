@@ -1,5 +1,6 @@
 import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import { http } from './client';
+import { http, login, logout } from './client';
+import { PREVIEW_USER } from '../auth/routePreview';
 
 export type TransportReply =
   | { status: number; data?: unknown; statusText?: string }
@@ -60,4 +61,54 @@ export function installTransport(handler: TransportHandler = () => ({ status: 20
       http.defaults.adapter = original;
     },
   };
+}
+
+/**
+ * Ejercita un 401 tardío cuyo `refresh` ya pertenece a otra cuenta: la
+ * operación original llega cuando la sesión cambió, así que no puede
+ * entregarse ni reenviarse bajo la sesión nueva.
+ *
+ * Devuelve el error que vio la persona que llamó y las rutas que viajaron.
+ */
+export async function runLateSessionSwitch(
+  transport: ReturnType<typeof installTransport>,
+  call: () => Promise<unknown>,
+  target: { url: string; method?: string },
+): Promise<{ error: unknown; urls: string[] }> {
+  const method = target.method ?? 'get';
+  transport.setHandler((request) => {
+    const url = request.url ?? '';
+    if (url === '/auth/login') {
+      return {
+        status: 200,
+        data: { user: { ...PREVIEW_USER, id: 'first' }, accessToken: 'first' },
+      };
+    }
+    if (url === '/auth/refresh') {
+      return {
+        status: 200,
+        data: { user: { ...PREVIEW_USER, id: 'second' }, accessToken: 'second' },
+      };
+    }
+    if (url === '/auth/logout') return { status: 204 };
+    if (url === target.url && (request.method ?? 'get').toLowerCase() === method) {
+      return {
+        status: 401,
+        data: { code: 'UNAUTHENTICATED', message: 'Sesión vencida.' },
+      };
+    }
+    throw new Error(`Solicitud inesperada: ${request.method} ${url}`);
+  });
+
+  await login('first@example.test', 'password');
+  let error: unknown = null;
+  try {
+    await call();
+  } catch (thrown) {
+    error = thrown;
+  } finally {
+    await logout();
+  }
+
+  return { error, urls: transport.requests.map(({ url }) => url ?? '') };
 }

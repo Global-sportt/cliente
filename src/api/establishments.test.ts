@@ -12,7 +12,7 @@ import {
   updateEstablishment,
   updateSpace,
 } from './establishments';
-import { installTransport, type TransportReply } from './testTransport';
+import { installTransport, runLateSessionSwitch, type TransportReply } from './testTransport';
 import { PREVIEW_USER } from '../auth/routePreview';
 
 describe('accessErrorMessage', () => {
@@ -235,6 +235,17 @@ describe('establishments API client', () => {
     } finally {
       await logout();
     }
+  });
+
+  it('no guarda el PATCH de la sede bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () => updateEstablishment('e1', { primaryColor: '#082b55' }),
+      { url: '/establishments/e1', method: 'patch' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(urls.filter((url) => url === '/establishments/e1')).toHaveLength(1);
   });
 });
 
