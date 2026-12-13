@@ -4,6 +4,7 @@ import { shouldRetry } from '../../../api/client';
 import {
   apiMessage,
   establishmentKeys,
+  fetchEstablishment,
   fetchSpaces,
 } from '../../../api/establishments';
 import {
@@ -89,6 +90,20 @@ export function EventoCalendario({
   const venueSpaces =
     spaces[venues.findIndex((venue) => venue.id === venueId)]?.data ?? [];
 
+  /**
+   * La zona horaria de cada sede: la fecha y las horas del bloque se escriben y
+   * se muestran en el reloj de la sede, no en el del navegador del operador.
+   */
+  const venueDetails = useQueries({
+    queries: venues.map((venue) => ({
+      queryKey: establishmentKeys.detail(venue.id),
+      queryFn: () => fetchEstablishment(venue.id),
+      retry: shouldRetry,
+    })),
+  });
+  const venueTimeZone =
+    venueDetails[venues.findIndex((venue) => venue.id === venueId)]?.data?.timezone ?? null;
+
   useEffect(() => {
     setSpaceId('');
   }, [venueId]);
@@ -129,6 +144,7 @@ export function EventoCalendario({
         date,
         startsAt,
         endsAt,
+        timeZone: venueTimeZone,
       });
       if (!built.input) throw new Error('block-invalid');
       if (editing) {
@@ -186,8 +202,13 @@ export function EventoCalendario({
   });
 
   function startEdit(block: ScheduleBlock) {
-    const start = isoToLocalInput(block.startsAt);
-    const end = isoToLocalInput(block.endsAt);
+    // El formulario trabaja en el reloj de la sede del bloque, aunque el
+    // operador esté en otra zona.
+    const blockTimeZone =
+      venueDetails[venues.findIndex((venue) => venue.id === block.establishment.id)]?.data
+        ?.timezone ?? venueTimeZone;
+    const start = isoToLocalInput(block.startsAt, blockTimeZone);
+    const end = isoToLocalInput(block.endsAt, blockTimeZone);
     setEditing(block);
     setConflict(null);
     setError(null);
@@ -218,13 +239,14 @@ export function EventoCalendario({
       date,
       startsAt,
       endsAt,
+      timeZone: venueTimeZone,
     });
     setErrors(built.errors);
     if (!built.input) return;
     create.mutate();
   }
 
-  const rangeValid = Boolean(blockRange(date, startsAt, endsAt));
+  const rangeValid = Boolean(blockRange(date, startsAt, endsAt, venueTimeZone));
 
   return (
     <div>
@@ -316,7 +338,7 @@ export function EventoCalendario({
           ) : null}
           {conflict ? (
             <div className="alert" role="alert">
-              <p>{conflictMessage(conflict)}</p>
+              <p>{conflictMessage(conflict, venueTimeZone)}</p>
               <p className="content-field-hint">
                 Cambia la hora, la fecha o la cancha; lo que ya escribiste sigue aquí.
               </p>
@@ -377,7 +399,7 @@ export function EventoCalendario({
               {(calendar.data ?? []).map((block) => (
                 <tr key={block.id}>
                   <td>
-                    <strong>{formatBlockRange(block.startsAt, block.endsAt)}</strong>
+                    <strong>{formatBlockRange(block.startsAt, block.endsAt, venueTimeZone)}</strong>
                   </td>
                   <td>{block.establishment.name}</td>
                   <td>{block.space.name}</td>

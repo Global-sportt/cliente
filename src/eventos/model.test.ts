@@ -205,6 +205,17 @@ describe('eventos/model bloques de calendario', () => {
     expect(blockRange('', '10:00', '11:00')).toBeNull();
   });
 
+  it('interpreta la hora del bloque en la zona de la sede', () => {
+    const range = blockRange('2027-03-05', '10:00', '11:30', 'America/Bogota');
+    expect(range).toEqual({
+      startsAt: '2027-03-05T15:00:00.000Z',
+      endsAt: '2027-03-05T16:30:00.000Z',
+    });
+    // Sin zona publicada cae al reloj del navegador, pero nunca acepta basura.
+    expect(blockRange('2027-02-31', '10:00', '11:00', 'America/Bogota')).toBeNull();
+    expect(blockRange('2027-03-05', '24:00', '25:00', 'America/Bogota')).toBeNull();
+  });
+
   it('exige partido, sede, cancha y fecha', () => {
     const { errors, input } = buildBlockInput({
       matchId: '',

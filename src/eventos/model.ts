@@ -8,6 +8,7 @@ import type {
   ScheduleConflict,
   Sport,
 } from '../api/eventos';
+import { zoneOffsetMs } from '../dashboard/venueTime';
 
 /**
  * Reglas de presentación y validación del bloque de eventos.
@@ -212,11 +213,29 @@ export function localInputToIso(value: string): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-/** ISO → valor de `<input type="datetime-local">` en la zona del navegador. */
-export function isoToLocalInput(iso: string | null | undefined): string {
+/** ISO → valor de `<input type="datetime-local">` en la zona indicada. */
+export function isoToLocalInput(iso: string | null | undefined, timeZone?: string | null): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        hourCycle: 'h23',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).formatToParts(date);
+      const value = (type: string): string =>
+        parts.find((part) => part.type === type)?.value ?? '';
+      return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}`;
+    } catch {
+      // Zona inválida: cae a la del navegador en vez de romper el formulario.
+    }
+  }
   const offset = date.getTimezoneOffset() * 60_000;
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }
@@ -430,6 +449,8 @@ export interface BlockFormValues {
   date: string;
   startsAt: string;
   endsAt: string;
+  /** Zona de la sede elegida: fecha y horas se interpretan en ella. */
+  timeZone?: string | null;
 }
 
 export interface BlockFormErrors {
@@ -442,19 +463,56 @@ export interface BlockFormErrors {
 
 /**
  * Fecha + horas del formulario → ISO. `date` es `YYYY-MM-DD` y las horas
- * `HH:MM`, interpretadas en la zona del navegador.
+ * `HH:MM`. Con `timeZone` (la de la sede) se interpretan en esa zona; sin él,
+ * en la del navegador.
  */
 export function blockRange(
   date: string,
   startsAt: string,
   endsAt: string,
+  timeZone?: string | null,
 ): { startsAt: string; endsAt: string } | null {
   if (!date || !startsAt || !endsAt) return null;
-  const start = new Date(`${date}T${startsAt}:00`);
-  const end = new Date(`${date}T${endsAt}:00`);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
-  if (end <= start) return null;
+  const start = wallClockInstant(date, startsAt, timeZone);
+  const end = wallClockInstant(date, endsAt, timeZone);
+  if (!start || !end) return null;
+  if (end.getTime() <= start.getTime()) return null;
   return { startsAt: start.toISOString(), endsAt: end.toISOString() };
+}
+
+/**
+ * `YYYY-MM-DD` + `HH:MM` en la zona de la sede → instante. Sin zona se usa la
+ * del navegador, como antes.
+ */
+function wallClockInstant(
+  date: string,
+  time: string,
+  timeZone?: string | null,
+): Date | null {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(time);
+  if (!dateMatch || !timeMatch) return null;
+  const [year, month, day] = [Number(dateMatch[1]), Number(dateMatch[2]), Number(dateMatch[3])];
+  const [hour, minute] = [Number(timeMatch[1]), Number(timeMatch[2])];
+  if (hour > 23 || minute > 59) return null;
+  const utcAsWallClock = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  const check = new Date(utcAsWallClock);
+  // Rechaza fechas imposibles (2027-02-31) en vez de dejarlas rodar.
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  if (!timeZone) return check;
+  // La zona de la sede: se resta su offset al reloj de pared. Se recalcula una
+  // vez para acertar en los cambios de horario de verano.
+  const offset = zoneOffsetMs(timeZone, check);
+  let instant = utcAsWallClock - offset;
+  const refined = zoneOffsetMs(timeZone, new Date(instant));
+  if (refined !== offset) instant = utcAsWallClock - refined;
+  return new Date(instant);
 }
 
 export function buildBlockInput(values: BlockFormValues): {
@@ -472,7 +530,7 @@ export function buildBlockInput(values: BlockFormValues): {
   if (!values.spaceId) errors.spaceId = 'Elige la cancha.';
   if (!values.date) errors.date = 'Elige la fecha.';
 
-  const range = blockRange(values.date, values.startsAt, values.endsAt);
+  const range = blockRange(values.date, values.startsAt, values.endsAt, values.timeZone);
   if (!range) {
     errors.range = 'El fin del bloque debe ser posterior al inicio.';
   }

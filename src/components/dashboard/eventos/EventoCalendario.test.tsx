@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   updateScheduleBlock: vi.fn(),
   deleteScheduleBlock: vi.fn(),
   fetchSpaces: vi.fn(),
+  fetchEstablishment: vi.fn(),
 }));
 
 vi.mock('../../../api/eventos', async (importOriginal) => {
@@ -31,6 +32,7 @@ vi.mock('../../../api/establishments', async (importOriginal) => {
   return {
     ...actual,
     fetchSpaces: api.fetchSpaces,
+    fetchEstablishment: api.fetchEstablishment,
   };
 });
 
@@ -108,6 +110,9 @@ beforeEach(() => {
   api.fetchSpaces
     .mockReset()
     .mockResolvedValue([{ id: 'space-1', name: 'Cancha 1', status: 'active', sport: 'futbol' }]);
+  api.fetchEstablishment
+    .mockReset()
+    .mockResolvedValue({ id: 'est-1', name: 'Sede Norte', timezone: 'America/Bogota' });
 });
 
 describe('EventoCalendario', () => {
@@ -159,6 +164,12 @@ describe('EventoCalendario', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reservar bloque' }));
 
     await waitFor(() => expect(api.createScheduleBlock).toHaveBeenCalled());
+    // 10:00 en Bogotá son las 15:00Z: el bloque se crea en el reloj de la sede,
+    // sin importar la zona del navegador que ejecuta la prueba.
+    expect(api.createScheduleBlock.mock.calls[0][3]).toMatchObject({
+      startsAt: '2027-03-05T15:00:00.000Z',
+      endsAt: '2027-03-05T16:30:00.000Z',
+    });
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('ya la ocupa otro partido');
     expect(alert.textContent).toContain('EV9');
