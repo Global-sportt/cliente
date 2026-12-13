@@ -231,7 +231,9 @@ export function CourtForm({
       const image = parseImageChoice(input.imageUrl);
       if (image.error) throw new Error(image.error);
       const grid = canSchedule
-        ? planOperatingHours(input.hours, space?.operatingHours ?? [])
+        ? planOperatingHours(input.hours, space?.operatingHours ?? [], {
+            allowEmptyWeek: space !== null,
+          })
         : null;
       if (grid && Object.keys(grid.errors).length > 0) {
         throw new Error('Datos incompletos.');
@@ -323,7 +325,9 @@ export function CourtForm({
     // formulario no muestra) y no se reemplazan al guardar otro campo.
     // Sin schedule:manage la grilla no se toca ni se valida.
     const grid = canSchedule
-      ? planOperatingHours(week, space?.operatingHours ?? [])
+      ? planOperatingHours(week, space?.operatingHours ?? [], {
+          allowEmptyWeek: space !== null,
+        })
       : { errors: {}, hours: [], changed: false };
     const nextErrors: SpaceFormErrors = {
       ...result.errors,

@@ -175,6 +175,7 @@ export interface OperatingHoursPlan {
 export function planOperatingHours(
   week: readonly CourtDayDraft[],
   previous: readonly OperatingHour[],
+  options: { allowEmptyWeek?: boolean } = {},
 ): OperatingHoursPlan {
   const draft = buildOperatingHours(week);
   const errors = { ...draft.errors };
@@ -225,6 +226,17 @@ export function planOperatingHours(
 
   if (hours.length > MAX_OPERATING_HOURS) {
     errors.week = `La grilla admite como máximo ${MAX_OPERATING_HOURS} franjas.`;
+  }
+
+  // Una cancha existente sin horarios debe poder editarse (nombre, precio,
+  // estado) sin obligar al dueño a inventarle una grilla.
+  if (
+    options.allowEmptyWeek &&
+    hours.length === 0 &&
+    previous.length === 0 &&
+    errors.week
+  ) {
+    delete errors.week;
   }
 
   return { errors, hours, changed };

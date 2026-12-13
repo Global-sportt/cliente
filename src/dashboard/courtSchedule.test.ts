@@ -130,6 +130,18 @@ describe('grilla semanal', () => {
     const plan = planOperatingHours(defaultCourtWeek(), [hour(7 as number, 480, 720)]);
     expect(plan.hours).toContainEqual(hour(7, 480, 720));
   });
+
+  it('deja editar una cancha existente que no tiene horarios', () => {
+    const emptyWeek = weekFromHours([]);
+    expect(planOperatingHours(emptyWeek, []).errors.week).toContain(
+      'Activa al menos un día',
+    );
+    // Editando una cancha que ya venía sin grilla, el resto de campos se puede
+    // guardar sin inventarle horarios.
+    expect(
+      planOperatingHours(emptyWeek, [], { allowEmptyWeek: true }),
+    ).toMatchObject({ errors: {}, hours: [], changed: false });
+  });
 });
 
 describe('foto de la cancha', () => {
