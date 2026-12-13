@@ -3,9 +3,13 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useOwnerDashboard } = vi.hoisted(() => ({ useOwnerDashboard: vi.fn() }));
+const { useOwnerDashboard, useOwnerPlan } = vi.hoisted(() => ({
+  useOwnerDashboard: vi.fn(),
+  useOwnerPlan: vi.fn(),
+}));
 
 vi.mock('../../dashboard/useOwnerDashboard', () => ({ useOwnerDashboard }));
+vi.mock('../../dashboard/useOwnerPlan', () => ({ useOwnerPlan }));
 
 import { DashboardPage } from './DashboardPage';
 
@@ -72,6 +76,15 @@ describe('DashboardPage', () => {
   beforeEach(() => {
     useOwnerDashboard.mockReset();
     useOwnerDashboard.mockReturnValue(base);
+    useOwnerPlan.mockReset();
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'premium', name: 'Premium' },
+      capabilities: ['plans.promotions'],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
   });
 
   it('pinta los KPI, las sedes y la actividad', () => {
@@ -137,5 +150,50 @@ describe('DashboardPage', () => {
       screen.getByText('No pudimos cargar la actividad de todas tus sedes.'),
     ).toBeTruthy();
     expect(screen.queryByText('42')).toBeNull();
+  });
+
+  it('muestra el aviso de planes solo en el plan Free sin promociones vigentes', () => {
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'free', name: 'Free' },
+      capabilities: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    useOwnerDashboard.mockReturnValue({
+      ...base,
+      content: { ...base.content, promotionsActive: 0 },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: /Publica promociones/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Ver planes' }).getAttribute('href')).toBe(
+      '/panel/planes',
+    );
+  });
+
+  it('oculta el aviso de planes si hay promociones activas', () => {
+    useOwnerPlan.mockReturnValue({
+      establishmentId: 'e1',
+      plan: { id: 'free', name: 'Free' },
+      capabilities: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('link', { name: 'Ver planes' })).toBeNull();
   });
 });

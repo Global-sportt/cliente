@@ -100,6 +100,12 @@ const PANEL_SECTION_DEFS = [
     permission: 'report:read',
   },
   {
+    path: '/panel/planes',
+    label: 'Mi plan',
+    icon: 'plan',
+    permission: 'establishment:read',
+  },
+  {
     path: '/panel/configuracion',
     label: 'Configuración',
     icon: 'settings',

@@ -293,6 +293,16 @@ function NavIcon({ name }: { name: string }) {
       </svg>
     );
   }
+  if (name === 'plan') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="5.5" width="18" height="13" rx="2.5" />
+        <path d="M3 10h18" />
+        <path d="M7 15h4" />
+        <circle cx="16.5" cy="15" r="1.4" />
+      </svg>
+    );
+  }
   if (name === 'settings') {
     return (
       <svg {...common}>
