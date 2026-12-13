@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, shouldRetry } from '../../api/client';
+import { ApiError, currentSessionVersion, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import {
   confirmPlanUpgrade,
@@ -13,7 +13,7 @@ import {
   type PlanOffer,
   type UpgradeQuote,
 } from '../../api/subscriptions';
-import { openDavipayCheckout, type DavipaySession } from '../../lib/davipayCheckout';
+import { openDavipayCheckout } from '../../lib/davipayCheckout';
 import { PlanComparison } from '../../components/plans/PlanComparison';
 import { SubscriptionCheckoutDialog } from '../../components/plans/SubscriptionCheckoutDialog';
 import { useOwnerPlan } from '../../dashboard/useOwnerPlan';
@@ -113,11 +113,19 @@ export function PlansPage() {
 
   const confirmUpgrade = useMutation({
     mutationFn: async (created: UpgradeQuote) => {
+      // La identidad se captura al empezar: si la sesión cambia mientras la API
+      // confirma la cotización o el SDK carga, no se abre un checkout a nombre
+      // de nadie y no se anuncia un cierre que no ocurrió.
+      const identity = currentSessionVersion();
       const session = await confirmPlanUpgrade(establishmentId!, created.id);
-      await openDavipayCheckout(session);
-      return session;
+      if (currentSessionVersion() !== identity) return false;
+      const opened = await openDavipayCheckout(session, 'onpage', {
+        identity: () => currentSessionVersion() === identity,
+      });
+      return opened !== false;
     },
-    onSuccess: () => {
+    onSuccess: (opened) => {
+      if (!opened) return;
       setQuote(null);
       // El checkout resuelve también cuando el usuario solo lo cierra: aquí no
       // se anuncia un cobro, se deja el ascenso en verificación y se consulta
@@ -146,11 +154,16 @@ export function PlansPage() {
 
   const pendingPayment = useMutation({
     mutationFn: async () => {
+      const identity = currentSessionVersion();
       const session = await startPendingPayment(establishmentId!);
-      await openDavipayCheckout(session);
-      return session;
+      if (currentSessionVersion() !== identity) return false;
+      const opened = await openDavipayCheckout(session, 'onpage', {
+        identity: () => currentSessionVersion() === identity,
+      });
+      return opened !== false;
     },
-    onSuccess: () => {
+    onSuccess: (opened) => {
+      if (!opened) return;
       // Misma regla: cerrar el checkout no confirma el pago del período.
       setProviderNote(
         'Cerraste el checkout de DaviPay. El pago del período pendiente queda en verificación: el plan se aplica cuando el proveedor confirma el cobro. Verifica el estado en unos segundos.',
@@ -533,9 +546,9 @@ export function PlansPage() {
             );
             refreshSubscription();
           }}
-          openCheckout={async (session: DavipaySession) => {
-            await openDavipayCheckout(session);
-          }}
+          openCheckout={(session, options) =>
+            openDavipayCheckout(session, 'onpage', options)
+          }
         />
       )}
     </section>
