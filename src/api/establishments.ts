@@ -31,11 +31,21 @@ export interface EstablishmentDetail {
   transferKey?: string | null;
   paymentReminderMessageTemplate?: string | null;
   notifyOwnerOnBooking?: boolean;
+  /** Branding de la ficha pública; `null` deja la marca por defecto. */
+  logoUrl?: string | null;
+  bannerUrl?: string | null;
+  primaryColor?: string | null;
+  secondaryColor?: string | null;
   createdAt: string;
 }
 
 export type EstablishmentPatch = {
   paymentReminderMessageTemplate?: string | null;
+  /** Identidad visual: solo URLs del almacenamiento firmado o `null`. */
+  logoUrl?: string | null;
+  bannerUrl?: string | null;
+  primaryColor?: string | null;
+  secondaryColor?: string | null;
 };
 
 export interface OperatingHour {

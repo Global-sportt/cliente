@@ -102,6 +102,25 @@ describe('establishments API client', () => {
     expect(request.data).toBe('{"name":"Nueva"}');
   });
 
+  it('updateEstablishment envía logo, banner y colores del branding', async () => {
+    await updateEstablishment('e1', {
+      logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+      bannerUrl: null,
+      primaryColor: '#082b55',
+      secondaryColor: '#08c',
+    });
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/e1');
+    expect(request.method).toBe('patch');
+    expect(JSON.parse(request.data as string)).toEqual({
+      logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+      bannerUrl: null,
+      primaryColor: '#082b55',
+      secondaryColor: '#08c',
+    });
+  });
+
   it('updateEstablishment envía el CSRF de la cookie y normaliza errores', async () => {
     document.cookie = 'reservas_csrf=csrf-update';
     await updateEstablishment('e1', { paymentReminderMessageTemplate: 'Hola {{codigo}}' });
