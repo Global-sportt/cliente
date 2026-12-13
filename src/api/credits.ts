@@ -1,4 +1,4 @@
-import { request } from './client';
+import { ApiError, request } from './client';
 import {
   creditsMockEnabled,
   mockCreateCredit,
@@ -6,8 +6,11 @@ import {
   mockFetchCredits,
   mockFetchCustomerProfile,
   mockRegisterCreditPayment,
-  mockUpdateCustomerPhoto,
 } from '../mocks/creditsMock';
+
+// Cada llamada consulta `import.meta.env.DEV` en línea antes de tocar el mock:
+// Vite pliega la condición en el build de producción, borra la rama y deja el
+// código de demostración fuera del bundle.
 
 /**
  * Contrato del módulo de créditos de clientes.
@@ -339,14 +342,14 @@ export function fetchCredits(
   establishmentId: string,
   query: CreditListQuery = {},
 ): Promise<CreditListPage> {
-  if (creditsMockEnabled()) return mockFetchCredits(establishmentId, query);
+  if (import.meta.env.DEV && creditsMockEnabled()) return mockFetchCredits(establishmentId, query);
   return request<ApiCreditListDto>(tenantPath(establishmentId, '/credits'), {
     params: creditParams(query),
   }).then(mapApiCreditPage);
 }
 
 export function fetchCredit(establishmentId: string, creditId: string): Promise<Credit> {
-  if (creditsMockEnabled()) return mockFetchCredit(establishmentId, creditId);
+  if (import.meta.env.DEV && creditsMockEnabled()) return mockFetchCredit(establishmentId, creditId);
   return request<ApiCreditDto>(
     tenantPath(establishmentId, `/credits/${encodeURIComponent(creditId)}`),
   ).then(mapApiCredit);
@@ -361,7 +364,7 @@ export function createCreditFromBooking(
   bookingId: string,
   idempotencyKey: string,
 ): Promise<Credit> {
-  if (creditsMockEnabled()) return mockCreateCredit(establishmentId, bookingId);
+  if (import.meta.env.DEV && creditsMockEnabled()) return mockCreateCredit(establishmentId, bookingId);
   return request<ApiCreditDto>(tenantPath(establishmentId, '/credits'), {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
@@ -375,7 +378,7 @@ export function registerCreditPayment(
   input: RegisterCreditPaymentInput,
   idempotencyKey: string,
 ): Promise<Credit> {
-  if (creditsMockEnabled()) {
+  if (import.meta.env.DEV && creditsMockEnabled()) {
     return mockRegisterCreditPayment(establishmentId, creditId, input);
   }
   return request<ApiCreditDto>(
@@ -407,34 +410,30 @@ export function fetchCreditsExport(
   });
 }
 
-export function fetchCustomerProfile(
-  establishmentId: string,
-  customerId: string,
-): Promise<CustomerProfile> {
-  if (creditsMockEnabled()) return mockFetchCustomerProfile(establishmentId, customerId);
-  return request<ApiCustomerDto>(
-    tenantPath(establishmentId, `/customers/${encodeURIComponent(customerId)}`),
-  ).then((dto) => mapApiCustomer(dto, customerId));
-}
-
 /**
- * Guarda la foto en la ficha del cliente. La API la persiste y devuelve la
- * ficha actualizada con la URL definitiva; la vista nunca guarda blobs locales
- * como si fueran la fuente de verdad.
+ * Ficha del cliente deudor, tomada del listado de clientes de la sede
+ * (`GET /establishments/:id/customers`): la API no expone un detalle por id.
+ * La sede sólo consulta nombre, contacto y foto (`avatarUrl`); ni la foto ni la
+ * edad las edita el operador, las administra el propio cliente en su perfil.
  */
-export function updateCustomerPhoto(
+export async function fetchCustomerProfile(
   establishmentId: string,
   customerId: string,
-  photoDataUrl: string,
 ): Promise<CustomerProfile> {
-  if (creditsMockEnabled()) {
-    return mockUpdateCustomerPhoto(establishmentId, customerId, photoDataUrl);
+  if (import.meta.env.DEV && creditsMockEnabled()) return mockFetchCustomerProfile(establishmentId, customerId);
+  const customers = await request<ApiCustomerDto[]>(
+    tenantPath(establishmentId, '/customers'),
+    { params: { limit: 100 } },
+  );
+  const dto = (Array.isArray(customers) ? customers : []).find(
+    (item) => (item.id ?? item.userId) === customerId,
+  );
+  if (!dto) {
+    throw new ApiError(404, {
+      status: 404,
+      code: 'CUSTOMER_NOT_FOUND',
+      message: 'El cliente no aparece en la ficha de esta sede.',
+    });
   }
-  return request<ApiCustomerDto>(
-    tenantPath(establishmentId, `/customers/${encodeURIComponent(customerId)}/photo`),
-    {
-      method: 'PUT',
-      data: { photoDataUrl },
-    },
-  ).then((dto) => mapApiCustomer(dto, customerId));
+  return mapApiCustomer(dto, customerId);
 }

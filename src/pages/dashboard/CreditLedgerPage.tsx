@@ -452,7 +452,6 @@ export function CreditLedgerPage() {
             profileLoading={profile.isPending && Boolean(customerId)}
             profileError={profile.error}
             canManage={canManage}
-            canEditPhoto={canManage}
             onRetryProfile={() => void profile.refetch()}
             onClose={() => setSelectedId(null)}
           />

@@ -48,7 +48,6 @@ export function CustomerDetailPanel({
   profileLoading,
   profileError,
   canManage,
-  canEditPhoto,
   onRetryProfile,
   onClose,
 }: {
@@ -59,7 +58,6 @@ export function CustomerDetailPanel({
   profileLoading: boolean;
   profileError: unknown;
   canManage: boolean;
-  canEditPhoto: boolean;
   onRetryProfile: () => void;
   onClose: () => void;
 }) {
@@ -174,14 +172,11 @@ export function CustomerDetailPanel({
 
       <div className="credit-detail-grid">
         <CustomerProfileCard
-          establishmentId={establishmentId}
-          customerId={credit.customerId}
           fallbackNationalId={credit.debtorNationalId}
           fallbackName={credit.customerName}
           profile={profile}
           loading={profileLoading}
           error={profileError}
-          canEditPhoto={canEditPhoto}
           timeZone={timeZone}
           onRetry={onRetryProfile}
         />

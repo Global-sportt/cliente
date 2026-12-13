@@ -419,20 +419,7 @@ export async function mockFetchCustomerProfile(
   return clone(customer);
 }
 
-export async function mockUpdateCustomerPhoto(
-  establishmentId: string,
-  customerId: string,
-  photoDataUrl: string,
-): Promise<CustomerProfile> {
-  const state = load(establishmentId);
-  const customer = state.customers.find((item) => item.id === customerId);
-  if (!customer) throw fail('CUSTOMER_NOT_FOUND', 'El cliente no existe en esta sede.');
-  customer.photoUrl = photoDataUrl;
-  save(establishmentId, state);
-  return clone(customer);
-}
-
-/** Solo para pruebas: descarta la semilla y la foto guardada. */
+/** Solo para pruebas: descarta la semilla y los abonos guardados. */
 export function resetCreditsMock(): void {
   memory.clear();
   if (typeof localStorage === 'undefined') return;

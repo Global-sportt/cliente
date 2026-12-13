@@ -11,7 +11,6 @@ const api = vi.hoisted(() => ({
   fetchCreditsExport: vi.fn(),
   fetchCustomerProfile: vi.fn(),
   registerCreditPayment: vi.fn(),
-  updateCustomerPhoto: vi.fn(),
   saveBlob: vi.fn(),
   permissions: { read: true, manage: true },
 }));
@@ -25,7 +24,6 @@ vi.mock('../../api/credits', async (importOriginal) => {
     fetchCreditsExport: api.fetchCreditsExport,
     fetchCustomerProfile: api.fetchCustomerProfile,
     registerCreditPayment: api.registerCreditPayment,
-    updateCustomerPhoto: api.updateCustomerPhoto,
   };
 });
 
@@ -362,9 +360,11 @@ describe('CreditLedgerPage', () => {
     expect((await within(carlosCard).findAllByText('Sin registrar')).length).toBeGreaterThan(0);
   });
 
-  it('guarda la foto del cliente y la deja visible en la ficha', async () => {
-    const updated = { ...profiles['cus-ana'], photoUrl: 'https://cdn.example.test/ana.jpg' };
-    api.updateCustomerPhoto.mockResolvedValue(updated);
+  it('muestra la foto del listado y no permite editarla desde la sede', async () => {
+    api.fetchCustomerProfile.mockResolvedValueOnce({
+      ...profiles['cus-ana'],
+      photoUrl: 'https://cdn.example.test/ana.jpg',
+    });
 
     renderPage();
     await screen.findByText('Ana Pérez');
@@ -373,18 +373,15 @@ describe('CreditLedgerPage', () => {
     );
     await screen.findByRole('heading', { name: 'Ficha del cliente' });
 
-    const file = new File(['png'], 'ana.png', { type: 'image/png' });
-    fireEvent.change(screen.getByLabelText('Seleccionar foto del cliente'), {
-      target: { files: [file] },
-    });
-
-    await waitFor(() => expect(api.updateCustomerPhoto).toHaveBeenCalledTimes(1));
-    expect(api.updateCustomerPhoto.mock.calls[0][0]).toBe('est-1');
-    expect(api.updateCustomerPhoto.mock.calls[0][1]).toBe('cus-ana');
-    expect(api.updateCustomerPhoto.mock.calls[0][2]).toMatch(/^data:image\/png;base64,/);
     expect(
       (await screen.findByAltText('Foto de Ana Pérez')).getAttribute('src'),
     ).toBe('https://cdn.example.test/ana.jpg');
+    // La foto (mtuf) y la edad las edita el cliente en su perfil, no el operador.
+    expect(screen.queryByLabelText('Seleccionar foto del cliente')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Subir foto|Reemplazar foto/ })).toBeNull();
+    expect(
+      screen.getByText(/La foto y los datos personales los administra el cliente/),
+    ).toBeTruthy();
   });
 
   it('sin credit:read no consulta la cartera', async () => {

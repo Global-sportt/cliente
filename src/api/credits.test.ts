@@ -6,7 +6,6 @@ import {
   fetchCustomerProfile,
   mapApiCredit,
   registerCreditPayment,
-  updateCustomerPhoto,
 } from './credits';
 import type { ApiCreditDto } from './credits';
 import { installTransport } from './testTransport';
@@ -172,41 +171,56 @@ describe('créditos API', () => {
     expect(request.data).toBe('{"bookingId":"bk-1"}');
   });
 
-  it('normaliza la ficha del cliente con avatar y fecha sin hora', async () => {
+  it('lee la ficha del cliente del listado real de la sede y usa avatarUrl', async () => {
     transport.setHandler(() => ({
       status: 200,
-      data: {
-        id: 'cus-1',
-        displayName: 'Ana Pérez',
-        email: 'ana@example.test',
-        phone: null,
-        nationalId: '1020304050',
-        birthDate: '1990-04-18T00:00:00.000Z',
-        avatarUrl: 'https://cdn.example.test/ana.jpg',
-      },
+      data: [
+        {
+          id: 'cus-0',
+          displayName: 'Otro cliente',
+          email: 'otro@example.test',
+          phone: null,
+          avatarUrl: null,
+          bookingsCount: 1,
+          lastBookingAt: '2026-12-01T12:00:00.000Z',
+        },
+        {
+          id: 'cus-1',
+          displayName: 'Ana Pérez',
+          email: 'ana@example.test',
+          phone: '+57 300 111 2233',
+          avatarUrl: 'https://cdn.example.test/ana.jpg',
+          bookingsCount: 3,
+          lastBookingAt: '2026-12-05T12:00:00.000Z',
+        },
+      ],
     }));
 
     const profile = await fetchCustomerProfile('est-1', 'cus-1');
+
+    const request = transport.requests.at(-1)!;
+    // Único endpoint real: el listado de clientes de la sede, no un detalle inventado.
+    expect(request.method).toBe('get');
+    expect(request.url).toBe('/establishments/est-1/customers');
+    expect(request.params).toMatchObject({ limit: 100 });
     expect(profile).toMatchObject({
-      birthDate: '1990-04-18',
+      id: 'cus-1',
+      displayName: 'Ana Pérez',
+      email: 'ana@example.test',
+      phone: '+57 300 111 2233',
       photoUrl: 'https://cdn.example.test/ana.jpg',
+      // La sede no recibe ni edita la edad: el listado no trae fecha de nacimiento.
+      birthDate: null,
     });
   });
 
-  it('persiste la foto en la ficha y devuelve la URL definitiva', async () => {
-    transport.setHandler(() => ({
-      status: 200,
-      data: { id: 'cus-1', displayName: 'Ana', email: '', birthDate: null, avatarUrl: 'https://cdn/x.jpg' },
-    }));
+  it('responde 404 si el deudor no aparece en el listado de la sede', async () => {
+    transport.setHandler(() => ({ status: 200, data: [] }));
 
-    const profile = await updateCustomerPhoto('est-1', 'cus-1', 'data:image/png;base64,AAA');
-
-    const request = transport.requests.at(-1)!;
-    expect(request.method).toBe('put');
-    // La foto es del cliente deudor: nunca del perfil del operador.
-    expect(request.url).toBe('/establishments/est-1/customers/cus-1/photo');
-    expect(request.url).not.toContain('/users/me');
-    expect(profile.photoUrl).toBe('https://cdn/x.jpg');
+    await expect(fetchCustomerProfile('est-1', 'cus-x')).rejects.toMatchObject({
+      status: 404,
+      code: 'CUSTOMER_NOT_FOUND',
+    });
   });
 
   it('propaga el 403 de la API al pedir la cartera', async () => {
