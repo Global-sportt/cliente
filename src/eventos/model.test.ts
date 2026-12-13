@@ -235,22 +235,32 @@ describe('eventos/model bloques de calendario', () => {
     expect(input?.spaceId).toBe('space-9');
   });
 
-  it('explica el conflicto sin perder datos', () => {
-    const message = conflictMessage({
-      spaceId: 'space-9',
-      startsAt: '2027-03-05T10:00:00.000Z',
-      endsAt: '2027-03-05T11:00:00.000Z',
-      occupiedBy: 'match',
-      occupyingBookingId: 'bk-1',
-      occupyingMatchId: 'match-2',
-      occupyingStartsAt: '2027-03-05T10:00:00.000Z',
-      occupyingEndsAt: '2027-03-05T11:30:00.000Z',
-      occupyingPublicCode: 'EV123',
-    });
+  it('explica el conflicto sin perder datos, en la zona de la sede', () => {
+    const message = conflictMessage(
+      {
+        spaceId: 'space-9',
+        startsAt: '2027-03-05T10:00:00.000Z',
+        endsAt: '2027-03-05T11:00:00.000Z',
+        occupiedBy: 'match',
+        occupyingBookingId: 'bk-1',
+        occupyingMatchId: 'match-2',
+        occupyingStartsAt: '2027-03-05T10:00:00.000Z',
+        occupyingEndsAt: '2027-03-05T11:30:00.000Z',
+        occupyingPublicCode: 'EV123',
+      },
+      'America/Bogota',
+    );
     expect(message).toContain('otro partido');
     expect(message).toContain('EV123');
-    expect(formatBlockRange('2027-03-05T10:00:00.000Z', '2027-03-05T11:30:00.000Z')).toMatch(
-      /10:00/,
-    );
+    // 10:00Z en Bogotá son las 05:00: la prueba ya no depende de la zona del
+    // proceso que ejecuta vitest.
+    expect(message).toContain('05:00');
+    expect(
+      formatBlockRange(
+        '2027-03-05T10:00:00.000Z',
+        '2027-03-05T11:30:00.000Z',
+        'America/Bogota',
+      ),
+    ).toContain('05:00–06:30');
   });
 });

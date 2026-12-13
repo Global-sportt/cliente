@@ -490,36 +490,66 @@ export function buildBlockInput(values: BlockFormValues): {
   };
 }
 
-const TIME_FORMAT = new Intl.DateTimeFormat('es-CO', {
+const TIME_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
-});
+};
 
-const DAY_FORMAT = new Intl.DateTimeFormat('es-CO', {
+const DAY_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
   weekday: 'short',
   day: '2-digit',
   month: 'short',
-});
+};
 
-export function formatBlockRange(startsAt: string, endsAt: string): string {
+const TIME_FORMAT = new Intl.DateTimeFormat('es-CO', TIME_FORMAT_OPTIONS);
+
+const DAY_FORMAT = new Intl.DateTimeFormat('es-CO', DAY_FORMAT_OPTIONS);
+
+/**
+ * Formateador en la zona de la sede. Con una zona inválida cae al navegador en
+ * vez de romper la pantalla.
+ */
+function blockFormatter(
+  options: Intl.DateTimeFormatOptions,
+  timeZone?: string | null,
+): Intl.DateTimeFormat {
+  if (!timeZone) return new Intl.DateTimeFormat('es-CO', options);
+  try {
+    return new Intl.DateTimeFormat('es-CO', { ...options, timeZone });
+  } catch {
+    return new Intl.DateTimeFormat('es-CO', options);
+  }
+}
+
+export function formatBlockRange(
+  startsAt: string,
+  endsAt: string,
+  timeZone?: string | null,
+): string {
   const start = new Date(startsAt);
   const end = new Date(endsAt);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return '—';
-  return `${DAY_FORMAT.format(start)} · ${TIME_FORMAT.format(start)}–${TIME_FORMAT.format(end)}`;
+  const day = timeZone ? blockFormatter(DAY_FORMAT_OPTIONS, timeZone) : DAY_FORMAT;
+  const time = timeZone ? blockFormatter(TIME_FORMAT_OPTIONS, timeZone) : TIME_FORMAT;
+  return `${day.format(start)} · ${time.format(start)}–${time.format(end)}`;
 }
 
 /**
  * Texto del conflicto que devuelve la API al solapar un bloque. El formulario
  * se conserva; este mensaje solo explica qué franja está ocupada.
  */
-export function conflictMessage(conflict: ScheduleConflict): string {
+export function conflictMessage(
+  conflict: ScheduleConflict,
+  timeZone?: string | null,
+): string {
   const what = conflict.occupiedBy === 'match' ? 'otro partido' : 'una reserva';
   const code = conflict.occupyingPublicCode ? ` (${conflict.occupyingPublicCode})` : '';
   if (conflict.occupyingStartsAt && conflict.occupyingEndsAt) {
     return `Esa franja ya la ocupa ${what}${code}: ${formatBlockRange(
       conflict.occupyingStartsAt,
       conflict.occupyingEndsAt,
+      timeZone,
     )}.`;
   }
   return `Esa franja ya la ocupa ${what}${code}.`;
