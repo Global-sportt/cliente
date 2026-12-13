@@ -16,6 +16,7 @@ export const SITEMAP_STATIC_URLS: ReadonlyArray<
   Omit<SitemapUrl, 'loc'> & { path: string }
 > = [
   { path: '/sedes', changefreq: 'daily', priority: '0.9' },
+  { path: '/eventos-publicos', changefreq: 'daily', priority: '0.8' },
   { path: '/noticias', changefreq: 'daily', priority: '0.8' },
   { path: '/convocatorias', changefreq: 'daily', priority: '0.8' },
   { path: '/mapa-del-sitio', changefreq: 'weekly', priority: '0.5' },

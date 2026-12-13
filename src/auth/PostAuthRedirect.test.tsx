@@ -95,6 +95,8 @@ function renderOnboarding(pathname = '/login', state?: { from?: string; fromAddV
             <Route path="/panel/:establishmentId/espacios" element={<TenantDestination />} />
             <Route path="/panel/:establishmentId/recaudo" element={<TenantDestination />} />
             <Route path="/cuenta" element={<TenantDestination />} />
+            <Route path="/eventos-publicos" element={<TenantDestination />} />
+            <Route path="/eventos-publicos/:eventId" element={<TenantDestination />} />
             <Route path="/" element={<p>inicio de jugador</p>} />
           </Routes>
         </MemoryRouter>
@@ -219,6 +221,19 @@ describe('PostAuthRedirect', () => {
       renderOnboarding('/login', { from });
       expect(await screen.findByText(from.replace(/\/{2,}(?=\?)/, '/'))).toBeTruthy();
       expect(transport.requests.some(({ url }) => url === '/me/establishments')).toBe(false);
+    },
+  );
+
+  it.each(['/eventos-publicos', '/eventos-publicos/ev-1?utm=correo'])(
+    'vuelve al evento público %s tras el login aunque la cuenta no tenga sedes',
+    async (from) => {
+      // Sin la ruta en la lista de retorno, un jugador nuevo acabaría en el
+      // alta de sede en vez de en el evento desde el que pidió entrar.
+      respond(() => ({ status: 200, data: [] }));
+      renderOnboarding('/login', { from });
+
+      expect(await screen.findByText(from)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Crear sede' })).toBeNull();
     },
   );
 });

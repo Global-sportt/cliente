@@ -95,6 +95,7 @@ export function appPlatformLinks(): AppPlatformLink[] {
 
 /** Navegación principal del sitio público. */
 export const PUBLIC_NAV = [
+  { to: '/eventos-publicos', label: 'Eventos' },
   { to: '/como-funciona', label: 'Cómo funciona' },
   { to: '/quienes-somos', label: 'Quiénes somos' },
   { to: '/unete', label: 'Únete' },

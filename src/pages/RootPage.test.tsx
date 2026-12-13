@@ -25,7 +25,7 @@ vi.mock('../components/MembershipsLoadError', () => ({
   ),
 }));
 vi.mock('./HomePage', () => ({ HomePage: () => <p>cuenta del jugador</p> }));
-vi.mock('./PresentationPage', () => ({ PresentationPage: () => <p>presentación</p> }));
+vi.mock('./public/WelcomePage', () => ({ WelcomePage: () => <p>presentación</p> }));
 
 import { CREATE_ESTABLISHMENT_PATH } from '../auth/managedEstablishments';
 import { RootPage } from './RootPage';

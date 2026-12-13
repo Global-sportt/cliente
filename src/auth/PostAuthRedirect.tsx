@@ -2,7 +2,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { MembershipsLoadError } from '../components/MembershipsLoadError';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { useMasterAccess } from '../dashboard/useMasterAccess';
-import { isAccountPath, isPanelPath, isTenantPanelPath, managedEstablishments, resolveLoginRedirect } from './managedEstablishments';
+import { isAccountPath, isPanelPath, isPublicReturnPath, isTenantPanelPath, managedEstablishments, resolveLoginRedirect } from './managedEstablishments';
 import { routesPreviewOpen } from './routePreview';
 import { useMemberships } from './useMemberships';
 
@@ -11,7 +11,7 @@ export function PostAuthRedirect({ from: fromProp }: { from?: string } = {}) {
   const location = useLocation();
   const from = fromProp ?? (location.state as { from?: string } | null)?.from;
 
-  if (from && isAccountPath(from)) {
+  if (from && (isAccountPath(from) || isPublicReturnPath(from))) {
     return <Navigate to={from} replace />;
   }
   if (routesPreviewOpen()) {

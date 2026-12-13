@@ -68,7 +68,7 @@ describe('useCapabilities', () => {
 
     const { result } = renderHook(() => useCapabilities('est-1'), { wrapper });
 
-    await waitFor(() => expect(result.current.context).not.toBeUndefined());
+    await waitFor(() => expect(result.current.context).not.toBeNull());
     expect(state.fetchCapabilities).toHaveBeenCalledWith('est-1');
     expect(result.current.requireCapability('eventos.gestionar')).toBe(true);
     expect(result.current.requireCapability('noticias.crear')).toBe(false);
@@ -80,7 +80,7 @@ describe('useCapabilities', () => {
     const { result } = renderHook(() => useCapabilities(null), { wrapper });
 
     expect(state.fetchCapabilities).not.toHaveBeenCalled();
-    expect(result.current.context).toBeUndefined();
+    expect(result.current.context).toBeNull();
     expect(result.current.capabilities).toEqual([]);
     expect(result.current.requireCapability('eventos.gestionar')).toBe(false);
   });
@@ -90,13 +90,13 @@ describe('useCapabilities', () => {
     const { result } = renderHook(() => useCapabilities('est-1', false), { wrapper });
 
     expect(state.fetchCapabilities).not.toHaveBeenCalled();
-    expect(result.current.context).toBeUndefined();
+    expect(result.current.context).toBeNull();
   });
 });
 
 describe('capabilitiesFixture', () => {
   it('sin sede no hay plan', () => {
-    expect(capabilitiesFixture()).toBeUndefined();
+    expect(capabilitiesFixture()).toBeNull();
   });
 
   it('reproduce el plan Premium del seed con sus tres capacidades', () => {

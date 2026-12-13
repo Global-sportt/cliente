@@ -59,6 +59,8 @@ import { ClientBookingDetailPage } from './pages/ClientBookingDetailPage';
 import { ClientChatPage } from './pages/ClientChatPage';
 import { PublicBookingPaymentPage } from './pages/PublicBookingPaymentPage';
 import { PublicConvocatoriasPage } from './pages/PublicConvocatoriasPage';
+import { PublicEventoDetailPage } from './pages/PublicEventoDetailPage';
+import { PublicEventosPage } from './pages/PublicEventosPage';
 import { PublicNewsDetailPage } from './pages/PublicNewsDetailPage';
 import { PublicNewsPage } from './pages/PublicNewsPage';
 import { PublicPlansPage } from './pages/PublicPlansPage';
@@ -90,6 +92,10 @@ export default function App() {
       <Route path="/convocatorias" element={<PublicConvocatoriasPage />} />
 
       <Route element={<PublicLayout />}>
+        {/* Vitrina pública de eventos: no reemplaza el portal autenticado
+            `/eventos`, que conserva la inscripción real. */}
+        <Route path="/eventos-publicos" element={<PublicEventosPage />} />
+        <Route path="/eventos-publicos/:eventId" element={<PublicEventoDetailPage />} />
         <Route path="/quienes-somos" element={<AboutPage />} />
         <Route path="/como-funciona" element={<HowItWorksPage />} />
         <Route path="/unete" element={<JoinPage />} />

@@ -18,6 +18,15 @@ export function isAccountPath(path: string): boolean {
   return /^\/cuenta\/*$/i.test(routePathname(path));
 }
 
+/**
+ * Rutas públicas a las que el login debe volver (p. ej. la ficha de un evento
+ * desde la que se pidió iniciar sesión). Se aceptan solo rutas conocidas para
+ * no convertir `from` en un destino arbitrario.
+ */
+export function isPublicReturnPath(path: string): boolean {
+  return /^\/eventos-publicos(?:\/[^/]+)?\/?$/i.test(routePathname(path));
+}
+
 export function isPanelPath(path?: string | null): boolean {
   return /^\/panel(?:\/|$)/i.test(routePathname(path ?? ''));
 }

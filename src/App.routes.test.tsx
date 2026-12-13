@@ -23,6 +23,12 @@ vi.mock('./pages/PublicNewsDetailPage', () => ({
 vi.mock('./pages/PublicConvocatoriasPage', () => ({
   PublicConvocatoriasPage: () => <p>convocatorias públicas</p>,
 }));
+vi.mock('./pages/PublicEventosPage', () => ({
+  PublicEventosPage: () => <p>eventos públicos</p>,
+}));
+vi.mock('./pages/PublicEventoDetailPage', () => ({
+  PublicEventoDetailPage: () => <p>detalle de evento público</p>,
+}));
 vi.mock('./pages/RootPage', () => ({ RootPage: () => <p>portada</p> }));
 vi.mock('./pages/NotFoundPage', () => ({
   NotFoundPage: () => <p>no encontrado</p>,
@@ -52,6 +58,8 @@ describe('tabla de rutas integrada', () => {
     ['/noticias', 'listado de noticias'],
     ['/noticias/noticia-1', 'detalle de noticia'],
     ['/convocatorias', 'convocatorias públicas'],
+    ['/eventos-publicos', 'eventos públicos'],
+    ['/eventos-publicos/ev-1', 'detalle de evento público'],
   ])('%s resuelve a su página pública', (path, text) => {
     renderAt(path);
     expect(screen.getByText(text)).toBeTruthy();

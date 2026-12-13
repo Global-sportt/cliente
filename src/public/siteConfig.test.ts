@@ -126,5 +126,6 @@ describe('navegación pública', () => {
   it('expone el CTA de alta y la sección de sedes', () => {
     expect(CREATE_ESTABLISHMENT_CTA_PATH).toBe('/crear-establecimiento');
     expect(PUBLIC_NAV.map((item) => item.to)).toContain('/unete');
+    expect(PUBLIC_NAV.map((item) => item.to)).toContain('/eventos-publicos');
   });
 });

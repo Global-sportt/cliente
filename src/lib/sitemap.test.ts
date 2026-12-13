@@ -25,6 +25,11 @@ describe('catalogSitemapUrls', () => {
         priority: '0.9',
       },
       {
+        loc: 'https://globalsport.co/eventos-publicos',
+        changefreq: 'daily',
+        priority: '0.8',
+      },
+      {
         loc: 'https://globalsport.co/noticias',
         changefreq: 'daily',
         priority: '0.8',
@@ -53,10 +58,10 @@ describe('catalogSitemapUrls', () => {
   });
 
   it('sin facetas publica solo las rutas fijas', () => {
-    expect(catalogSitemapUrls('https://globalsport.co', null)).toHaveLength(4);
+    expect(catalogSitemapUrls('https://globalsport.co', null)).toHaveLength(5);
     expect(
       catalogSitemapUrls('https://globalsport.co', { cities: [], sports: [] }),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
   });
 });
 
@@ -100,6 +105,7 @@ describe('buildCatalogSitemap', () => {
 
     expect(urls.map((url) => url.loc)).toEqual([
       'https://globalsport.co/sedes',
+      'https://globalsport.co/eventos-publicos',
       'https://globalsport.co/noticias',
       'https://globalsport.co/convocatorias',
       'https://globalsport.co/mapa-del-sitio',
