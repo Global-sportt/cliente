@@ -1,76 +1,138 @@
 /** @vitest-environment node */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  confirmPlanUpgrade,
   fetchPlanCatalog,
   fetchVenueCapabilities,
   fetchVenueSubscription,
-  pauseVenueSubscription,
-  requestPlanChange,
-  resumeVenueSubscription,
+  quotePlanUpgrade,
   safeCheckoutUrl,
-  startSubscriptionCheckout,
+  schedulePlanDowngrade,
+  startPendingPayment,
+  startSubscription,
 } from './subscriptions';
 import { installTransport } from './testTransport';
 
 let transport: ReturnType<typeof installTransport>;
 
+/** Catálogo tal como lo publica `GET /subscriptions/plans`. */
 const catalogPayload = {
   currency: 'COP',
+  periodicities: ['monthly', 'quarterly', 'yearly'],
   plans: [
     {
       id: 'free',
-      name: 'Free',
-      priceMinor: '0',
-      periodicity: 'monthly',
-      benefits: [],
+      name: 'Gratuito',
+      tier: 0,
+      prices: null,
+      limits: { spaces: 1, monthlyBookings: 50 },
     },
     {
       id: 'basic',
       name: 'Básico',
-      priceMinor: 4999000,
-      periodicity: 'monthly',
-      benefits: [{ capability: 'plans.promotions', label: 'Promociones' }],
+      tier: 1,
+      prices: { monthly: '49900', quarterly: '134730', yearly: 479040 },
+      limits: { spaces: 3, monthlyBookings: 500 },
     },
-    {
-      id: 'roto',
-      name: 'Sin precio',
-      periodicity: 'monthly',
-    },
+    // Sin `limits`: la API no lo publica y el plan no se puede comparar.
+    { id: 'roto', name: 'Sin límites', tier: 9, prices: null },
   ],
-  checkout: { supported: true, consents: { savedCard: true, autoCharge: false } },
 };
 
+/** `SubscriptionView` de una sede activa. */
 const subscriptionPayload = {
-  id: 'sub-1',
-  plan: { id: 'basic', name: 'Básico' },
+  establishmentId: 'est-1',
   status: 'active',
-  amountMinor: '4999000',
-  currency: 'COP',
+  planId: 'basic',
+  planName: 'Básico',
+  effectivePlanId: 'basic',
+  effectivePlanName: 'Básico',
+  effectiveLimits: { spaces: 3, monthlyBookings: 500 },
   periodicity: 'monthly',
-  startedAt: '2026-11-01T12:00:00.000Z',
-  currentPeriodStart: '2026-12-01T12:00:00.000Z',
-  currentPeriodEnd: '2027-01-01T12:00:00.000Z',
+  priceMinor: '49900',
+  currency: 'COP',
+  currentPeriod: {
+    startsAt: '2026-12-01T12:00:00.000Z',
+    endsAt: '2027-01-01T12:00:00.000Z',
+  },
   nextChargeAt: '2027-01-01T12:00:00.000Z',
-  pausedAt: null,
-  paymentMethod: { brand: 'visa', last4: '4242', expMonth: 8, expYear: 2029 },
-  consents: { savedCard: true, autoCharge: true },
-  history: [
-    {
-      id: 'h1',
-      type: 'created',
-      at: '2026-11-01T12:00:00.000Z',
-      fromPlanId: null,
-      toPlanId: 'basic',
-      amountMinor: '4999000',
-      currency: 'COP',
+  autoRenew: true,
+  cancelAtPeriodEnd: false,
+  autoChargeConsent: {
+    granted: true,
+    grantedAt: '2026-12-01T12:00:00.000Z',
+    revokedAt: null,
+  },
+  pendingChange: null,
+  consents: {
+    storedReference: {
+      granted: true,
+      grantedAt: '2026-12-01T12:00:00.000Z',
+      revokedAt: null,
     },
-    { id: 'h2', type: 'raro', at: '2026-11-02T12:00:00.000Z' },
+    maskedCardData: {
+      granted: false,
+      grantedAt: null,
+      revokedAt: '2026-12-05T12:00:00.000Z',
+    },
+  },
+  periods: [
+    {
+      id: 'p1',
+      startsAt: '2026-12-01T12:00:00.000Z',
+      endsAt: '2027-01-01T12:00:00.000Z',
+      dueAt: '2026-12-01T12:00:00.000Z',
+      amountMinor: '49900',
+      currency: 'COP',
+      status: 'paid',
+      paidAt: '2026-12-01T12:00:05.000Z',
+    },
   ],
+  latestCharge: {
+    id: 'c1',
+    reference: 'ref-1',
+    status: 'approved',
+    amountMinor: '49900',
+    currency: 'COP',
+    providerStatus: 'Aceptada',
+    createdAt: '2026-12-01T12:00:00.000Z',
+    confirmedAt: '2026-12-01T12:00:05.000Z',
+  },
+};
+
+/** Sesión de pago: la API devuelve el `sessionId` de DaviPay, no una URL. */
+const checkoutPayload = {
+  subscriptionId: 'sub-1',
+  chargeId: 'chg-1',
+  reference: 'ref-1',
+  amountMinor: '49900',
+  currency: 'COP',
+  checkout: {
+    sessionId: 'session-1',
+    checkoutScriptUrl: 'https://gateway.test/checkout.js',
+    testMode: true,
+  },
+};
+
+const bodyOf = (data: unknown): unknown =>
+  typeof data === 'string' ? JSON.parse(data) : data;
+
+const quotePayload = {
+  id: 'quote-1',
+  fromPlanId: 'basic',
+  toPlanId: 'premium',
+  amountMinor: '62500',
+  currency: 'COP',
+  remainingDays: 21,
+  periodStart: '2026-12-01T12:00:00.000Z',
+  periodEnd: '2027-01-01T12:00:00.000Z',
+  expiresAt: '2026-12-13T13:00:00.000Z',
 };
 
 beforeEach(() => {
-  vi.stubGlobal('document', { cookie: 'reservas_csrf=csrf-sub' });
-  transport = installTransport(() => ({ status: 200, data: catalogPayload }));
+  // El cliente lee la cookie CSRF de `document`; en node no existe.
+  vi.stubGlobal('document', { cookie: '' });
+  transport = installTransport();
 });
 
 afterEach(() => {
@@ -78,204 +140,264 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('catálogo público de planes', () => {
-  it('pide /public/plans sin sesión y descarta planes incompletos', async () => {
-    const catalog = await fetchPlanCatalog();
-    const request = transport.requests.at(-1)!;
+describe('fetchPlanCatalog', () => {
+  it('lee el catálogo con sesión y conserva el Free sin precio', async () => {
+    transport.setHandler(() => ({ status: 200, data: catalogPayload }));
 
-    expect(request.url).toBe('/public/plans');
-    expect(request.method).toBe('get');
-    expect(request.headers.get('Authorization')).toBeUndefined();
+    const catalog = await fetchPlanCatalog();
+
+    expect(transport.requests[0].url).toBe('/subscriptions/plans');
+    expect(transport.requests[0].method).toBe('get');
     expect(catalog.currency).toBe('COP');
-    expect(catalog.plans.map((plan) => plan.id)).toEqual(['free', 'basic']);
-    expect(catalog.plans[1].priceMinor).toBe('4999000');
-    expect(catalog.plans[1].benefits).toEqual([
-      { capability: 'plans.promotions', label: 'Promociones' },
-    ]);
-    expect(catalog.checkout).toEqual({
-      supported: true,
-      consents: { savedCard: true, autoCharge: false },
-    });
+    expect(catalog.periodicities).toEqual(['monthly', 'quarterly', 'yearly']);
+    expect(catalog.plans).toHaveLength(2);
+    const free = catalog.plans.find((plan) => plan.id === 'free');
+    expect(free?.prices).toBeNull();
+    expect(free?.limits).toEqual({ spaces: 1, monthlyBookings: 50 });
   });
 
-  it('nunca habilita el checkout si la API no lo declara', async () => {
-    transport.setHandler(() => ({
-      status: 200,
-      data: { currency: 'COP', plans: [], checkout: { consents: { savedCard: true } } },
-    }));
+  it('acepta precios como número o string y descarta el plan sin límites', async () => {
+    transport.setHandler(() => ({ status: 200, data: catalogPayload }));
 
     const catalog = await fetchPlanCatalog();
 
-    expect(catalog.checkout.supported).toBe(false);
-    expect(catalog.checkout.consents).toEqual({ savedCard: false, autoCharge: false });
-  });
-
-  it('rechaza un catálogo sin lista de planes', async () => {
-    transport.setHandler(() => ({ status: 200, data: { planes: 'no' } }));
-
-    await expect(fetchPlanCatalog()).rejects.toMatchObject({
-      status: 502,
-      code: 'PLAN_CATALOG_CONTRACT_INVALID',
+    const basic = catalog.plans.find((plan) => plan.id === 'basic');
+    expect(basic?.prices).toEqual({
+      monthly: '49900',
+      quarterly: '134730',
+      yearly: '479040',
     });
+    expect(catalog.plans.some((plan) => plan.id === 'roto')).toBe(false);
   });
 
-  it('propaga el 404 para que la vista diga que aún no hay catálogo', async () => {
+  it('falla con 502 si la API responde un catálogo vacío', async () => {
     transport.setHandler(() => ({
-      status: 404,
-      data: { status: 404, code: 'NOT_FOUND', message: 'sin planes' },
+      status: 200,
+      data: { currency: 'COP', plans: [] },
     }));
 
-    await expect(fetchPlanCatalog()).rejects.toMatchObject({ status: 404 });
+    await expect(fetchPlanCatalog()).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('falla con 502 si falta la lista de planes', async () => {
+    transport.setHandler(() => ({ status: 200, data: { currency: 'COP' } }));
+
+    await expect(fetchPlanCatalog()).rejects.toMatchObject({ status: 502 });
   });
 });
 
-describe('contexto de plan de la sede', () => {
-  it('lee capacidades del endpoint real y exige la misma sede', async () => {
-    transport.setHandler(() => ({
-      status: 200,
-      data: {
-        establishmentId: 'est-1',
-        plan: { id: 'free', name: 'Free' },
-        capabilities: ['bookings.create', 42],
-      },
-    }));
-
-    const context = await fetchVenueCapabilities('est-1');
-
-    expect(transport.requests.at(-1)!.url).toBe('/establishments/est-1/capabilities');
-    expect(context.plan).toEqual({ id: 'free', name: 'Free' });
-    expect(context.capabilities).toEqual(['bookings.create']);
-  });
-
-  it('no acepta el plan de otra sede', async () => {
-    transport.setHandler(() => ({
-      status: 200,
-      data: { establishmentId: 'est-2', plan: { id: 'free', name: 'Free' }, capabilities: [] },
-    }));
-
-    await expect(fetchVenueCapabilities('est-1')).rejects.toMatchObject({
-      code: 'CAPABILITIES_VENUE_MISMATCH',
-    });
-  });
-});
-
-describe('suscripción de la sede', () => {
-  it('normaliza importe, tarjeta enmascarada e historial válido', async () => {
+describe('fetchVenueSubscription', () => {
+  it('normaliza plan efectivo, período, consentimientos y último cargo', async () => {
     transport.setHandler(() => ({ status: 200, data: subscriptionPayload }));
 
     const subscription = await fetchVenueSubscription('est-1');
 
-    expect(transport.requests.at(-1)!.url).toBe('/establishments/est-1/subscription');
-    expect(subscription.planId).toBe('basic');
-    expect(subscription.amountMinor).toBe('4999000');
-    expect(subscription.paymentMethod).toEqual({
-      brand: 'visa',
-      last4: '4242',
-      expMonth: 8,
-      expYear: 2029,
-    });
-    expect(subscription.history.map((entry) => entry.id)).toEqual(['h1']);
-    expect(subscription.consents).toEqual({ savedCard: true, autoCharge: true });
+    expect(transport.requests[0].url).toBe('/establishments/est-1/subscription');
+    expect(subscription.status).toBe('active');
+    expect(subscription.effectivePlanId).toBe('basic');
+    expect(subscription.currentPeriod?.endsAt).toBe('2027-01-01T12:00:00.000Z');
+    expect(subscription.consents.maskedCardData.revokedAt).toBe(
+      '2026-12-05T12:00:00.000Z',
+    );
+    expect(subscription.periods).toHaveLength(1);
+    expect(subscription.latestCharge?.status).toBe('approved');
   });
 
-  it('descarta una tarjeta sin últimos cuatro dígitos', async () => {
+  it('acepta una sede que nunca contrató (`status: none`)', async () => {
     transport.setHandler(() => ({
       status: 200,
-      data: { ...subscriptionPayload, paymentMethod: { brand: 'visa', last4: '42424' } },
+      data: {
+        ...subscriptionPayload,
+        status: 'none',
+        planId: 'free',
+        planName: 'Gratuito',
+        effectivePlanId: 'free',
+        effectivePlanName: 'Gratuito',
+        effectiveLimits: { spaces: 1, monthlyBookings: 50 },
+        periodicity: null,
+        priceMinor: null,
+        currentPeriod: null,
+        nextChargeAt: null,
+        periods: [],
+        latestCharge: null,
+      },
     }));
 
     const subscription = await fetchVenueSubscription('est-1');
 
-    expect(subscription.paymentMethod).toBeNull();
+    expect(subscription.status).toBe('none');
+    expect(subscription.priceMinor).toBeNull();
+    expect(subscription.currentPeriod).toBeNull();
   });
 
-  it('falla si la API omite datos mínimos', async () => {
+  it('rechaza la suscripción de otra sede', async () => {
+    transport.setHandler(() => ({ status: 200, data: subscriptionPayload }));
+
+    await expect(fetchVenueSubscription('est-2')).rejects.toMatchObject({
+      status: 502,
+      code: 'SUBSCRIPTION_VENUE_MISMATCH',
+    });
+  });
+
+  it('rechaza un estado de suscripción desconocido', async () => {
     transport.setHandler(() => ({
       status: 200,
-      data: { ...subscriptionPayload, status: 'inventado' },
+      data: { ...subscriptionPayload, status: 'trialing' },
     }));
 
     await expect(fetchVenueSubscription('est-1')).rejects.toMatchObject({
-      code: 'SUBSCRIPTION_CONTRACT_INVALID',
+      status: 502,
     });
-  });
-
-  it('cambia de plan con POST al endpoint de la sede', async () => {
-    transport.setHandler(() => ({
-      status: 200,
-      data: { ...subscriptionPayload, plan: { id: 'premium', name: 'Premium' } },
-    }));
-
-    const updated = await requestPlanChange('est-1', 'premium');
-    const request = transport.requests.at(-1)!;
-
-    expect(request.url).toBe('/establishments/est-1/subscription/plan');
-    expect(request.method).toBe('post');
-    expect(request.data).toBe('{"planId":"premium"}');
-    expect(updated.planId).toBe('premium');
-  });
-
-  it('pausa y reactiva con POST', async () => {
-    transport.setHandler(() => ({
-      status: 200,
-      data: { ...subscriptionPayload, status: 'paused' },
-    }));
-    expect((await pauseVenueSubscription('est-1')).status).toBe('paused');
-    expect(transport.requests.at(-1)!.url).toBe('/establishments/est-1/subscription/pause');
-    expect(transport.requests.at(-1)!.method).toBe('post');
-
-    transport.setHandler(() => ({
-      status: 200,
-      data: { ...subscriptionPayload, status: 'active' },
-    }));
-    expect((await resumeVenueSubscription('est-1')).status).toBe('active');
-    expect(transport.requests.at(-1)!.url).toBe('/establishments/est-1/subscription/resume');
   });
 });
 
-describe('checkout hospedado de suscripción', () => {
-  it('envía solo los consentimientos aceptados y devuelve el enlace', async () => {
+describe('contratación', () => {
+  it('crea la suscripción con plan y periodicidad y devuelve la sesión', async () => {
+    transport.setHandler(() => ({ status: 201, data: checkoutPayload }));
+
+    const checkout = await startSubscription('est-1', {
+      planId: 'basic',
+      periodicity: 'quarterly',
+    });
+
+    expect(transport.requests[0].url).toBe('/establishments/est-1/subscription');
+    expect(transport.requests[0].method).toBe('post');
+    expect(bodyOf(transport.requests[0].data)).toEqual({
+      planId: 'basic',
+      periodicity: 'quarterly',
+    });
+    expect(checkout.checkout.sessionId).toBe('session-1');
+    expect(checkout.checkout.testMode).toBe(true);
+    expect(checkout.amountMinor).toBe('49900');
+  });
+
+  it('no acepta una sesión sin `sessionId`: no se finge una compra', async () => {
     transport.setHandler(() => ({
       status: 201,
-      data: { checkoutUrl: 'https://pay.davipay.example/session/abc' },
+      data: {
+        ...checkoutPayload,
+        checkout: { checkoutScriptUrl: 'https://gateway.test/checkout.js' },
+      },
     }));
 
-    const result = await startSubscriptionCheckout('est-1', {
-      planId: 'premium',
-      consents: { savedCard: true, autoCharge: false },
-    });
-    const request = transport.requests.at(-1)!;
+    await expect(
+      startSubscription('est-1', { planId: 'basic', periodicity: 'monthly' }),
+    ).rejects.toMatchObject({ status: 502 });
+  });
 
-    expect(request.url).toBe('/establishments/est-1/subscription/checkout');
-    expect(request.method).toBe('post');
-    expect(request.data).toBe(
-      '{"planId":"premium","consents":{"savedCard":true,"autoCharge":false}}',
+  it('no acepta un script de checkout que no sea http(s)', async () => {
+    transport.setHandler(() => ({
+      status: 201,
+      data: {
+        ...checkoutPayload,
+        checkout: {
+          ...checkoutPayload.checkout,
+          checkoutScriptUrl: 'javascript:alert(1)',
+        },
+      },
+    }));
+
+    await expect(
+      startSubscription('est-1', { planId: 'basic', periodicity: 'monthly' }),
+    ).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('reutiliza la sesión del período pendiente', async () => {
+    transport.setHandler(() => ({ status: 201, data: checkoutPayload }));
+
+    const checkout = await startPendingPayment('est-1');
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/subscription/payment-session',
     );
-    expect(result.checkoutUrl).toBe('https://pay.davipay.example/session/abc');
+    expect(checkout.reference).toBe('ref-1');
   });
 
-  it('rechaza enlaces que no son http(s) o llevan credenciales', async () => {
-    for (const checkoutUrl of [
-      'javascript:alert(1)',
-      'data:text/html,<script>alert(1)</script>',
-      'https://user:pass@pay.example/session',
-      '',
-      42,
-    ]) {
-      transport.setHandler(() => ({ status: 201, data: { checkoutUrl } }));
-      await expect(
-        startSubscriptionCheckout('est-1', {
-          planId: 'premium',
-          consents: { savedCard: false, autoCharge: false },
-        }),
-      ).rejects.toMatchObject({ code: 'SUBSCRIPTION_CHECKOUT_URL_INVALID' });
-    }
+  it('cotiza el ascenso sin cobrar', async () => {
+    transport.setHandler(() => ({ status: 201, data: quotePayload }));
+
+    const quote = await quotePlanUpgrade('est-1', 'premium');
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/subscription/upgrade-quote',
+    );
+    expect(bodyOf(transport.requests[0].data)).toEqual({
+      planId: 'premium',
+    });
+    expect(quote.amountMinor).toBe('62500');
+    expect(quote.remainingDays).toBe(21);
   });
 
-  it('sanea el enlace con la misma regla que usa la vista', () => {
-    expect(safeCheckoutUrl('https://pay.example/session')).toBe('https://pay.example/session');
+  it('confirma el ascenso con `confirmed: true` y devuelve la sesión', async () => {
+    transport.setHandler(() => ({ status: 201, data: checkoutPayload }));
+
+    await confirmPlanUpgrade('est-1', 'quote-1');
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/subscription/upgrade',
+    );
+    expect(bodyOf(transport.requests[0].data)).toEqual({
+      quoteId: 'quote-1',
+      confirmed: true,
+    });
+  });
+
+  it('programa el descenso y devuelve el cambio pendiente', async () => {
+    transport.setHandler(() => ({
+      status: 201,
+      data: {
+        ...subscriptionPayload,
+        pendingChange: {
+          planId: 'free',
+          effectiveAt: '2027-01-01T12:00:00.000Z',
+        },
+        cancelAtPeriodEnd: true,
+      },
+    }));
+
+    const updated = await schedulePlanDowngrade('est-1', 'free');
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/subscription/downgrade',
+    );
+    expect(bodyOf(transport.requests[0].data)).toEqual({
+      planId: 'free',
+    });
+    expect(updated.pendingChange).toEqual({
+      planId: 'free',
+      effectiveAt: '2027-01-01T12:00:00.000Z',
+    });
+    expect(updated.cancelAtPeriodEnd).toBe(true);
+  });
+});
+
+describe('fetchVenueCapabilities', () => {
+  it('lee el plan efectivo y las capacidades de la sede', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        establishmentId: 'est-1',
+        plan: { id: 'premium', name: 'Premium' },
+        capabilities: ['noticias.crear', 42],
+      },
+    }));
+
+    const capabilities = await fetchVenueCapabilities('est-1');
+
+    expect(transport.requests[0].url).toBe('/establishments/est-1/capabilities');
+    expect(capabilities.plan).toEqual({ id: 'premium', name: 'Premium' });
+    expect(capabilities.capabilities).toEqual(['noticias.crear']);
+  });
+});
+
+describe('safeCheckoutUrl', () => {
+  it('acepta http(s) y descarta esquemas ejecutables o credenciales', () => {
+    expect(safeCheckoutUrl('https://gateway.test/checkout.js')).toBe(
+      'https://gateway.test/checkout.js',
+    );
     expect(safeCheckoutUrl('javascript:alert(1)')).toBeNull();
-    expect(safeCheckoutUrl('//pay.example/x')).toBe('https://pay.example/x');
-    expect(safeCheckoutUrl(null)).toBeNull();
+    expect(safeCheckoutUrl('data:text/html,hola')).toBeNull();
+    expect(safeCheckoutUrl('https://user:pass@gateway.test/x')).toBeNull();
+    expect(safeCheckoutUrl('')).toBeNull();
   });
 });

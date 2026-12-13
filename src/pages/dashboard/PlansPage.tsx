@@ -3,26 +3,33 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import {
+  confirmPlanUpgrade,
   fetchPlanCatalog,
   fetchVenueSubscription,
-  pauseVenueSubscription,
-  resumeVenueSubscription,
+  quotePlanUpgrade,
+  schedulePlanDowngrade,
+  startPendingPayment,
   subscriptionKeys,
   type PlanOffer,
+  type UpgradeQuote,
 } from '../../api/subscriptions';
+import { openDavipayCheckout, type DavipaySession } from '../../lib/davipayCheckout';
 import { PlanComparison } from '../../components/plans/PlanComparison';
 import { SubscriptionCheckoutDialog } from '../../components/plans/SubscriptionCheckoutDialog';
 import { useOwnerPlan } from '../../dashboard/useOwnerPlan';
 import {
+  awaitingProviderConfirmation,
   checkoutAvailability,
+  consentLabel,
   formatBillingDate,
-  historyLines,
-  maskedPaymentMethodLabel,
+  formatPlanAmount,
+  periodLines,
   planEndpointFailure,
+  planTransition,
   subscriptionAmountLabel,
-  subscriptionCanPause,
-  subscriptionCanResume,
+  subscriptionCanPayPending,
   subscriptionStatusLabel,
+  CHARGE_STATUS_LABEL,
 } from '../../lib/plans';
 
 const NO_CATALOG_MESSAGE =
@@ -32,19 +39,24 @@ const CATALOG_SERVER_ERROR =
   'La API respondió con un error al leer los planes. No mostramos precios inventados; inténtalo de nuevo en unos segundos.';
 
 const SUBSCRIPTION_SERVER_ERROR =
-  'No pudimos leer el detalle de la suscripción. Te mostramos solo el plan activo.';
+  'No pudimos leer el detalle de la suscripción. Te mostramos solo el plan efectivo.';
 
-function planNameResolver(plans: readonly PlanOffer[]) {
-  const byId = new Map(plans.map((plan) => [plan.id, plan.name]));
-  return (planId: string) => byId.get(planId) ?? planId;
-}
-
+/**
+ * Estado y contratación del plan de la sede.
+ *
+ * El portal no calcula importes ni aplica planes: lee el catálogo comercial y
+ * la suscripción de la API, abre el checkout del proveedor cuando corresponde y
+ * vuelve a consultar el estado real después. Un ascenso se cotiza y se confirma
+ * explícitamente; un descenso se programa para el fin del ciclo pagado.
+ */
 export function PlansPage() {
   const queryClient = useQueryClient();
   const ownerPlan = useOwnerPlan();
   const { establishmentId } = ownerPlan;
   const [checkoutPlan, setCheckoutPlan] = useState<PlanOffer | null>(null);
+  const [quote, setQuote] = useState<UpgradeQuote | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [providerNote, setProviderNote] = useState<string | null>(null);
 
   const catalog = useQuery({
     queryKey: subscriptionKeys.catalog(),
@@ -64,37 +76,84 @@ export function PlansPage() {
         : shouldRetry(failureCount, error),
   });
 
-  const currentPlanId =
-    ownerPlan.plan?.id ?? subscription.data?.planId ?? null;
-  const planNames = useMemo(
-    () => planNameResolver(catalog.data?.plans ?? []),
-    [catalog.data],
-  );
+  const planById = useMemo(() => {
+    const byId = new Map((catalog.data?.plans ?? []).map((plan) => [plan.id, plan]));
+    return (planId: string | null | undefined) =>
+      planId ? (byId.get(planId) ?? null) : null;
+  }, [catalog.data]);
 
-  const paused = useMutation({
-    mutationFn: () => pauseVenueSubscription(establishmentId!),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(
-        subscriptionKeys.subscription(establishmentId ?? undefined),
-        updated,
+  const effectivePlanId =
+    subscription.data?.effectivePlanId ?? ownerPlan.plan?.id ?? null;
+  const currentTier = planById(effectivePlanId)?.tier ?? null;
+
+  const refreshSubscription = () => {
+    void queryClient.invalidateQueries({
+      queryKey: subscriptionKeys.subscription(establishmentId ?? undefined),
+    });
+    void ownerPlan.refetch();
+  };
+
+  const quoteUpgrade = useMutation({
+    mutationFn: (plan: PlanOffer) => quotePlanUpgrade(establishmentId!, plan.id),
+    onSuccess: (created, plan) => {
+      setQuote(created);
+      setActionMessage(
+        `Cotización para ${plan.name}: ${formatPlanAmount(created.amountMinor)} por los ${created.remainingDays} días restantes del ciclo. Confírmala para activar el cobro.`,
       );
-      setActionMessage('La suscripción quedó en pausa. Puedes reactivarla cuando quieras.');
+    },
+    onError: () => setQuote(null),
+  });
+
+  const confirmUpgrade = useMutation({
+    mutationFn: async (created: UpgradeQuote) => {
+      const session = await confirmPlanUpgrade(establishmentId!, created.id);
+      await openDavipayCheckout(session);
+      return session;
+    },
+    onSuccess: () => {
+      setQuote(null);
+      setProviderNote(
+        'DaviPay recibió el cobro del ascenso. El plan nuevo se aplica cuando el proveedor confirma el pago; refresca el estado en unos segundos.',
+      );
+      refreshSubscription();
     },
   });
 
-  const resumed = useMutation({
-    mutationFn: () => resumeVenueSubscription(establishmentId!),
+  const downgrade = useMutation({
+    mutationFn: (plan: PlanOffer) => schedulePlanDowngrade(establishmentId!, plan.id),
     onSuccess: (updated) => {
       queryClient.setQueryData(
         subscriptionKeys.subscription(establishmentId ?? undefined),
         updated,
       );
-      setActionMessage('La suscripción volvió a estar activa.');
+      setActionMessage(
+        updated.pendingChange
+          ? `Descenso programado para el ${formatBillingDate(updated.pendingChange.effectiveAt)}.`
+          : 'Descenso programado para el final del ciclo pagado.',
+      );
+    },
+  });
+
+  const pendingPayment = useMutation({
+    mutationFn: async () => {
+      const session = await startPendingPayment(establishmentId!);
+      await openDavipayCheckout(session);
+      return session;
+    },
+    onSuccess: () => {
+      setProviderNote(
+        'DaviPay recibió el pago del período pendiente. El plan se aplica cuando el proveedor confirma el cobro.',
+      );
+      refreshSubscription();
     },
   });
 
   const subscriptionError = subscription.error;
-  const actionError = paused.error ?? resumed.error;
+  const actionError =
+    quoteUpgrade.error ??
+    confirmUpgrade.error ??
+    downgrade.error ??
+    pendingPayment.error;
 
   return (
     <section className="dash-page plan-page">
@@ -102,8 +161,8 @@ export function PlansPage() {
         <div>
           <h2>Mi plan</h2>
           <p>
-            Compara las prestaciones, revisa el importe y las fechas de tu
-            suscripción antes de cambiarla.
+            Compara precio y límites, revisa el estado de tu suscripción y
+            contrata o cambia de plan.
           </p>
         </div>
       </header>
@@ -133,9 +192,9 @@ export function PlansPage() {
             </div>
           )}
 
-          {ownerPlan.plan && (
+          {(ownerPlan.plan || subscription.data) && (
             <p className="plan-summary-name">
-              {ownerPlan.plan.name}
+              {subscription.data?.effectivePlanName ?? ownerPlan.plan?.name}
               {subscription.data && (
                 <span className={`plan-status plan-status-${subscription.data.status}`}>
                   {subscriptionStatusLabel(subscription.data.status)}
@@ -151,7 +210,7 @@ export function PlansPage() {
           {subscriptionError && planEndpointFailure(subscriptionError) === 'missing' && (
             <p className="dash-empty">
               La API todavía no publica el detalle de la suscripción (importe,
-              fechas e historial). Te mostramos solo el plan activo.
+              fechas y períodos). Te mostramos solo el plan efectivo.
             </p>
           )}
 
@@ -159,22 +218,32 @@ export function PlansPage() {
             <p className="dash-empty">{SUBSCRIPTION_SERVER_ERROR}</p>
           )}
 
-          {subscriptionError && !planEndpointFailure(subscriptionError) && (
-            <p className="dash-form-error">{apiMessage(subscriptionError)}</p>
-          )}
+          {subscriptionError &&
+            !planEndpointFailure(subscriptionError) &&
+            !(subscriptionError instanceof ApiError && subscriptionError.status === 403) && (
+              <p className="dash-form-error">{apiMessage(subscriptionError)}</p>
+            )}
 
           {subscription.data && (
             <>
               <dl className="plan-facts">
                 <div>
+                  <dt>Plan contratado</dt>
+                  <dd>{subscription.data.planName}</dd>
+                </div>
+                <div>
+                  <dt>Plan efectivo</dt>
+                  <dd>{subscription.data.effectivePlanName}</dd>
+                </div>
+                <div>
                   <dt>Importe</dt>
                   <dd>{subscriptionAmountLabel(subscription.data)}</dd>
                 </div>
                 <div>
-                  <dt>Periodo actual</dt>
+                  <dt>Período actual</dt>
                   <dd>
-                    {formatBillingDate(subscription.data.currentPeriodStart)} –{' '}
-                    {formatBillingDate(subscription.data.currentPeriodEnd)}
+                    {formatBillingDate(subscription.data.currentPeriod?.startsAt ?? null)} –{' '}
+                    {formatBillingDate(subscription.data.currentPeriod?.endsAt ?? null)}
                   </dd>
                 </div>
                 <div>
@@ -182,68 +251,119 @@ export function PlansPage() {
                   <dd>{formatBillingDate(subscription.data.nextChargeAt)}</dd>
                 </div>
                 <div>
-                  <dt>Método de pago</dt>
+                  <dt>Último cargo</dt>
                   <dd>
-                    {maskedPaymentMethodLabel(subscription.data.paymentMethod) ??
-                      'Sin tarjeta guardada'}
+                    {subscription.data.latestCharge
+                      ? `${formatPlanAmount(subscription.data.latestCharge.amountMinor)} · ${
+                          CHARGE_STATUS_LABEL[subscription.data.latestCharge.status]
+                        }`
+                      : 'Sin cargos'}
                   </dd>
                 </div>
               </dl>
 
+              {awaitingProviderConfirmation(subscription.data) && (
+                <p className="plan-checkout-note" role="status">
+                  El pago está pendiente de confirmación del proveedor. Mientras
+                  tanto la sede mantiene los límites de{' '}
+                  {subscription.data.effectivePlanName}.
+                </p>
+              )}
+
+              {subscription.data.pendingChange && (
+                <p className="plan-consents-state">
+                  Cambio programado a{' '}
+                  <strong>
+                    {planById(subscription.data.pendingChange.planId)?.name ??
+                      subscription.data.pendingChange.planId}
+                  </strong>{' '}
+                  desde {formatBillingDate(subscription.data.pendingChange.effectiveAt)}.
+                </p>
+              )}
+
               <div className="plan-summary-actions">
-                {subscriptionCanPause(subscription.data) && (
-                  <button
-                    type="button"
-                    className="dash-payment-secondary"
-                    disabled={paused.isPending}
-                    onClick={() => paused.mutate()}
-                  >
-                    {paused.isPending ? 'Pausando…' : 'Pausar suscripción'}
-                  </button>
-                )}
-                {subscriptionCanResume(subscription.data) && (
+                {subscriptionCanPayPending(subscription.data) && (
                   <button
                     type="button"
                     className="dash-lime"
-                    disabled={resumed.isPending}
-                    onClick={() => resumed.mutate()}
+                    disabled={pendingPayment.isPending}
+                    onClick={() => pendingPayment.mutate()}
                   >
-                    {resumed.isPending ? 'Reactivando…' : 'Reactivar suscripción'}
+                    {pendingPayment.isPending
+                      ? 'Abriendo pago…'
+                      : 'Pagar período pendiente'}
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="dash-payment-secondary"
+                  onClick={refreshSubscription}
+                >
+                  Verificar estado
+                </button>
               </div>
-
-              <h4>Cambios de plan</h4>
-              {subscription.data.history.length === 0 ? (
-                <p className="dash-empty">Todavía no hay cambios registrados.</p>
-              ) : (
-                <ol className="plan-history">
-                  {historyLines(subscription.data.history, planNames).map((line) => (
-                    <li key={line.id}>
-                      <p className="plan-history-title">{line.title}</p>
-                      <p>{line.detail}</p>
-                      <p className="plan-history-date">{formatBillingDate(line.at)}</p>
-                    </li>
-                  ))}
-                </ol>
-              )}
 
               {subscription.data.consents && (
                 <p className="plan-consents-state">
-                  Guardar tarjeta:{' '}
-                  <strong>{subscription.data.consents.savedCard ? 'autorizado' : 'no autorizado'}</strong>
+                  Datos de tarjeta:{' '}
+                  <strong>{consentLabel(subscription.data.consents.maskedCardData)}</strong>
+                  {' · '}Referencia del proveedor:{' '}
+                  <strong>{consentLabel(subscription.data.consents.storedReference)}</strong>
                   {' · '}Cobro automático:{' '}
-                  <strong>{subscription.data.consents.autoCharge ? 'autorizado y revocable' : 'no autorizado'}</strong>
+                  <strong>{consentLabel(subscription.data.autoChargeConsent)}</strong>
                 </p>
+              )}
+
+              <h4>Períodos</h4>
+              {subscription.data.periods.length === 0 ? (
+                <p className="dash-empty">Todavía no hay períodos facturados.</p>
+              ) : (
+                <ol className="plan-history">
+                  {periodLines(subscription.data.periods).map((line) => (
+                    <li key={line.id}>
+                      <p className="plan-history-title">{line.title}</p>
+                      <p>{line.detail}</p>
+                    </li>
+                  ))}
+                </ol>
               )}
             </>
           )}
         </section>
       )}
 
+      {quote && (
+        <section className="dash-card plan-quote" aria-labelledby="plan-quote-title">
+          <h3 id="plan-quote-title">Confirmar ascenso</h3>
+          <p>
+            Importe prorrateado por el resto del ciclo:{' '}
+            <strong>{formatPlanAmount(quote.amountMinor)}</strong> (vence{' '}
+            {formatBillingDate(quote.expiresAt)}).
+          </p>
+          <div className="plan-summary-actions">
+            <button
+              type="button"
+              className="dash-lime"
+              disabled={confirmUpgrade.isPending}
+              onClick={() => confirmUpgrade.mutate(quote)}
+            >
+              {confirmUpgrade.isPending ? 'Abriendo checkout…' : 'Confirmar y pagar'}
+            </button>
+            <button
+              type="button"
+              className="dash-payment-secondary"
+              disabled={confirmUpgrade.isPending}
+              onClick={() => setQuote(null)}
+            >
+              Descartar
+            </button>
+          </div>
+        </section>
+      )}
+
       <section className="dash-card plan-compare" aria-labelledby="plan-compare-title">
         <h3 id="plan-compare-title">Comparador de planes</h3>
-        <p>Precio, periodicidad y prestaciones tal como los publica la API.</p>
+        <p>Precio por periodicidad y límites tal como los publica la API.</p>
 
         {catalog.isPending && <p className="dash-empty">Cargando planes…</p>}
 
@@ -271,15 +391,43 @@ export function PlansPage() {
         {catalog.data && (
           <PlanComparison
             plans={catalog.data.plans}
-            currentPlanId={currentPlanId}
+            currentPlanId={effectivePlanId}
             renderAction={(plan) => {
               const availability = checkoutAvailability({
-                catalog: catalog.data,
                 plan,
                 subscription: subscription.data,
               });
               if (availability.reason === 'current') {
                 return <p className="plan-action-note">Es tu plan actual.</p>;
+              }
+
+              // Con una suscripción activa, un plan de otro nivel se cambia:
+              // ascenso cotizado o descenso programado. El Free solo se ofrece
+              // como descenso; sin suscripción activa, el Free no se contrata.
+              const transition = planTransition(plan, subscription.data, currentTier);
+              if (transition === 'upgrade') {
+                return (
+                  <button
+                    type="button"
+                    className="dash-lime"
+                    disabled={quoteUpgrade.isPending}
+                    onClick={() => quoteUpgrade.mutate(plan)}
+                  >
+                    {quoteUpgrade.isPending ? 'Cotizando…' : 'Ascender de plan'}
+                  </button>
+                );
+              }
+              if (transition === 'downgrade') {
+                return (
+                  <button
+                    type="button"
+                    className="dash-payment-secondary"
+                    disabled={downgrade.isPending}
+                    onClick={() => downgrade.mutate(plan)}
+                  >
+                    {downgrade.isPending ? 'Programando…' : 'Programar descenso'}
+                  </button>
+                );
               }
               if (availability.reason === 'free') {
                 return <p className="plan-action-note">Plan sin costo.</p>;
@@ -291,7 +439,7 @@ export function PlansPage() {
                   disabled={!availability.available}
                   onClick={() => setCheckoutPlan(plan)}
                 >
-                  {availability.available ? 'Elegir este plan' : 'Checkout no disponible'}
+                  {availability.available ? 'Contratar este plan' : 'Checkout no disponible'}
                 </button>
               );
             }}
@@ -304,19 +452,31 @@ export function PlansPage() {
           {actionMessage}
         </p>
       )}
+      {providerNote && (
+        <p className="dash-form-ok" role="status">
+          {providerNote}
+        </p>
+      )}
       {actionError && (
         <p className="dash-form-error" role="alert">
           {apiMessage(actionError)}
         </p>
       )}
 
-      {checkoutPlan && catalog.data && establishmentId && (
+      {checkoutPlan && establishmentId && (
         <SubscriptionCheckoutDialog
           establishmentId={establishmentId}
           plan={checkoutPlan}
-          catalog={catalog.data}
-          subscription={subscription.data ?? null}
           onClose={() => setCheckoutPlan(null)}
+          onVerifying={() => {
+            setProviderNote(
+              'El plan se aplica cuando el proveedor confirma el pago. Refresca el estado para verlo.',
+            );
+            refreshSubscription();
+          }}
+          openCheckout={async (session: DavipaySession) => {
+            await openDavipayCheckout(session);
+          }}
         />
       )}
     </section>

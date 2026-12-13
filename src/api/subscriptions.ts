@@ -1,120 +1,188 @@
-import { ApiError, request, requestForCurrentSession } from './client';
+import { ApiError, requestForCurrentSession } from './client';
 
 /**
  * Planes y suscripción de una sede.
  *
- * Contrato **provisional**: la API de este bloque todavía no publica estos
- * endpoints (ver `docs/planes-suscripciones.md`). El cliente no inventa datos:
- * el catálogo solo se pinta si la API responde, y el checkout solo se habilita
- * cuando la propia API declara que soporta los consentimientos. El endpoint de
- * capacidades sí existe hoy y es el que alimenta el plan actual.
+ * Contrato real de `api-cu-suscripciones` (`feature/cu-suscripciones`). La API
+ * es la única autoridad: el portal no calcula precios, prorrateos, estados de
+ * cobro ni consentimientos, y nunca aplica un plan por su cuenta. Un plan de
+ * pago se aplica **solo** cuando el webhook firmado del proveedor confirma el
+ * pago; mientras tanto la sede conserva los límites del plan efectivo (Free).
+ *
+ * Endpoints:
+ * - `GET  /subscriptions/plans`                              catálogo (con sesión)
+ * - `GET  /establishments/:id/subscription`                  estado actual
+ * - `POST /establishments/:id/subscription`                  contratar un plan
+ * - `POST /establishments/:id/subscription/payment-session`  pagar período pendiente
+ * - `POST /establishments/:id/subscription/upgrade-quote`    cotizar ascenso
+ * - `POST /establishments/:id/subscription/upgrade`          activar cotización
+ * - `POST /establishments/:id/subscription/downgrade`        programar descenso
  */
 
-export type BillingPeriodicity = 'monthly' | 'yearly';
+export type Periodicity = 'monthly' | 'quarterly' | 'yearly';
 
-export interface PlanBenefit {
-  capability: string;
-  label: string;
+export interface PlanLimits {
+  spaces: number;
+  monthlyBookings: number;
+}
+
+/** Precio por periodicidad en la unidad mínima, como string decimal. */
+export interface PlanPrices {
+  monthly: string;
+  quarterly: string;
+  yearly: string;
 }
 
 export interface PlanOffer {
   id: string;
   name: string;
-  /** Precio por periodo en la unidad mínima, como string decimal. */
-  priceMinor: string;
-  currency: string;
-  periodicity: BillingPeriodicity;
-  benefits: PlanBenefit[];
-}
-
-export interface CheckoutConsentSupport {
-  /** La API puede guardar la tarjeta para próximos cobros. */
-  savedCard: boolean;
-  /** La API puede cobrar automáticamente y el usuario puede revocarlo. */
-  autoCharge: boolean;
-}
-
-export interface PlanCheckoutSupport {
-  supported: boolean;
-  consents: CheckoutConsentSupport;
+  /** Orden comercial: un ascenso sube de nivel y un descenso lo baja. */
+  tier: number;
+  /** `null` en Free: no se contrata ni se cobra. */
+  prices: PlanPrices | null;
+  limits: PlanLimits;
 }
 
 export interface PlanCatalog {
   currency: string;
+  periodicities: Periodicity[];
   plans: PlanOffer[];
-  checkout: PlanCheckoutSupport;
 }
 
-export type SubscriptionStatus = 'active' | 'paused' | 'past_due' | 'cancelled';
-
-export type SubscriptionHistoryType =
-  | 'created'
-  | 'plan_change'
+/** `none` = la sede nunca contrató; sigue con los límites Free. */
+export type SubscriptionStatus =
+  | 'none'
+  | 'pending_payment'
+  | 'active'
   | 'paused'
-  | 'resumed'
-  | 'cancelled';
+  | 'expired';
 
-/** Datos enmascarados: nunca llega el número completo de la tarjeta al front. */
-export interface MaskedPaymentMethod {
-  brand: string;
-  last4: string;
-  expMonth: number | null;
-  expYear: number | null;
+export type SubscriptionPeriodStatus = 'pending' | 'paid' | 'failed' | 'expired';
+
+export type SubscriptionChargeStatus = 'pending' | 'approved' | 'declined' | 'failed';
+
+export interface ConsentState {
+  granted: boolean;
+  grantedAt: string | null;
+  revokedAt: string | null;
 }
 
-export interface SubscriptionHistoryEntry {
+export interface SubscriptionPeriod {
   id: string;
-  type: SubscriptionHistoryType;
-  at: string;
-  fromPlanId: string | null;
-  toPlanId: string | null;
-  amountMinor: string | null;
-  currency: string | null;
+  startsAt: string;
+  endsAt: string;
+  dueAt: string;
+  amountMinor: string;
+  currency: string;
+  status: SubscriptionPeriodStatus;
+  paidAt: string | null;
+}
+
+export interface SubscriptionCharge {
+  id: string;
+  reference: string;
+  status: SubscriptionChargeStatus;
+  amountMinor: string;
+  currency: string;
+  providerStatus: string | null;
+  createdAt: string;
+  confirmedAt: string | null;
 }
 
 export interface VenueSubscription {
-  id: string;
+  establishmentId: string;
+  status: SubscriptionStatus;
+  /** Plan contratado (Free si la sede nunca contrató). */
   planId: string;
   planName: string;
-  status: SubscriptionStatus;
-  amountMinor: string;
+  /** Plan usable hoy: Free mientras no haya un pago confirmado. */
+  effectivePlanId: string;
+  effectivePlanName: string;
+  effectiveLimits: PlanLimits;
+  periodicity: Periodicity | null;
+  priceMinor: string | null;
   currency: string;
-  periodicity: BillingPeriodicity;
-  startedAt: string;
-  currentPeriodStart: string | null;
-  currentPeriodEnd: string | null;
+  currentPeriod: { startsAt: string; endsAt: string } | null;
   nextChargeAt: string | null;
-  pausedAt: string | null;
-  paymentMethod: MaskedPaymentMethod | null;
-  consents: CheckoutConsentSupport;
-  history: SubscriptionHistoryEntry[];
+  autoRenew: boolean;
+  cancelAtPeriodEnd: boolean;
+  autoChargeConsent: ConsentState;
+  pendingChange: { planId: string; effectiveAt: string } | null;
+  consents: {
+    storedReference: ConsentState;
+    maskedCardData: ConsentState;
+  };
+  periods: SubscriptionPeriod[];
+  latestCharge: SubscriptionCharge | null;
 }
 
+/** Contexto real de la sede: plan activo y capacidades contratadas. */
 export interface VenueCapabilities {
   establishmentId: string;
   plan: { id: string; name: string };
   capabilities: string[];
 }
 
-export interface SubscriptionCheckout {
-  /** URL hospedada por la pasarela; el portal no captura datos de tarjeta. */
-  checkoutUrl: string;
+/** Cotización de ascenso: no cobra; el llamador debe confirmarla. */
+export interface UpgradeQuote {
+  id: string;
+  fromPlanId: string;
+  toPlanId: string;
+  amountMinor: string;
+  currency: string;
+  remainingDays: number;
+  periodStart: string;
+  periodEnd: string;
+  expiresAt: string;
 }
 
-const PERIODICITIES: ReadonlySet<string> = new Set(['monthly', 'yearly']);
+/**
+ * Sesión de pago creada por la API. El formulario lo presenta DaviPay: el
+ * portal solo entrega el `sessionId` y nunca recibe datos de tarjeta.
+ */
+export interface SubscriptionCheckout {
+  subscriptionId: string;
+  chargeId: string;
+  reference: string;
+  amountMinor: string;
+  currency: string;
+  checkout: {
+    sessionId: string;
+    checkoutScriptUrl: string;
+    testMode: boolean;
+  };
+}
+
+const PERIODICITIES: ReadonlySet<string> = new Set([
+  'monthly',
+  'quarterly',
+  'yearly',
+]);
 const SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set([
+  'none',
+  'pending_payment',
   'active',
   'paused',
-  'past_due',
-  'cancelled',
+  'expired',
 ]);
-const HISTORY_TYPES: ReadonlySet<string> = new Set([
-  'created',
-  'plan_change',
-  'paused',
-  'resumed',
-  'cancelled',
+const PERIOD_STATUSES: ReadonlySet<string> = new Set([
+  'pending',
+  'paid',
+  'failed',
+  'expired',
 ]);
+const CHARGE_STATUSES: ReadonlySet<string> = new Set([
+  'pending',
+  'approved',
+  'declined',
+  'failed',
+]);
+
+export const PLAN_PERIODICITIES: readonly Periodicity[] = [
+  'monthly',
+  'quarterly',
+  'yearly',
+];
 
 function contractError(code: string, message: string): ApiError {
   return new ApiError(502, { status: 502, code, message });
@@ -136,9 +204,17 @@ function readMinor(value: unknown): string | null {
   return null;
 }
 
-function readPeriodicity(value: unknown): BillingPeriodicity | null {
+function readCount(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
+  return null;
+}
+
+function readPeriodicity(value: unknown): Periodicity | null {
   return typeof value === 'string' && PERIODICITIES.has(value)
-    ? (value as BillingPeriodicity)
+    ? (value as Periodicity)
     : null;
 }
 
@@ -146,64 +222,47 @@ function readBoolean(value: unknown): boolean {
   return value === true;
 }
 
-function normalizeBenefit(raw: unknown): PlanBenefit | null {
+function normalizeLimits(raw: unknown): PlanLimits | null {
   if (!isRecord(raw)) return null;
-  const capability = readString(raw.capability);
-  const label = readString(raw.label);
-  if (!capability || !label) return null;
-  return { capability, label };
+  const spaces = readCount(raw.spaces);
+  const monthlyBookings = readCount(raw.monthlyBookings);
+  if (spaces === null || monthlyBookings === null) return null;
+  return { spaces, monthlyBookings };
 }
 
-function normalizePlan(raw: unknown, fallbackCurrency: string): PlanOffer | null {
+function normalizePrices(raw: unknown): PlanPrices | null {
+  if (!isRecord(raw)) return null;
+  const monthly = readMinor(raw.monthly);
+  const quarterly = readMinor(raw.quarterly);
+  const yearly = readMinor(raw.yearly);
+  if (monthly === null || quarterly === null || yearly === null) return null;
+  return { monthly, quarterly, yearly };
+}
+
+function normalizePlan(raw: unknown): PlanOffer | null {
   if (!isRecord(raw)) return null;
   const id = readString(raw.id);
   const name = readString(raw.name);
-  const priceMinor = readMinor(raw.priceMinor);
-  const periodicity = readPeriodicity(raw.periodicity);
-  if (!id || !name || priceMinor === null || !periodicity) return null;
+  const tier = readCount(raw.tier);
+  const limits = normalizeLimits(raw.limits);
+  if (!id || !name || tier === null || !limits) return null;
 
   return {
     id,
     name,
-    priceMinor,
-    currency: readString(raw.currency) ?? fallbackCurrency,
-    periodicity,
-    benefits: Array.isArray(raw.benefits)
-      ? raw.benefits.map(normalizeBenefit).filter((item): item is PlanBenefit => item !== null)
-      : [],
-  };
-}
-
-function normalizeConsentSupport(raw: unknown): CheckoutConsentSupport {
-  const source = isRecord(raw) ? raw : {};
-  return {
-    savedCard: readBoolean(source.savedCard),
-    autoCharge: readBoolean(source.autoCharge),
-  };
-}
-
-function normalizeCheckoutSupport(raw: unknown): PlanCheckoutSupport {
-  if (!isRecord(raw)) return { supported: false, consents: normalizeConsentSupport(null) };
-  // Solo se habilita si la API lo afirma explícitamente, y sin soporte no hay
-  // consentimientos que ofrecer: el portal no captura nada.
-  const supported = readBoolean(raw.supported);
-  return {
-    supported,
-    consents: normalizeConsentSupport(supported ? raw.consents : null),
+    tier,
+    // Free llega con `prices: null`: no se contrata ni se cobra.
+    prices: raw.prices === null ? null : normalizePrices(raw.prices),
+    limits,
   };
 }
 
 /**
- * Catálogo de planes. Público: se pide a `/public/plans` sin sesión.
- *
- * Un 404/501 no es un error fatal para el portal: el llamador lo trata como
- * "la API todavía no publica el catálogo" y la vista lo dice sin inventar
- * precios.
+ * Catálogo comercial. La API lo expone con `@AuthenticatedOnly`, así que la
+ * vista pública no lo pide sin sesión y remite al acceso.
  */
 export async function fetchPlanCatalog(): Promise<PlanCatalog> {
-  const data = await request<unknown>('/public/plans', {
-    skipAuthRefresh: true,
-  });
+  const data = await requestForCurrentSession<unknown>('/subscriptions/plans');
 
   if (!isRecord(data) || !Array.isArray(data.plans)) {
     throw contractError(
@@ -212,15 +271,26 @@ export async function fetchPlanCatalog(): Promise<PlanCatalog> {
     );
   }
 
-  const currency = readString(data.currency) ?? 'COP';
   const plans = data.plans
-    .map((item) => normalizePlan(item, currency))
+    .map(normalizePlan)
     .filter((item): item is PlanOffer => item !== null);
 
+  if (plans.length === 0) {
+    throw contractError(
+      'PLAN_CATALOG_CONTRACT_INVALID',
+      'La API devolvió un catálogo de planes vacío.',
+    );
+  }
+
   return {
-    currency,
+    currency: readString(data.currency) ?? 'COP',
+    periodicities: Array.isArray(data.periodicities)
+      ? data.periodicities.filter(
+          (item): item is Periodicity =>
+            typeof item === 'string' && PERIODICITIES.has(item),
+        )
+      : [...PLAN_PERIODICITIES],
     plans,
-    checkout: normalizeCheckoutSupport(data.checkout),
   };
 }
 
@@ -264,42 +334,62 @@ export async function fetchVenueCapabilities(
   };
 }
 
-function normalizePaymentMethod(raw: unknown): MaskedPaymentMethod | null {
-  if (!isRecord(raw)) return null;
-  const brand = readString(raw.brand);
-  const last4 = typeof raw.last4 === 'string' && /^\d{4}$/.test(raw.last4) ? raw.last4 : null;
-  if (!brand || !last4) return null;
-
-  const expMonth =
-    typeof raw.expMonth === 'number' && raw.expMonth >= 1 && raw.expMonth <= 12
-      ? raw.expMonth
-      : null;
-  const expYear =
-    typeof raw.expYear === 'number' && raw.expYear >= 2000 ? raw.expYear : null;
-
-  return { brand, last4, expMonth, expYear };
-}
-
-function normalizeHistoryEntry(raw: unknown): SubscriptionHistoryEntry | null {
-  if (!isRecord(raw)) return null;
-  const id = readString(raw.id);
-  const type = readString(raw.type);
-  const at = readString(raw.at);
-  if (!id || !type || !HISTORY_TYPES.has(type) || !at) return null;
-
+function normalizeConsentState(raw: unknown): ConsentState {
+  if (!isRecord(raw)) return { granted: false, grantedAt: null, revokedAt: null };
   return {
-    id,
-    type: type as SubscriptionHistoryType,
-    at,
-    fromPlanId: readString(raw.fromPlanId),
-    toPlanId: readString(raw.toPlanId),
-    amountMinor: readMinor(raw.amountMinor),
-    currency: readString(raw.currency),
+    granted: readBoolean(raw.granted),
+    grantedAt: readString(raw.grantedAt),
+    revokedAt: readString(raw.revokedAt),
   };
 }
 
-function normalizeSubscription(data: unknown, establishmentId: string): VenueSubscription {
-  void establishmentId;
+function normalizePeriod(raw: unknown): SubscriptionPeriod | null {
+  if (!isRecord(raw)) return null;
+  const id = readString(raw.id);
+  const startsAt = readString(raw.startsAt);
+  const endsAt = readString(raw.endsAt);
+  const amountMinor = readMinor(raw.amountMinor);
+  const status = readString(raw.status);
+  if (!id || !startsAt || !endsAt || amountMinor === null) return null;
+  if (!status || !PERIOD_STATUSES.has(status)) return null;
+
+  return {
+    id,
+    startsAt,
+    endsAt,
+    dueAt: readString(raw.dueAt) ?? endsAt,
+    amountMinor,
+    currency: readString(raw.currency) ?? 'COP',
+    status: status as SubscriptionPeriodStatus,
+    paidAt: readString(raw.paidAt),
+  };
+}
+
+function normalizeCharge(raw: unknown): SubscriptionCharge | null {
+  if (!isRecord(raw)) return null;
+  const id = readString(raw.id);
+  const reference = readString(raw.reference);
+  const status = readString(raw.status);
+  const amountMinor = readMinor(raw.amountMinor);
+  if (!id || !reference || !status || !CHARGE_STATUSES.has(status)) return null;
+  if (amountMinor === null) return null;
+
+  return {
+    id,
+    reference,
+    status: status as SubscriptionChargeStatus,
+    amountMinor,
+    currency: readString(raw.currency) ?? 'COP',
+    providerStatus: readString(raw.providerStatus),
+    createdAt: readString(raw.createdAt) ?? '',
+    confirmedAt: readString(raw.confirmedAt),
+  };
+}
+
+function normalizeSubscription(
+  data: unknown,
+  establishmentId: string,
+): VenueSubscription {
   if (!isRecord(data)) {
     throw contractError(
       'SUBSCRIPTION_CONTRACT_INVALID',
@@ -307,24 +397,23 @@ function normalizeSubscription(data: unknown, establishmentId: string): VenueSub
     );
   }
 
-  const plan = isRecord(data.plan) ? data.plan : null;
-  const planId = plan ? readString(plan.id) : null;
-  const planName = plan ? readString(plan.name) : null;
   const status = readString(data.status);
-  const amountMinor = readMinor(data.amountMinor);
+  const planId = readString(data.planId);
+  const planName = readString(data.planName);
+  const effectivePlanId = readString(data.effectivePlanId);
+  const effectivePlanName = readString(data.effectivePlanName);
+  const effectiveLimits = normalizeLimits(data.effectiveLimits);
   const currency = readString(data.currency);
-  const periodicity = readPeriodicity(data.periodicity);
-  const startedAt = readString(data.startedAt);
 
   if (
-    !planId ||
-    !planName ||
     !status ||
     !SUBSCRIPTION_STATUSES.has(status) ||
-    amountMinor === null ||
-    !currency ||
-    !periodicity ||
-    !startedAt
+    !planId ||
+    !planName ||
+    !effectivePlanId ||
+    !effectivePlanName ||
+    !effectiveLimits ||
+    !currency
   ) {
     throw contractError(
       'SUBSCRIPTION_CONTRACT_INVALID',
@@ -332,74 +421,72 @@ function normalizeSubscription(data: unknown, establishmentId: string): VenueSub
     );
   }
 
+  if (data.establishmentId !== establishmentId) {
+    throw contractError(
+      'SUBSCRIPTION_VENUE_MISMATCH',
+      'La API devolvió la suscripción de otra sede.',
+    );
+  }
+
+  const consents = isRecord(data.consents) ? data.consents : {};
+  const period = data.currentPeriod;
+  const pending = data.pendingChange;
+  const periodStartsAt = isRecord(period) ? readString(period.startsAt) : null;
+  const periodEndsAt = isRecord(period) ? readString(period.endsAt) : null;
+  const pendingPlanId = isRecord(pending) ? readString(pending.planId) : null;
+  const pendingAt = isRecord(pending) ? readString(pending.effectiveAt) : null;
+
   return {
-    id: readString(data.id) ?? '',
+    establishmentId,
+    status: status as SubscriptionStatus,
     planId,
     planName,
-    status: status as SubscriptionStatus,
-    amountMinor,
+    effectivePlanId,
+    effectivePlanName,
+    effectiveLimits,
+    periodicity: readPeriodicity(data.periodicity),
+    priceMinor: readMinor(data.priceMinor),
     currency,
-    periodicity,
-    startedAt,
-    currentPeriodStart: readString(data.currentPeriodStart),
-    currentPeriodEnd: readString(data.currentPeriodEnd),
+    currentPeriod:
+      periodStartsAt && periodEndsAt
+        ? { startsAt: periodStartsAt, endsAt: periodEndsAt }
+        : null,
     nextChargeAt: readString(data.nextChargeAt),
-    pausedAt: readString(data.pausedAt),
-    paymentMethod: normalizePaymentMethod(data.paymentMethod),
-    consents: normalizeConsentSupport(data.consents),
-    history: Array.isArray(data.history)
-      ? data.history
-          .map(normalizeHistoryEntry)
-          .filter((item): item is SubscriptionHistoryEntry => item !== null)
+    autoRenew: readBoolean(data.autoRenew),
+    cancelAtPeriodEnd: readBoolean(data.cancelAtPeriodEnd),
+    autoChargeConsent: normalizeConsentState(data.autoChargeConsent),
+    pendingChange:
+      pendingPlanId && pendingAt
+        ? { planId: pendingPlanId, effectiveAt: pendingAt }
+        : null,
+    consents: {
+      storedReference: normalizeConsentState(consents.storedReference),
+      maskedCardData: normalizeConsentState(consents.maskedCardData),
+    },
+    periods: Array.isArray(data.periods)
+      ? data.periods
+          .map(normalizePeriod)
+          .filter((item): item is SubscriptionPeriod => item !== null)
       : [],
+    latestCharge: normalizeCharge(data.latestCharge),
   };
 }
 
-/** Suscripción de la sede: importe, fechas, consentimientos e historial. */
+function subscriptionPath(establishmentId: string, suffix = ''): string {
+  return `/establishments/${encodeURIComponent(establishmentId)}/subscription${suffix}`;
+}
+
+/**
+ * Estado de la suscripción: plan contratado y efectivo, período vigente,
+ * consentimientos, períodos y último cargo.
+ */
 export async function fetchVenueSubscription(
   establishmentId: string,
 ): Promise<VenueSubscription> {
   const data = await requestForCurrentSession<unknown>(
-    `/establishments/${encodeURIComponent(establishmentId)}/subscription`,
+    subscriptionPath(establishmentId),
   );
   return normalizeSubscription(data, establishmentId);
-}
-
-export interface CheckoutConsentInput {
-  savedCard: boolean;
-  autoCharge: boolean;
-}
-
-/**
- * Cambios de plan y pausa/reactivación. La API responde la suscripción
- * actualizada; el cliente no calcula importes.
- */
-export function requestPlanChange(
-  establishmentId: string,
-  planId: string,
-): Promise<VenueSubscription> {
-  return requestForCurrentSession<unknown>(
-    `/establishments/${encodeURIComponent(establishmentId)}/subscription/plan`,
-    { method: 'POST', data: { planId } },
-  ).then((data) => normalizeSubscription(data, establishmentId));
-}
-
-export function pauseVenueSubscription(
-  establishmentId: string,
-): Promise<VenueSubscription> {
-  return requestForCurrentSession<unknown>(
-    `/establishments/${encodeURIComponent(establishmentId)}/subscription/pause`,
-    { method: 'POST', data: {} },
-  ).then((data) => normalizeSubscription(data, establishmentId));
-}
-
-export function resumeVenueSubscription(
-  establishmentId: string,
-): Promise<VenueSubscription> {
-  return requestForCurrentSession<unknown>(
-    `/establishments/${encodeURIComponent(establishmentId)}/subscription/resume`,
-    { method: 'POST', data: {} },
-  ).then((data) => normalizeSubscription(data, establishmentId));
 }
 
 /** Solo acepta enlaces http(s): nunca `javascript:` ni `data:`. */
@@ -418,43 +505,153 @@ export function safeCheckoutUrl(raw: unknown): string | null {
 }
 
 /**
- * Abre el checkout hospedado. El portal solo envía el plan y los
- * consentimientos aceptados; los datos de tarjeta se capturan en la pasarela.
+ * Normaliza la sesión de pago. Sin `sessionId` ni script del proveedor no hay
+ * forma de cobrar, así que el cliente falla en vez de fingir una compra.
  */
-export async function startSubscriptionCheckout(
-  establishmentId: string,
-  input: { planId: string; consents: CheckoutConsentInput },
-): Promise<SubscriptionCheckout> {
-  const data = await requestForCurrentSession<unknown>(
-    `/establishments/${encodeURIComponent(establishmentId)}/subscription/checkout`,
-    {
-      method: 'POST',
-      data: {
-        planId: input.planId,
-        consents: {
-          savedCard: input.consents.savedCard,
-          autoCharge: input.consents.autoCharge,
-        },
-      },
-    },
-  );
-
-  if (!isRecord(data)) {
+function normalizeCheckout(data: unknown): SubscriptionCheckout {
+  if (!isRecord(data) || !isRecord(data.checkout)) {
     throw contractError(
       'SUBSCRIPTION_CHECKOUT_CONTRACT_INVALID',
       'La API devolvió un checkout inválido.',
     );
   }
 
-  const checkoutUrl = safeCheckoutUrl(data.checkoutUrl);
-  if (!checkoutUrl) {
+  const sessionId = readString(data.checkout.sessionId);
+  const checkoutScriptUrl = safeCheckoutUrl(data.checkout.checkoutScriptUrl);
+  const reference = readString(data.reference);
+  const amountMinor = readMinor(data.amountMinor);
+
+  if (!sessionId || !checkoutScriptUrl) {
     throw contractError(
-      'SUBSCRIPTION_CHECKOUT_URL_INVALID',
-      'La API devolvió un enlace de pago no seguro.',
+      'SUBSCRIPTION_CHECKOUT_SESSION_INVALID',
+      'La API devolvió una sesión de pago sin checkout del proveedor.',
+    );
+  }
+  if (!reference || amountMinor === null) {
+    throw contractError(
+      'SUBSCRIPTION_CHECKOUT_CONTRACT_INVALID',
+      'La API devolvió un checkout sin importe de referencia.',
     );
   }
 
-  return { checkoutUrl };
+  return {
+    subscriptionId: readString(data.subscriptionId) ?? '',
+    chargeId: readString(data.chargeId) ?? '',
+    reference,
+    amountMinor,
+    currency: readString(data.currency) ?? 'COP',
+    checkout: {
+      sessionId,
+      checkoutScriptUrl,
+      testMode: readBoolean(data.checkout.testMode),
+    },
+  };
+}
+
+/**
+ * Contrata un plan de pago. La API crea la suscripción y el primer período y
+ * devuelve la sesión de DaviPay; el plan **no** se aplica hasta que el webhook
+ * confirma el pago. Repetir el alta responde 409.
+ */
+export async function startSubscription(
+  establishmentId: string,
+  input: { planId: string; periodicity: Periodicity },
+): Promise<SubscriptionCheckout> {
+  const data = await requestForCurrentSession<unknown>(
+    subscriptionPath(establishmentId),
+    {
+      method: 'POST',
+      data: { planId: input.planId, periodicity: input.periodicity },
+    },
+  );
+  return normalizeCheckout(data);
+}
+
+/**
+ * Reutiliza la sesión viva del período pendiente o abre el siguiente intento
+ * tras un rechazo definitivo. Sin período pendiente responde 409.
+ */
+export async function startPendingPayment(
+  establishmentId: string,
+): Promise<SubscriptionCheckout> {
+  const data = await requestForCurrentSession<unknown>(
+    subscriptionPath(establishmentId, '/payment-session'),
+    { method: 'POST', data: {} },
+  );
+  return normalizeCheckout(data);
+}
+
+/** Cotiza el ascenso por el importe restante del ciclo. No cobra. */
+export async function quotePlanUpgrade(
+  establishmentId: string,
+  planId: string,
+): Promise<UpgradeQuote> {
+  const data = await requestForCurrentSession<unknown>(
+    subscriptionPath(establishmentId, '/upgrade-quote'),
+    { method: 'POST', data: { planId } },
+  );
+
+  if (!isRecord(data)) {
+    throw contractError(
+      'UPGRADE_QUOTE_CONTRACT_INVALID',
+      'La API devolvió una cotización inválida.',
+    );
+  }
+
+  const id = readString(data.id);
+  const fromPlanId = readString(data.fromPlanId);
+  const toPlanId = readString(data.toPlanId);
+  const amountMinor = readMinor(data.amountMinor);
+
+  if (!id || !fromPlanId || !toPlanId || amountMinor === null) {
+    throw contractError(
+      'UPGRADE_QUOTE_CONTRACT_INVALID',
+      'La API devolvió una cotización sin los datos mínimos.',
+    );
+  }
+
+  return {
+    id,
+    fromPlanId,
+    toPlanId,
+    amountMinor,
+    currency: readString(data.currency) ?? 'COP',
+    remainingDays: readCount(data.remainingDays) ?? 0,
+    periodStart: readString(data.periodStart) ?? '',
+    periodEnd: readString(data.periodEnd) ?? '',
+    expiresAt: readString(data.expiresAt) ?? '',
+  };
+}
+
+/**
+ * Activa una cotización. La API exige `confirmed: true` —la confirmación
+ * explícita del importe— y solo aplica el plan cuando el pago se confirma.
+ */
+export async function confirmPlanUpgrade(
+  establishmentId: string,
+  quoteId: string,
+): Promise<SubscriptionCheckout> {
+  const data = await requestForCurrentSession<unknown>(
+    subscriptionPath(establishmentId, '/upgrade'),
+    { method: 'POST', data: { quoteId, confirmed: true } },
+  );
+  return normalizeCheckout(data);
+}
+
+/**
+ * Programa el descenso para el final del ciclo pagado. No cambia el plan
+ * actual; se aplica al confirmarse el siguiente pago. Bajar a Free también
+ * cancela la renovación.
+ */
+export async function schedulePlanDowngrade(
+  establishmentId: string,
+  planId: string,
+): Promise<VenueSubscription> {
+  const data = await requestForCurrentSession<unknown>(
+    subscriptionPath(establishmentId, '/downgrade'),
+    { method: 'POST', data: { planId } },
+  );
+  return normalizeSubscription(data, establishmentId);
 }
 
 export const subscriptionKeys = {

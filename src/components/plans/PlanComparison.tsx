@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import type { PlanOffer } from '../../api/subscriptions';
 import {
   periodicityName,
+  planLimitLines,
+  planPeriodicities,
   planPriceLabel,
   sortPlans,
 } from '../../lib/plans';
@@ -9,9 +11,9 @@ import {
 /**
  * Comparador de planes compartido por la vista pública y la del dueño.
  *
- * Es una lista de artículos con encabezado por plan: los precios y las
- * prestaciones salen del catálogo de la API, sin cálculos del cliente. El plan
- * actual se marca con `aria-current` y un texto visible.
+ * Precios por periodicidad, límites comerciales y prestaciones salen del
+ * catálogo de la API, sin cálculos del cliente: el portal nunca inventa un
+ * importe. El plan efectivo se marca con `aria-current` y un texto visible.
  */
 export function PlanComparison({
   plans,
@@ -36,6 +38,7 @@ export function PlanComparison({
     <ul className="plan-grid" aria-label={label}>
       {sortPlans(plans).map((plan) => {
         const current = plan.id === currentPlanId;
+        const periodicities = planPeriodicities(plan);
         return (
           <li key={plan.id}>
             <article
@@ -47,24 +50,34 @@ export function PlanComparison({
                 <h3 id={`plan-${plan.id}-name`}>{plan.name}</h3>
                 {current && <p className="plan-current-tag">Plan actual</p>}
               </header>
-              <p className="plan-price">{planPriceLabel(plan)}</p>
-              <p className="plan-period">Facturación {periodicityName(plan.periodicity).toLowerCase()}</p>
 
-              <h4>Prestaciones</h4>
-              {plan.benefits.length === 0 ? (
-                <p className="plan-benefits-empty">Sin prestaciones adicionales.</p>
+              {periodicities.length === 0 ? (
+                <>
+                  <p className="plan-price">Gratis</p>
+                  <p className="plan-period">Sin cobro</p>
+                </>
               ) : (
-                <ul className="plan-benefits">
-                  {plan.benefits.map((benefit) => (
-                    <li key={benefit.capability}>
-                      <span className="plan-benefit-mark" aria-hidden="true">
-                        ✓
-                      </span>
-                      {benefit.label}
-                    </li>
+                <dl className="plan-prices">
+                  {periodicities.map((periodicity) => (
+                    <div key={periodicity}>
+                      <dt>{periodicityName(periodicity)}</dt>
+                      <dd>{planPriceLabel(plan, periodicity)}</dd>
+                    </div>
                   ))}
-                </ul>
+                </dl>
               )}
+
+              <h4>Límites</h4>
+              <ul className="plan-benefits">
+                {planLimitLines(plan).map((line) => (
+                  <li key={line}>
+                    <span className="plan-benefit-mark" aria-hidden="true">
+                      ✓
+                    </span>
+                    {line}
+                  </li>
+                ))}
+              </ul>
 
               {renderAction ? <div className="plan-card-action">{renderAction(plan)}</div> : null}
             </article>

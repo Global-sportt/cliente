@@ -9,15 +9,23 @@ import type { PlanCatalog, VenueSubscription } from '../../api/subscriptions';
 const api = vi.hoisted(() => ({
   fetchPlanCatalog: vi.fn(),
   fetchVenueSubscription: vi.fn(),
-  pauseVenueSubscription: vi.fn(),
-  resumeVenueSubscription: vi.fn(),
+  quotePlanUpgrade: vi.fn(),
+  confirmPlanUpgrade: vi.fn(),
+  schedulePlanDowngrade: vi.fn(),
+  startPendingPayment: vi.fn(),
+  startSubscription: vi.fn(),
 }));
 
+const davipay = vi.hoisted(() => ({ openDavipayCheckout: vi.fn() }));
 const owner = vi.hoisted(() => ({ useOwnerPlan: vi.fn() }));
 
 vi.mock('../../api/subscriptions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/subscriptions')>();
   return { ...actual, ...api };
+});
+vi.mock('../../lib/davipayCheckout', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/davipayCheckout')>();
+  return { ...actual, openDavipayCheckout: davipay.openDavipayCheckout };
 });
 vi.mock('../../dashboard/useOwnerPlan', () => owner);
 
@@ -25,61 +33,97 @@ import { PlansPage } from './PlansPage';
 
 const catalog: PlanCatalog = {
   currency: 'COP',
+  periodicities: ['monthly', 'quarterly', 'yearly'],
   plans: [
-    {
-      id: 'free',
-      name: 'Free',
-      priceMinor: '0',
-      currency: 'COP',
-      periodicity: 'monthly',
-      benefits: [],
-    },
+    { id: 'free', name: 'Gratuito', tier: 0, prices: null, limits: { spaces: 1, monthlyBookings: 50 } },
     {
       id: 'basic',
       name: 'Básico',
-      priceMinor: '4999000',
-      currency: 'COP',
-      periodicity: 'monthly',
-      benefits: [{ capability: 'plans.promotions', label: 'Promociones' }],
+      tier: 1,
+      prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
+      limits: { spaces: 3, monthlyBookings: 500 },
     },
     {
       id: 'premium',
       name: 'Premium',
-      priceMinor: '9990000',
-      currency: 'COP',
-      periodicity: 'yearly',
-      benefits: [{ capability: 'plans.reports', label: 'Reportes avanzados' }],
+      tier: 2,
+      prices: { monthly: '99900', quarterly: '269730', yearly: '959040' },
+      limits: { spaces: 10, monthlyBookings: 5000 },
     },
   ],
-  checkout: { supported: true, consents: { savedCard: true, autoCharge: true } },
 };
 
 const subscription: VenueSubscription = {
-  id: 'sub-1',
+  establishmentId: 'est-1',
+  status: 'active',
   planId: 'basic',
   planName: 'Básico',
-  status: 'active',
-  amountMinor: '4999000',
-  currency: 'COP',
+  effectivePlanId: 'basic',
+  effectivePlanName: 'Básico',
+  effectiveLimits: { spaces: 3, monthlyBookings: 500 },
   periodicity: 'monthly',
-  startedAt: '2026-11-01T12:00:00.000Z',
-  currentPeriodStart: '2026-12-01T12:00:00.000Z',
-  currentPeriodEnd: '2027-01-01T12:00:00.000Z',
+  priceMinor: '49900',
+  currency: 'COP',
+  currentPeriod: {
+    startsAt: '2026-12-01T12:00:00.000Z',
+    endsAt: '2027-01-01T12:00:00.000Z',
+  },
   nextChargeAt: '2027-01-01T12:00:00.000Z',
-  pausedAt: null,
-  paymentMethod: { brand: 'visa', last4: '4242', expMonth: 8, expYear: 2029 },
-  consents: { savedCard: true, autoCharge: true },
-  history: [
+  autoRenew: true,
+  cancelAtPeriodEnd: false,
+  autoChargeConsent: { granted: true, grantedAt: '2026-12-01T12:00:00.000Z', revokedAt: null },
+  pendingChange: null,
+  consents: {
+    storedReference: { granted: true, grantedAt: '2026-12-01T12:00:00.000Z', revokedAt: null },
+    maskedCardData: { granted: false, grantedAt: null, revokedAt: '2026-12-05T12:00:00.000Z' },
+  },
+  periods: [
     {
-      id: 'h1',
-      type: 'plan_change',
-      at: '2026-12-02T12:00:00.000Z',
-      fromPlanId: 'free',
-      toPlanId: 'basic',
-      amountMinor: '4999000',
+      id: 'p1',
+      startsAt: '2026-12-01T12:00:00.000Z',
+      endsAt: '2027-01-01T12:00:00.000Z',
+      dueAt: '2026-12-01T12:00:00.000Z',
+      amountMinor: '49900',
       currency: 'COP',
+      status: 'paid',
+      paidAt: '2026-12-01T12:00:05.000Z',
     },
   ],
+  latestCharge: {
+    id: 'c1',
+    reference: 'ref-1',
+    status: 'approved',
+    amountMinor: '49900',
+    currency: 'COP',
+    providerStatus: 'Aceptada',
+    createdAt: '2026-12-01T12:00:00.000Z',
+    confirmedAt: '2026-12-01T12:00:05.000Z',
+  },
+};
+
+const checkoutSession = {
+  subscriptionId: 'sub-1',
+  chargeId: 'chg-1',
+  reference: 'ref-1',
+  amountMinor: '62500',
+  currency: 'COP',
+  checkout: {
+    sessionId: 'session-1',
+    checkoutScriptUrl: 'https://gateway.test/checkout.js',
+    testMode: true,
+  },
+};
+
+const quote = {
+  id: 'quote-1',
+  fromPlanId: 'basic',
+  toPlanId: 'premium',
+  amountMinor: '62500',
+  currency: 'COP',
+  remainingDays: 21,
+  periodStart: '2026-12-01T12:00:00.000Z',
+  periodEnd: '2027-01-01T12:00:00.000Z',
+  expiresAt: '2026-12-20T13:00:00.000Z',
 };
 
 function renderPage() {
@@ -95,69 +139,115 @@ function renderPage() {
 describe('PlansPage', () => {
   beforeEach(() => {
     Object.values(api).forEach((mock) => mock.mockReset());
+    Object.values(davipay).forEach((mock) => mock.mockReset());
     owner.useOwnerPlan.mockReset();
     owner.useOwnerPlan.mockReturnValue({
       establishmentId: 'est-1',
       plan: { id: 'basic', name: 'Básico' },
-      capabilities: ['plans.promotions'],
+      capabilities: [],
       isLoading: false,
       error: null,
       refetch: vi.fn(),
     });
     api.fetchPlanCatalog.mockResolvedValue(catalog);
     api.fetchVenueSubscription.mockResolvedValue(subscription);
+    davipay.openDavipayCheckout.mockResolvedValue(undefined);
   });
 
   afterEach(cleanup);
 
-  it('muestra plan actual, importe, fechas, tarjeta e historial', async () => {
+  it('muestra plan efectivo, importe, período, último cargo y consentimientos', async () => {
     renderPage();
 
     expect(screen.getByRole('heading', { name: 'Plan actual' })).toBeTruthy();
-    expect((await screen.findAllByText('$ 49.990 / mes')).length).toBeGreaterThan(0);
-    expect(screen.getByText('1 de diciembre de 2026 – 1 de enero de 2027')).toBeTruthy();
-    expect(screen.getByText('Visa •••• 4242 · vence 08/29')).toBeTruthy();
-    expect(screen.getByText('De Free a Básico')).toBeTruthy();
-    expect(screen.getByText(/Guardar tarjeta/)).toBeTruthy();
+    expect((await screen.findAllByText('Básico')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('$ 49.900 / mes')).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText('1 de diciembre de 2026 – 1 de enero de 2027')).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText(/Aprobado/)).toBeTruthy();
+    expect(screen.getByText(/Datos de tarjeta:/)).toBeTruthy();
+    expect(screen.getByText('revocado')).toBeTruthy();
   });
 
-  it('marca el plan actual y deshabilita el pago de los planes sin costo', async () => {
+  it('no muestra el estado de pausa ni reactivación: la API no los expone', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: 'Plan actual' });
+
+    expect(screen.queryByRole('button', { name: /Pausar suscripción/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reactivar suscripción/ })).toBeNull();
+  });
+
+  it('cotiza el ascenso y solo cobra tras la confirmación explícita', async () => {
+    api.quotePlanUpgrade.mockResolvedValue(quote);
+    api.confirmPlanUpgrade.mockResolvedValue(checkoutSession);
     renderPage();
 
-    expect(await screen.findByText('Es tu plan actual.')).toBeTruthy();
-    expect(screen.getByText('Plan sin costo.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Elegir este plan' })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ascender de plan' }));
+
+    await waitFor(() =>
+      expect(api.quotePlanUpgrade).toHaveBeenCalledWith('est-1', 'premium'),
+    );
+    expect(await screen.findByText(/Importe prorrateado por el resto del ciclo/)).toBeTruthy();
+    expect(api.confirmPlanUpgrade).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y pagar' }));
+
+    await waitFor(() => expect(api.confirmPlanUpgrade).toHaveBeenCalledWith('est-1', 'quote-1'));
+    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledWith(checkoutSession));
+    expect(
+      await screen.findByText(/El plan nuevo se aplica cuando el proveedor confirma/),
+    ).toBeTruthy();
   });
 
-  it('pausa la suscripción y ofrece reactivarla', async () => {
-    api.pauseVenueSubscription.mockResolvedValue({ ...subscription, status: 'paused' });
+  it('programa el descenso al final del ciclo pagado', async () => {
+    api.schedulePlanDowngrade.mockResolvedValue({
+      ...subscription,
+      pendingChange: { planId: 'free', effectiveAt: '2027-01-01T12:00:00.000Z' },
+      cancelAtPeriodEnd: true,
+    });
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Pausar suscripción' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Programar descenso' }));
 
-    await waitFor(() => expect(api.pauseVenueSubscription).toHaveBeenCalledWith('est-1'));
-    expect(await screen.findByText(/quedó en pausa/)).toBeTruthy();
-    expect(await screen.findByRole('button', { name: 'Reactivar suscripción' })).toBeTruthy();
+    await waitFor(() => expect(api.schedulePlanDowngrade).toHaveBeenCalledWith('est-1', 'free'));
+    expect(await screen.findByText(/Descenso programado para el/)).toBeTruthy();
   });
 
-  it('reactiva una suscripción en pausa', async () => {
-    api.fetchVenueSubscription.mockResolvedValue({ ...subscription, status: 'paused' });
-    api.resumeVenueSubscription.mockResolvedValue({ ...subscription, status: 'active' });
+  it('ofrece pagar el período pendiente y no declara el pago por su cuenta', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...subscription,
+      status: 'pending_payment',
+      effectivePlanId: 'free',
+      effectivePlanName: 'Gratuito',
+      effectiveLimits: { spaces: 1, monthlyBookings: 50 },
+    });
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reactivar suscripción' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
 
-    await waitFor(() => expect(api.resumeVenueSubscription).toHaveBeenCalledWith('est-1'));
-    expect(await screen.findByText(/volvió a estar activa/)).toBeTruthy();
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
+    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledWith(checkoutSession));
+    expect(await screen.findByText(/se aplica cuando el proveedor confirma/)).toBeTruthy();
+    expect(screen.queryByText(/pago confirmado/i)).toBeNull();
   });
 
-  it('no muestra texto técnico del servidor si el catálogo falla con 5xx', async () => {
+  it('avisa que la sede mantiene límites Free mientras el pago no se confirme', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...subscription,
+      status: 'pending_payment',
+      effectivePlanId: 'free',
+      effectivePlanName: 'Gratuito',
+    });
+    renderPage();
+
+    expect(await screen.findByText(/pendiente de confirmación del proveedor/)).toBeTruthy();
+  });
+
+  it('no inventa precios si la API responde con un error técnico', async () => {
     api.fetchPlanCatalog.mockRejectedValue(
-      new ApiError(500, {
-        status: 500,
-        code: 'INTERNAL',
-        message: 'Internal Server Error',
-      }),
+      new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
     );
     renderPage();
 
@@ -165,17 +255,7 @@ describe('PlansPage', () => {
     expect(screen.queryByText('Internal Server Error')).toBeNull();
   });
 
-  it('no inventa precios si la API todavía no publica el catálogo', async () => {
-    api.fetchPlanCatalog.mockRejectedValue(
-      new ApiError(404, { status: 404, code: 'NOT_FOUND', message: 'sin catálogo' }),
-    );
-    renderPage();
-
-    expect(await screen.findByText(/todavía no publica el catálogo/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Elegir este plan' })).toBeNull();
-  });
-
-  it('sigue mostrando el plan activo cuando falta el detalle de la suscripción', async () => {
+  it('sigue mostrando el plan efectivo cuando falta el detalle de la suscripción', async () => {
     api.fetchVenueSubscription.mockRejectedValue(
       new ApiError(404, { status: 404, code: 'NOT_FOUND', message: 'sin suscripción' }),
     );
@@ -185,23 +265,16 @@ describe('PlansPage', () => {
     expect(screen.getAllByText('Básico').length).toBeGreaterThan(0);
   });
 
-  it('abre el checkout del plan elegido cuando la API lo soporta', async () => {
+  it('abre el checkout de un plan de pago desde el comparador', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({ ...subscription, status: 'none', planId: 'free', effectivePlanId: 'free', effectivePlanName: 'Gratuito' });
+    api.startSubscription.mockResolvedValue(checkoutSession);
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Elegir este plan' }));
+    const card = await screen.findByRole('article', { name: 'Básico' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Contratar este plan' }));
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'Premium' })).toBeTruthy();
+    expect(within(dialog).getByRole('heading', { name: 'Básico' })).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'Continuar al pago' })).toBeTruthy();
-  });
-
-  it('explica cuando la API no habilita el checkout', async () => {
-    api.fetchPlanCatalog.mockResolvedValue({
-      ...catalog,
-      checkout: { supported: false, consents: { savedCard: false, autoCharge: false } },
-    });
-    renderPage();
-
-    expect(await screen.findByRole('button', { name: 'Checkout no disponible' })).toBeTruthy();
   });
 });

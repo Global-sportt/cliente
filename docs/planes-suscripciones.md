@@ -1,144 +1,129 @@
 # Planes y suscripciones: contrato que consume el portal
 
-Fecha: 13 de diciembre de 2026 · Repo: `cliente` (front) · API auditada: `Global-sportt/api`
-`origin/develop` (clon `/data/work/api-cu-planes`) y la rama `feature/cu-suscripciones`
-(clon `/data/work/api-cu-suscripciones`).
+Fecha: 13 de diciembre de 2026 · Repo: `cliente` (front) · API auditada:
+`Global-sportt/api`, rama `feature/cu-suscripciones` (`/data/work/api-cu-suscripciones`).
 
-El portal no calcula precios ni estados de cobro: **todo lo que se muestra sale de la API**.
-Cuando un endpoint no existe (404/501) la vista lo dice y no inventa catálogo, precios ni
-consentimientos.
+El portal no calcula precios, prorrateos ni estados de cobro: **todo lo que se muestra sale de
+la API**. Un plan de pago se aplica **solo** cuando el webhook firmado del proveedor confirma el
+pago; mientras tanto la sede conserva los límites del plan efectivo (Free). El portal nunca
+simula un cobro ni declara un pago que el proveedor no confirmó.
 
-## 1. Estado real de la API hoy
+## 1. Endpoints reales
 
-| Endpoint | Estado | Uso en el portal |
+| Endpoint | Autorización | Uso en el portal |
 | --- | --- | --- |
-| `GET /establishments/:id/capabilities` | **Existe** (`@Controller('establishments/:establishmentId/capabilities')`) | Plan activo y capacidades del panel (`useOwnerPlan`, `fetchVenueCapabilities`) |
-| `GET /admin/plans` | Existe, solo staff | No se usa en el portal del dueño |
-| `GET /public/plans` | **Pendiente en el bloque de suscripciones** | Comparador público y del dueño (`fetchPlanCatalog`) |
-| `GET /establishments/:id/subscription` | **Pendiente** | Importe, fechas, tarjeta enmascarada, consentimientos e historial |
-| `POST /establishments/:id/subscription/plan` | **Pendiente** | Cambio de plan |
-| `POST /establishments/:id/subscription/pause` | **Pendiente** | Pausa |
-| `POST /establishments/:id/subscription/resume` | **Pendiente** | Reactivación |
-| `POST /establishments/:id/subscription/checkout` | **Pendiente** | Enlace hospedado del checkout |
+| `GET /subscriptions/plans` | `@AuthenticatedOnly` | Catálogo comercial (`fetchPlanCatalog`) |
+| `GET /establishments/:id/subscription` | `establishment:read` | Estado, períodos y último cargo |
+| `POST /establishments/:id/subscription` | `establishment:update` | Contratar plan (`{ planId, periodicity }`) |
+| `POST /establishments/:id/subscription/payment-session` | `establishment:update` | Pagar el período pendiente |
+| `POST /establishments/:id/subscription/upgrade-quote` | `establishment:update` | Cotizar el ascenso (`{ planId }`) |
+| `POST /establishments/:id/subscription/upgrade` | `establishment:update` | Activar la cotización (`{ quoteId, confirmed: true }`) |
+| `POST /establishments/:id/subscription/downgrade` | `establishment:update` | Programar el descenso (`{ planId }`) |
 
-Verificado el 13/12/2026: en `api-cu-planes` solo hay `plans.controller.ts` (`admin/plans`) y
-`establishment-capabilities.controller.ts`; en `api-cu-suscripciones` (`feature/cu-suscripciones`)
-todavía no hay controlador de suscripciones. Por eso el front tolera el 404 y el bloque de API
-puede aterrizar sin romper el portal.
+No hay `pause` ni `resume`: la API pausa la suscripción cuando el proveedor rechaza el cobro y
+la reactiva al confirmarse un pago. El portal no ofrece esas acciones.
 
-## 2. Catálogo público — `GET /public/plans`
+`GET /establishments/:id/capabilities` (CU de planes) sigue alimentando el plan efectivo que
+usan las rutas y el menú del panel.
 
-Sin sesión. Respuesta:
+## 2. Catálogo — `GET /subscriptions/plans`
 
 ```json
 {
   "currency": "COP",
+  "periodicities": ["monthly", "quarterly", "yearly"],
   "plans": [
-    {
-      "id": "free",
-      "name": "Free",
-      "priceMinor": "0",
-      "currency": "COP",
-      "periodicity": "monthly",
-      "benefits": [{ "capability": "plans.promotions", "label": "Promociones" }]
-    }
-  ],
-  "checkout": { "supported": false, "consents": { "savedCard": false, "autoCharge": false } }
-}
-```
-
-Reglas del cliente (`src/api/subscriptions.ts`):
-
-- `priceMinor` va en la unidad mínima y como string (`"4999000"`); también se acepta un entero.
-- Un plan sin `id`, `name`, `priceMinor` o `periodicity` (`monthly` | `yearly`) se descarta.
-- `checkout.supported` solo se interpreta como `true` si llega `true` explícito; sin soporte los
-  consentimientos se normalizan a `false` para que la UI no ofrezca casillas que la API no admite.
-- Si falta `plans` o no es un array se lanza `PLAN_CATALOG_CONTRACT_INVALID` (502).
-
-## 3. Suscripción de la sede — `GET /establishments/:id/subscription`
-
-```json
-{
-  "id": "sub-1",
-  "plan": { "id": "basic", "name": "Básico" },
-  "status": "active",
-  "amountMinor": "4999000",
-  "currency": "COP",
-  "periodicity": "monthly",
-  "startedAt": "2026-11-01T12:00:00.000Z",
-  "currentPeriodStart": "2026-12-01T12:00:00.000Z",
-  "currentPeriodEnd": "2027-01-01T12:00:00.000Z",
-  "nextChargeAt": "2027-01-01T12:00:00.000Z",
-  "pausedAt": null,
-  "paymentMethod": { "brand": "visa", "last4": "4242", "expMonth": 8, "expYear": 2029 },
-  "consents": { "savedCard": true, "autoCharge": true },
-  "history": [
-    {
-      "id": "h1",
-      "type": "plan_change",
-      "at": "2026-12-02T12:00:00.000Z",
-      "fromPlanId": "free",
-      "toPlanId": "basic",
-      "amountMinor": "4999000",
-      "currency": "COP"
-    }
+    { "id": "free", "name": "Gratuito", "tier": 0, "prices": null,
+      "limits": { "spaces": 1, "monthlyBookings": 50 } },
+    { "id": "basic", "name": "Básico", "tier": 1,
+      "prices": { "monthly": "49900", "quarterly": "134730", "yearly": "479040" },
+      "limits": { "spaces": 3, "monthlyBookings": 500 } }
   ]
 }
 ```
 
-- `status`: `active` | `paused` | `past_due` | `cancelled`.
-- `history[].type`: `created` | `plan_change` | `paused` | `resumed` | `cancelled`; el portal
-  ordena de más reciente a más antiguo y traduce los identificadores con el catálogo.
-- `paymentMethod` es **siempre enmascarado** (`brand` + `last4` de 4 dígitos). Cualquier otro
-  formato se descarta; el portal nunca recibe el número completo.
-- `amountMinor`, `currency`, `periodicity`, `startedAt`, `plan.id`, `plan.name` y `status` son
-  obligatorios: si faltan, `SUBSCRIPTION_CONTRACT_INVALID` (502).
+- El catálogo **exige sesión**: la vista `/planes` sin usuario no pide precios y remite al acceso.
+- `prices: null` identifica al plan Free: no se contrata ni se cobra. Un plan sin `limits` o sin
+  `id`/`name`/`tier` se descarta.
+- `prices` va en la unidad mínima de la moneda; para COP esa unidad es el peso (`49900` son
+  49.900 COP), así que el portal **no** divide entre 100 (`formatPlanAmount`).
+- Si falta `plans` o llega vacío: `PLAN_CATALOG_CONTRACT_INVALID` (502).
 
-## 4. Cambios de plan, pausa y reactivación
-
-`POST /establishments/:id/subscription/plan` con `{ "planId": "premium" }`,
-`POST .../subscription/pause` y `POST .../subscription/resume` con cuerpo `{}`.
-
-Los tres responden **la suscripción completa** con la misma forma del punto 3; el portal la usa
-como verdad y refresca la caché. El cliente no calcula prorrateos ni importes.
-
-## 5. Checkout — `POST /establishments/:id/subscription/checkout`
+## 3. Suscripción — `GET /establishments/:id/subscription`
 
 ```json
 {
-  "planId": "premium",
-  "consents": { "savedCard": true, "autoCharge": false }
+  "establishmentId": "est-1",
+  "status": "active",
+  "planId": "basic",
+  "planName": "Básico",
+  "effectivePlanId": "basic",
+  "effectivePlanName": "Básico",
+  "effectiveLimits": { "spaces": 3, "monthlyBookings": 500 },
+  "periodicity": "monthly",
+  "priceMinor": "49900",
+  "currency": "COP",
+  "currentPeriod": { "startsAt": "2026-12-01T12:00:00.000Z", "endsAt": "2027-01-01T12:00:00.000Z" },
+  "nextChargeAt": "2027-01-01T12:00:00.000Z",
+  "autoRenew": true,
+  "cancelAtPeriodEnd": false,
+  "autoChargeConsent": { "granted": true, "grantedAt": "2026-12-01T12:00:00.000Z", "revokedAt": null },
+  "pendingChange": null,
+  "consents": {
+    "storedReference": { "granted": true, "grantedAt": "2026-12-01T12:00:00.000Z", "revokedAt": null },
+    "maskedCardData": { "granted": false, "grantedAt": null, "revokedAt": "2026-12-05T12:00:00.000Z" }
+  },
+  "periods": [
+    { "id": "p1", "startsAt": "…", "endsAt": "…", "dueAt": "…",
+      "amountMinor": "49900", "currency": "COP", "status": "paid", "paidAt": "…" }
+  ],
+  "latestCharge": {
+    "id": "c1", "reference": "ref-1", "status": "approved",
+    "amountMinor": "49900", "currency": "COP",
+    "providerStatus": "Aceptada", "createdAt": "…", "confirmedAt": "…"
+  }
 }
 ```
 
-Respuesta `201`: `{ "checkoutUrl": "https://..." }`.
+- `status`: `none` | `pending_payment` | `active` | `paused` | `expired`. Una sede que nunca
+  contrató responde `none` con el plan Free y `periodicity`/`priceMinor` en `null`.
+- `planId` es el plan **contratado**; `effectivePlanId` es el que la sede puede usar hoy. Con
+  `pending_payment` el efectivo suele seguir siendo `free`: el portal lo dice y no adelanta el
+  plan.
+- `pendingChange` es el descenso programado (`{ planId, effectiveAt }`).
+- Si falta cualquier campo obligatorio o `establishmentId` no coincide:
+  `SUBSCRIPTION_CONTRACT_INVALID` / `SUBSCRIPTION_VENUE_MISMATCH` (502).
 
-- El portal **no captura datos de tarjeta**: redirige al checkout hospedado de la pasarela.
-- Solo se envían los consentimientos que la API declara soportar y que el usuario marcó; son dos
-  casillas independientes (guardar tarjeta / cobro automático revocable).
-- `checkoutUrl` debe ser `http(s)` y sin credenciales embebidas; si no,
-  `SUBSCRIPTION_CHECKOUT_URL_INVALID` y no se navega.
-- Sin `checkout.supported` la vista muestra el aviso y no hay botón de pago: no se simula ningún
-  cobro.
+## 4. Contratación y cambios
 
-## 6. Flujo de pago de reservas (ya implementado)
+`POST /establishments/:id/subscription` responde la **sesión de pago** del proveedor:
 
-`/pagar/reserva/:bookingId` es el checkout del jugador y `/reservas/:bookingId` el retorno de
-DaviPay (`WEB_APP_URL/reservas/:id`). El estado se lee de la API y se clasifica en
-`src/lib/paymentReturn.ts`:
+```json
+{
+  "subscriptionId": "sub-1", "chargeId": "chg-1", "reference": "ref-1",
+  "amountMinor": "49900", "currency": "COP",
+  "checkout": { "sessionId": "session-1", "checkoutScriptUrl": "https://…/checkout.js", "testMode": true }
+}
+```
 
-| Estado de la reserva | Estado del retorno |
-| --- | --- |
-| `confirmed`, `checked_in`, `completed` con `paymentMethod: card` | `paid` |
-| `pending_payment` con `paymentMethod: card` | `pending` (refresco cada 3 s) |
-| `cancelled`, `expired` con `paymentMethod: card` | `failed` |
-| cualquier otro caso (efectivo, `no_show`) | `unavailable` |
+- El portal abre el checkout de DaviPay con `sessionId` (`openDavipayCheckout`); nunca pide
+  datos de tarjeta ni redirige a una URL inventada. Sin `sessionId` o con un script que no sea
+  `http(s)`: `SUBSCRIPTION_CHECKOUT_*` (502).
+- Al cerrar el checkout el portal **no** declara el pago: refresca la suscripción y muestra que
+  el plan espera la confirmación del proveedor.
+- Ascenso en dos pasos: `upgrade-quote` devuelve el importe prorrateado del resto del ciclo
+  (`amountMinor`, `remainingDays`, `expiresAt`); `upgrade` exige `confirmed: true` y cobra ese
+  importe. El plan nuevo se aplica con el webhook.
+- Descenso: `downgrade` programa el cambio al fin del ciclo pagado; bajar a `free` también
+  cancela la renovación (`cancelAtPeriodEnd`).
+- Repetir el alta con suscripción existente, o pagar sin período pendiente, responde 409: el
+  portal muestra el mensaje de la API.
 
-El `bookingId` de la URL solo se acepta como UUID; un enlace manipulado no puede declarar el pago
-como exitoso y los enlaces internos se arman con el id validado.
+## 5. Reglas de presentación (`src/lib/plans.ts`)
 
-## 7. Aviso de mejora de plan en el panel
-
-`upgradeBannerVisible` (`src/lib/plans.ts`) muestra el aviso **solo** si el plan activo es `free`
-y la sede no tiene promociones vigentes (`activePromotions === 0`). El identificador se compara
-con el id estable del plan, nunca con el nombre visible.
+- El aviso de mejora solo se pinta con plan efectivo `free` y **sin promociones vigentes**
+  (`shouldShowUpgradeBanner`); nunca en un plan de pago.
+- Un 404/501 del catálogo se informa como "la API todavía no publica el catálogo"; un 5xx nunca
+  imprime el texto técnico del gateway (`planEndpointFailure`).
+- Los estados de período y cargo se traducen con tablas explícitas; el portal no inventa
+  estados intermedios.

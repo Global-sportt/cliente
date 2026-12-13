@@ -7,38 +7,32 @@ import { ApiError } from '../api/client';
 import type { PlanCatalog } from '../api/subscriptions';
 
 const api = vi.hoisted(() => ({ fetchPlanCatalog: vi.fn() }));
+const auth = vi.hoisted(() => ({ useAuth: vi.fn() }));
 
 vi.mock('../api/subscriptions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/subscriptions')>();
   return { ...actual, fetchPlanCatalog: api.fetchPlanCatalog };
+});
+vi.mock('../auth/AuthProvider', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../auth/AuthProvider')>();
+  return { ...actual, useAuth: auth.useAuth };
 });
 
 import { PublicPlansPage } from './PublicPlansPage';
 
 const catalog: PlanCatalog = {
   currency: 'COP',
+  periodicities: ['monthly', 'quarterly', 'yearly'],
   plans: [
+    { id: 'free', name: 'Gratuito', tier: 0, prices: null, limits: { spaces: 1, monthlyBookings: 50 } },
     {
-      id: 'free',
-      name: 'Free',
-      priceMinor: '0',
-      currency: 'COP',
-      periodicity: 'monthly',
-      benefits: [],
-    },
-    {
-      id: 'premium',
-      name: 'Premium',
-      priceMinor: '9990000',
-      currency: 'COP',
-      periodicity: 'yearly',
-      benefits: [
-        { capability: 'plans.promotions', label: 'Promociones ilimitadas' },
-        { capability: 'plans.reports', label: 'Reportes avanzados' },
-      ],
+      id: 'basic',
+      name: 'Básico',
+      tier: 1,
+      prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
+      limits: { spaces: 3, monthlyBookings: 500 },
     },
   ],
-  checkout: { supported: false, consents: { savedCard: false, autoCharge: false } },
 };
 
 function renderPage() {
@@ -54,44 +48,39 @@ function renderPage() {
 describe('PublicPlansPage', () => {
   beforeEach(() => {
     api.fetchPlanCatalog.mockReset();
+    auth.useAuth.mockReset();
   });
 
   afterEach(cleanup);
 
-  it('compara precio, periodicidad y prestaciones del catálogo real', async () => {
+  it('no pide el catálogo sin sesión y remite al acceso', async () => {
+    auth.useAuth.mockReturnValue({ status: 'anonymous', user: null });
+    renderPage();
+
+    expect(await screen.findByText(/Inicia sesión para ver los precios/)).toBeTruthy();
+    expect(api.fetchPlanCatalog).not.toHaveBeenCalled();
+    expect(screen.queryByText('Básico')).toBeNull();
+  });
+
+  it('muestra el catálogo real cuando hay sesión', async () => {
+    auth.useAuth.mockReturnValue({ status: 'authenticated', user: { id: 'u1' } });
     api.fetchPlanCatalog.mockResolvedValue(catalog);
     renderPage();
 
-    expect(
-      screen.getByRole('heading', { name: 'Elige cómo quieres hacer crecer tu sede' }),
-    ).toBeTruthy();
-    expect(await screen.findByText('$ 99.900 / año')).toBeTruthy();
-    expect(screen.getByText('Gratis')).toBeTruthy();
-    expect(screen.getByText('Promociones ilimitadas')).toBeTruthy();
-    expect(screen.getByText('Reportes avanzados')).toBeTruthy();
-    expect(screen.getByText('Facturación mensual')).toBeTruthy();
-    expect(screen.getByText('Facturación anual')).toBeTruthy();
+    expect(await screen.findByText('Básico')).toBeTruthy();
+    expect(screen.getByText('$ 49.900 / mes')).toBeTruthy();
+    expect(screen.getByText('3 canchas')).toBeTruthy();
+    expect(api.fetchPlanCatalog).toHaveBeenCalledTimes(1);
   });
 
-  it('avisa cuando la API todavía no publica el catálogo', async () => {
+  it('no filtra el texto técnico del gateway si el catálogo falla con 5xx', async () => {
+    auth.useAuth.mockReturnValue({ status: 'authenticated', user: { id: 'u1' } });
     api.fetchPlanCatalog.mockRejectedValue(
-      new ApiError(404, { status: 404, code: 'NOT_FOUND', message: 'sin catálogo' }),
+      new ApiError(502, { status: 502, code: 'BAD_GATEWAY', message: 'Internal Server Error' }),
     );
     renderPage();
 
-    expect(await screen.findByText(/todavía no publica el catálogo de planes/)).toBeTruthy();
-    expect(screen.queryByRole('list', { name: 'Catálogo público de planes' })).toBeNull();
-  });
-
-  it('explica un error técnico de la API sin mostrar el texto del servidor', async () => {
-    api.fetchPlanCatalog.mockRejectedValue(
-      new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
-    );
-    renderPage();
-
-    expect(
-      await screen.findByText(/respondió con un error al leer los planes/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/respondió con un error al leer los planes/)).toBeTruthy();
     expect(screen.queryByText('Internal Server Error')).toBeNull();
   });
 });

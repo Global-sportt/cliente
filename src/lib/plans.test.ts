@@ -1,251 +1,272 @@
 import { describe, expect, it } from 'vitest';
-import type { PlanCatalog, PlanOffer, VenueSubscription } from '../api/subscriptions';
+import { ApiError } from '../api/client';
+import type { PlanOffer, VenueSubscription } from '../api/subscriptions';
 import {
-  acceptedConsents,
   activePromotions,
+  awaitingProviderConfirmation,
   checkoutAvailability,
-  consentOptions,
+  consentLabel,
   findPlan,
-  formatBillingDate,
-  historyLines,
   isFreePlan,
-  maskedPaymentMethodLabel,
+  periodLines,
+  periodicityLabel,
   periodicityName,
+  planEndpointFailure,
+  planLimitLines,
+  planPeriodicities,
+  planPriceFor,
   planPriceLabel,
+  planTransition,
   shouldShowUpgradeBanner,
   sortPlans,
   subscriptionAmountLabel,
-  subscriptionCanPause,
-  subscriptionCanResume,
+  subscriptionCanPayPending,
   subscriptionStatusLabel,
   upgradeBannerVisible,
 } from './plans';
 
-const plan = (overrides: Partial<PlanOffer> = {}): PlanOffer => ({
+const paidPlan = (overrides: Partial<PlanOffer> = {}): PlanOffer => ({
   id: 'basic',
   name: 'Básico',
-  priceMinor: '4999000',
-  currency: 'COP',
-  periodicity: 'monthly',
-  benefits: [],
+  tier: 1,
+  prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
+  limits: { spaces: 3, monthlyBookings: 500 },
   ...overrides,
 });
 
-const catalog = (overrides: Partial<PlanCatalog> = {}): PlanCatalog => ({
-  currency: 'COP',
-  plans: [plan({ id: 'free', name: 'Free', priceMinor: '0' }), plan()],
-  checkout: { supported: true, consents: { savedCard: true, autoCharge: true } },
-  ...overrides,
+const freePlan = (): PlanOffer => ({
+  id: 'free',
+  name: 'Gratuito',
+  tier: 0,
+  prices: null,
+  limits: { spaces: 1, monthlyBookings: 50 },
 });
 
 const subscription = (overrides: Partial<VenueSubscription> = {}): VenueSubscription => ({
-  id: 'sub-1',
+  establishmentId: 'est-1',
+  status: 'active',
   planId: 'basic',
   planName: 'Básico',
-  status: 'active',
-  amountMinor: '4999000',
-  currency: 'COP',
+  effectivePlanId: 'basic',
+  effectivePlanName: 'Básico',
+  effectiveLimits: { spaces: 3, monthlyBookings: 500 },
   periodicity: 'monthly',
-  startedAt: '2026-11-01T12:00:00.000Z',
-  currentPeriodStart: '2026-12-01T12:00:00.000Z',
-  currentPeriodEnd: '2027-01-01T12:00:00.000Z',
-  nextChargeAt: '2027-01-01T12:00:00.000Z',
-  pausedAt: null,
-  paymentMethod: { brand: 'visa', last4: '4242', expMonth: 8, expYear: 2029 },
-  consents: { savedCard: true, autoCharge: true },
-  history: [],
+  priceMinor: '49900',
+  currency: 'COP',
+  currentPeriod: null,
+  nextChargeAt: null,
+  autoRenew: true,
+  cancelAtPeriodEnd: false,
+  autoChargeConsent: { granted: false, grantedAt: null, revokedAt: null },
+  pendingChange: null,
+  consents: {
+    storedReference: { granted: false, grantedAt: null, revokedAt: null },
+    maskedCardData: { granted: false, grantedAt: null, revokedAt: null },
+  },
+  periods: [],
+  latestCharge: null,
   ...overrides,
 });
 
-describe('aviso de mejora de plan', () => {
-  it('solo aplica al plan free', () => {
+describe('aviso de mejora del plan Free', () => {
+  it('solo se pinta en el plan Free y sin promociones vigentes', () => {
     expect(upgradeBannerVisible({ planId: 'free', activePromotions: 0 })).toBe(true);
+    expect(upgradeBannerVisible({ planId: 'free', activePromotions: 1 })).toBe(false);
     expect(upgradeBannerVisible({ planId: 'basic', activePromotions: 0 })).toBe(false);
     expect(upgradeBannerVisible({ planId: null, activePromotions: 0 })).toBe(false);
-    expect(isFreePlan('free')).toBe(true);
-    expect(isFreePlan('Free')).toBe(false);
   });
 
-  it('se oculta cuando hay una promoción vigente', () => {
-    expect(upgradeBannerVisible({ planId: 'free', activePromotions: 1 })).toBe(false);
-  });
-
-  it('cuenta solo promociones activas dentro de su ventana', () => {
-    const today = '2026-12-13';
+  it('considera solo promociones activas dentro de su vigencia', () => {
     const promotions = [
-      { status: 'active' as const, startsAt: '2026-12-01', endsAt: '2026-12-31' },
+      { status: 'active' as const, startsAt: '2026-12-01', endsAt: '2026-12-20' },
+      { status: 'active' as const, startsAt: '2026-11-01', endsAt: '2026-11-30' },
       { status: 'inactive' as const, startsAt: '2026-12-01', endsAt: '2026-12-31' },
-      { status: 'active' as const, startsAt: '2026-12-20', endsAt: '2026-12-31' },
-      { status: 'active' as const, startsAt: '2026-11-01', endsAt: '2026-12-01' },
     ];
 
-    expect(activePromotions(promotions, today)).toHaveLength(1);
-    expect(shouldShowUpgradeBanner({ planId: 'free', promotions: [], today })).toBe(true);
-    expect(shouldShowUpgradeBanner({ planId: 'free', promotions, today })).toBe(false);
-    expect(shouldShowUpgradeBanner({ planId: 'basic', promotions: [], today })).toBe(false);
+    expect(activePromotions(promotions, '2026-12-13')).toHaveLength(1);
+    expect(
+      shouldShowUpgradeBanner({
+        planId: 'free',
+        promotions,
+        today: '2026-12-13',
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowUpgradeBanner({ planId: 'free', promotions: [], today: '2026-12-13' }),
+    ).toBe(true);
+  });
+
+  it('reconoce el plan Free por identificador, no por nombre visible', () => {
+    expect(isFreePlan('free')).toBe(true);
+    expect(isFreePlan('Gratuito')).toBe(false);
+    expect(isFreePlan(null)).toBe(false);
   });
 });
 
 describe('catálogo de planes', () => {
-  it('muestra el precio con la periodicidad que publica la API', () => {
-    expect(planPriceLabel(plan())).toBe('$ 49.990 / mes');
-    expect(planPriceLabel(plan({ periodicity: 'yearly' }))).toBe('$ 49.990 / año');
-    expect(planPriceLabel(plan({ priceMinor: '0' }))).toBe('Gratis');
+  it('devuelve el precio de cada periodicidad que publica la API', () => {
+    expect(planPriceFor(paidPlan(), 'monthly')).toBe('49900');
+    expect(planPriceFor(paidPlan(), 'yearly')).toBe('479040');
+    expect(planPriceFor(freePlan(), 'monthly')).toBeNull();
   });
 
-  it('ordena por precio ascendente y luego por nombre', () => {
-    const sorted = sortPlans([
-      plan({ id: 'premium', name: 'Premium', priceMinor: '9990000' }),
-      plan({ id: 'free', name: 'Free', priceMinor: '0' }),
-      plan({ id: 'basic', name: 'Básico', priceMinor: '4999000' }),
+  it('formatea precio por periodicidad y no inventa importes', () => {
+    expect(planPriceLabel(paidPlan(), 'monthly')).toBe('$ 49.900 / mes');
+    expect(planPriceLabel(paidPlan(), 'quarterly')).toBe('$ 134.730 / trimestre');
+    expect(planPriceLabel(freePlan(), 'monthly')).toBe('Consultar');
+  });
+
+  it('lista las periodicidades contratables del plan', () => {
+    expect(planPeriodicities(paidPlan())).toEqual(['monthly', 'quarterly', 'yearly']);
+    expect(planPeriodicities(freePlan())).toEqual([]);
+    expect(
+      planPeriodicities(
+        paidPlan({ prices: { monthly: '49900', quarterly: '1', yearly: '' } }),
+      ),
+    ).toEqual(['monthly', 'quarterly']);
+  });
+
+  it('describe los límites comerciales en texto', () => {
+    expect(planLimitLines(freePlan())).toEqual(['1 cancha', '50 reservas al mes']);
+    expect(planLimitLines(paidPlan())).toEqual(['3 canchas', '500 reservas al mes']);
+  });
+
+  it('ordena por nivel comercial y busca por identificador', () => {
+    const premium = paidPlan({ id: 'premium', name: 'Premium', tier: 2 });
+    expect(sortPlans([premium, paidPlan(), freePlan()]).map((plan) => plan.id)).toEqual([
+      'free',
+      'basic',
+      'premium',
+    ]);
+    expect(
+      findPlan({ currency: 'COP', periodicities: ['monthly'], plans: [freePlan()] }, 'free')
+        ?.name,
+    ).toBe('Gratuito');
+    expect(findPlan(null, 'free')).toBeNull();
+  });
+
+  it('traduce periodicidades', () => {
+    expect(periodicityLabel('monthly')).toBe('mes');
+    expect(periodicityLabel('quarterly')).toBe('trimestre');
+    expect(periodicityLabel('yearly')).toBe('año');
+    expect(periodicityName('quarterly')).toBe('Trimestral');
+  });
+
+  it('clasifica el fallo del endpoint sin filtrar el texto técnico', () => {
+    expect(
+      planEndpointFailure(new ApiError(404, { status: 404, code: 'NOT_FOUND', message: 'x' })),
+    ).toBe('missing');
+    expect(
+      planEndpointFailure(
+        new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
+      ),
+    ).toBe('server');
+    expect(planEndpointFailure(new Error('boom'))).toBeNull();
+  });
+});
+
+describe('estado de la suscripción', () => {
+  it('etiqueta estados reales de la API incluido `none`', () => {
+    expect(subscriptionStatusLabel('none')).toBe('Sin suscripción');
+    expect(subscriptionStatusLabel('pending_payment')).toBe('Pago pendiente');
+    expect(subscriptionStatusLabel('paused')).toBe('En pausa');
+  });
+
+  it('formatea el importe y el período según la API', () => {
+    expect(subscriptionAmountLabel(subscription())).toBe('$ 49.900 / mes');
+    expect(
+      subscriptionAmountLabel(subscription({ priceMinor: null, periodicity: null })),
+    ).toBe('Sin cobro');
+    expect(subscriptionAmountLabel(subscription({ priceMinor: '0' }))).toBe('Gratis');
+  });
+
+  it('ordena los períodos del más reciente al más viejo con su estado', () => {
+    const lines = periodLines([
+      {
+        id: 'old',
+        startsAt: '2026-11-01T12:00:00.000Z',
+        endsAt: '2026-12-01T12:00:00.000Z',
+        dueAt: '2026-11-01T12:00:00.000Z',
+        amountMinor: '49900',
+        currency: 'COP',
+        status: 'paid',
+        paidAt: '2026-11-01T12:00:05.000Z',
+      },
+      {
+        id: 'new',
+        startsAt: '2026-12-01T12:00:00.000Z',
+        endsAt: '2027-01-01T12:00:00.000Z',
+        dueAt: '2026-12-01T12:00:00.000Z',
+        amountMinor: '49900',
+        currency: 'COP',
+        status: 'pending',
+        paidAt: null,
+      },
     ]);
 
-    expect(sorted.map((item) => item.id)).toEqual(['free', 'basic', 'premium']);
+    expect(lines.map((line) => line.id)).toEqual(['new', 'old']);
+    expect(lines[0].detail).toBe('$ 49.900 · Pendiente');
   });
 
-  it('encuentra el plan por id sin comparar nombres', () => {
-    expect(findPlan(catalog(), 'basic')?.priceMinor).toBe('4999000');
-    expect(findPlan(catalog(), 'premium')).toBeNull();
-    expect(findPlan(null, 'basic')).toBeNull();
-  });
-
-  it('traduce la periodicidad', () => {
-    expect(periodicityName('monthly')).toBe('Mensual');
-    expect(periodicityName('yearly')).toBe('Anual');
-  });
-});
-
-describe('checkout de suscripción', () => {
-  it('solo habilita planes de pago distintos al actual y con soporte explícito', () => {
+  it('muestra un consentimiento revocado como revocado', () => {
+    expect(consentLabel({ granted: true, grantedAt: null, revokedAt: null })).toBe(
+      'autorizado',
+    );
+    expect(consentLabel({ granted: false, grantedAt: null, revokedAt: null })).toBe(
+      'no autorizado',
+    );
     expect(
-      checkoutAvailability({
-        catalog: catalog(),
-        plan: plan({ id: 'premium' }),
-        subscription: subscription(),
+      consentLabel({
+        granted: true,
+        grantedAt: '2026-12-01T12:00:00.000Z',
+        revokedAt: '2026-12-05T12:00:00.000Z',
       }),
-    ).toEqual({ available: true, reason: null });
-
-    expect(
-      checkoutAvailability({
-        catalog: catalog(),
-        plan: plan({ id: 'free', priceMinor: '0' }),
-        subscription: subscription(),
-      }),
-    ).toEqual({ available: false, reason: 'free' });
-
-    expect(
-      checkoutAvailability({ catalog: catalog(), plan: plan(), subscription: subscription() }),
-    ).toEqual({ available: false, reason: 'current' });
-
-    expect(
-      checkoutAvailability({
-        catalog: catalog({
-          checkout: { supported: false, consents: { savedCard: false, autoCharge: false } },
-        }),
-        plan: plan({ id: 'premium' }),
-        subscription: subscription(),
-      }),
-    ).toEqual({ available: false, reason: 'unsupported' });
-
-    expect(
-      checkoutAvailability({ catalog: null, plan: plan(), subscription: null }),
-    ).toEqual({ available: false, reason: 'missing' });
+    ).toBe('revocado');
   });
 
-  it('permite volver a contratar un plan cancelado', () => {
+  it('detecta el pago pendiente de confirmación del proveedor', () => {
     expect(
-      checkoutAvailability({
-        catalog: catalog(),
-        plan: plan(),
-        subscription: subscription({ status: 'cancelled' }),
-      }).available,
+      awaitingProviderConfirmation(
+        subscription({ status: 'pending_payment', effectivePlanId: 'free' }),
+      ),
     ).toBe(true);
-  });
-
-  it('separa los consentimientos y solo muestra los soportados', () => {
-    const both = consentOptions({ savedCard: true, autoCharge: true });
-    expect(both.map((option) => option.id)).toEqual(['savedCard', 'autoCharge']);
-    expect(both[1].detail).toMatch(/revocarlo/);
-
-    expect(consentOptions({ savedCard: false, autoCharge: false })).toHaveLength(0);
-
-    expect(
-      acceptedConsents({ savedCard: true, autoCharge: false }, { savedCard: true, autoCharge: true }),
-    ).toEqual({ savedCard: true, autoCharge: false });
-
-    expect(
-      acceptedConsents({ savedCard: true, autoCharge: true }, { autoCharge: true }),
-    ).toEqual({ savedCard: false, autoCharge: true });
+    expect(awaitingProviderConfirmation(subscription({ status: 'active' }))).toBe(false);
+    expect(subscriptionCanPayPending(subscription({ status: 'pending_payment' }))).toBe(true);
+    expect(subscriptionCanPayPending(subscription({ status: 'none' }))).toBe(false);
   });
 });
 
-describe('suscripción de la sede', () => {
-  it('muestra importe y periodo de la API', () => {
-    expect(subscriptionAmountLabel(subscription())).toBe('$ 49.990 / mes');
-    expect(subscriptionAmountLabel(subscription({ amountMinor: '0' }))).toBe('Gratis');
-  });
-
-  it('traduce estados y habilita pausa o reactivación', () => {
-    expect(subscriptionStatusLabel('past_due')).toBe('Pago pendiente');
-    expect(subscriptionCanPause(subscription())).toBe(true);
-    expect(subscriptionCanResume(subscription())).toBe(false);
-    expect(subscriptionCanPause(subscription({ status: 'paused' }))).toBe(false);
-    expect(subscriptionCanResume(subscription({ status: 'paused' }))).toBe(true);
-    expect(subscriptionCanPause(null)).toBe(false);
-  });
-
-  it('describe el historial ordenado de más reciente a más antiguo', () => {
-    const lines = historyLines(
-      [
-        {
-          id: 'h1',
-          type: 'created',
-          at: '2026-11-01T12:00:00.000Z',
-          fromPlanId: null,
-          toPlanId: 'basic',
-          amountMinor: '4999000',
-          currency: 'COP',
-        },
-        {
-          id: 'h2',
-          type: 'plan_change',
-          at: '2026-12-02T12:00:00.000Z',
-          fromPlanId: 'basic',
-          toPlanId: 'free',
-          amountMinor: '0',
-          currency: 'COP',
-        },
-        {
-          id: 'h3',
-          type: 'paused',
-          at: '2026-12-05T12:00:00.000Z',
-          fromPlanId: null,
-          toPlanId: null,
-          amountMinor: null,
-          currency: null,
-        },
-      ],
-      (planId) => (planId === 'basic' ? 'Básico' : 'Free'),
-    );
-
-    expect(lines.map((line) => line.title)).toEqual(['Pausa', 'Cambio de plan', 'Alta del plan']);
-    expect(lines[1].detail).toBe('De Básico a Free');
-    expect(lines[2].detail).toBe('Plan Básico');
-  });
-
-  it('enmascara la tarjeta y no expone el número completo', () => {
-    expect(maskedPaymentMethodLabel(subscription().paymentMethod)).toBe(
-      'Visa •••• 4242 · vence 08/29',
-    );
+describe('contratación y cambios de plan', () => {
+  it('solo ofrece contratar planes de pago que no sean el actual', () => {
+    expect(checkoutAvailability({ plan: paidPlan(), subscription: null })).toEqual({
+      available: true,
+      reason: null,
+    });
     expect(
-      maskedPaymentMethodLabel({ brand: 'MASTERCARD', last4: '1111', expMonth: null, expYear: null }),
-    ).toBe('Mastercard •••• 1111');
-    expect(maskedPaymentMethodLabel(null)).toBeNull();
+      checkoutAvailability({ plan: freePlan(), subscription: null }).reason,
+    ).toBe('free');
+    expect(
+      checkoutAvailability({ plan: paidPlan(), subscription: subscription() }).reason,
+    ).toBe('current');
   });
 
-  it('formatea fechas de cobro y tolera valores vacíos', () => {
-    expect(formatBillingDate('2027-01-01T12:00:00.000Z')).toBe('1 de enero de 2027');
-    expect(formatBillingDate(null)).toBe('—');
-    expect(formatBillingDate('no-es-fecha')).toBe('—');
+  it('no ofrece checkout de un plan sin precio publicado', () => {
+    expect(
+      checkoutAvailability({
+        plan: paidPlan({ prices: { monthly: '', quarterly: '', yearly: '' } }),
+        subscription: null,
+      }).available,
+    ).toBe(false);
+  });
+
+  it('distingue ascenso y descenso por nivel comercial', () => {
+    expect(
+      planTransition(paidPlan({ id: 'premium', tier: 2 }), subscription(), 1),
+    ).toBe('upgrade');
+    expect(planTransition(freePlan(), subscription(), 1)).toBe('downgrade');
+    expect(planTransition(paidPlan(), subscription(), 1)).toBeNull();
+    expect(
+      planTransition(paidPlan({ tier: 2 }), subscription({ status: 'none' }), 0),
+    ).toBeNull();
   });
 });

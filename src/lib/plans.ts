@@ -1,20 +1,23 @@
 import type {
-  BillingPeriodicity,
-  CheckoutConsentSupport,
+  ConsentState,
+  Periodicity,
   PlanCatalog,
   PlanOffer,
-  SubscriptionHistoryEntry,
+  SubscriptionChargeStatus,
+  SubscriptionPeriod,
+  SubscriptionPeriodStatus,
   SubscriptionStatus,
   VenueSubscription,
 } from '../api/subscriptions';
 import { ApiError } from '../api/client';
-import { formatMinor } from '../dashboard/model';
 
 /**
  * Reglas de presentación de planes y suscripción.
  *
  * No compara nombres visibles: el identificador estable del plan (`free`,
- * `basic`, `premium`…) es el único que se evalúa, igual que en la API.
+ * `basic`, `premium`) es el único que se evalúa, igual que en la API. Tampoco
+ * calcula importes: los precios por periodicidad, el prorrateo y el estado del
+ * cobro llegan del servidor.
  */
 export const FREE_PLAN_ID = 'free';
 
@@ -43,8 +46,8 @@ export function activePromotions<T extends PromotionWindow>(
 }
 
 /**
- * El aviso de mejora de plan solo aplica a la capa gratuita y mientras la sede
- * no tenga una promoción vigente. Cualquier otro plan no ve el aviso.
+ * El aviso de mejora de plan solo aplica al plan efectivo Free y mientras la
+ * sede no tenga una promoción vigente. Un plan de pago no ve el aviso.
  */
 export function shouldShowUpgradeBanner(input: {
   planId: string | null | undefined;
@@ -65,16 +68,29 @@ export function upgradeBannerVisible(input: {
   return isFreePlan(input.planId) && input.activePromotions === 0;
 }
 
-export function periodicityLabel(periodicity: BillingPeriodicity): string {
-  return periodicity === 'yearly' ? 'año' : 'mes';
+export const PERIODICITY_LABEL: Record<Periodicity, string> = {
+  monthly: 'mes',
+  quarterly: 'trimestre',
+  yearly: 'año',
+};
+
+export function periodicityLabel(periodicity: Periodicity): string {
+  return PERIODICITY_LABEL[periodicity];
 }
 
-export function periodicityName(periodicity: BillingPeriodicity): string {
-  return periodicity === 'yearly' ? 'Anual' : 'Mensual';
+export function periodicityName(periodicity: Periodicity): string {
+  switch (periodicity) {
+    case 'quarterly':
+      return 'Trimestral';
+    case 'yearly':
+      return 'Anual';
+    default:
+      return 'Mensual';
+  }
 }
 
 /**
- * Clasifica el fallo de los endpoints provisionales de planes.
+ * Clasifica el fallo de los endpoints de planes.
  *
  * `missing`: la API todavía no publica el endpoint (404/501) y la vista lo dice
  * sin inventar catálogo. `server`: respondió con un error técnico, así que
@@ -87,19 +103,74 @@ export function planEndpointFailure(error: unknown): 'missing' | 'server' | null
   return null;
 }
 
-/** `0` es gratis; el resto se muestra con el formato de moneda del portal. */
-export function planPriceLabel(plan: Pick<PlanOffer, 'priceMinor' | 'periodicity'>): string {
-  if (plan.priceMinor === '0') return 'Gratis';
-  return `${formatMinor(plan.priceMinor)} / ${periodicityLabel(plan.periodicity)}`;
+/**
+ * Importes del catálogo de suscripciones.
+ *
+ * La API publica precios en la unidad mínima **de la moneda**, y para COP esa
+ * unidad es el peso (`49_900` son 49.900 COP), no el centavo. Por eso aquí no
+ * se divide entre 100 como en los importes de reservas: se formatea el entero
+ * tal cual lo envía la API.
+ */
+export function formatPlanAmount(minor: string): string {
+  if (!/^\d+$/.test(minor)) return '—';
+  return new Intl.NumberFormat('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+  })
+    .format(Number(minor))
+    // `es-CO` separa el símbolo con un espacio duro; el resto del panel usa
+    // un espacio normal y las pruebas comparan el texto tal cual.
+    .replace(/\u00a0/g, ' ');
 }
 
-export function sortPlans(plans: readonly PlanOffer[]): PlanOffer[] {
-  return [...plans].sort((a, b) => {
-    const priceA = BigInt(a.priceMinor);
-    const priceB = BigInt(b.priceMinor);
-    if (priceA !== priceB) return priceA < priceB ? -1 : 1;
-    return a.name.localeCompare(b.name, 'es');
+/** Precio del plan para una periodicidad; `null` si la API no lo publica. */
+export function planPriceFor(
+  plan: Pick<PlanOffer, 'prices'>,
+  periodicity: Periodicity,
+): string | null {
+  if (!plan.prices) return null;
+  return plan.prices[periodicity] ?? null;
+}
+
+/** `0` es gratis; el resto se muestra con el formato de moneda del portal. */
+export function planPriceLabel(
+  plan: Pick<PlanOffer, 'prices'>,
+  periodicity: Periodicity,
+): string {
+  const price = planPriceFor(plan, periodicity);
+  if (price === null) return 'Consultar';
+  if (price === '0') return 'Gratis';
+  return `${formatPlanAmount(price)} / ${periodicityLabel(periodicity)}`;
+}
+
+/** Límites comerciales tal como los publica la API. */
+export function planLimitLines(plan: Pick<PlanOffer, 'limits'>): string[] {
+  const spaces = plan.limits.spaces;
+  const bookings = plan.limits.monthlyBookings;
+  return [
+    spaces === 1 ? '1 cancha' : `${spaces} canchas`,
+    `${bookings.toLocaleString('es-CO')} reservas al mes`,
+  ];
+}
+
+/** Periodicidades con precio publicado para el plan. */
+export function planPeriodicities(plan: Pick<PlanOffer, 'prices'>): Periodicity[] {
+  if (!plan.prices) return [];
+  const periods: Periodicity[] = ['monthly', 'quarterly', 'yearly'];
+  return periods.filter((periodicity) => {
+    const price = plan.prices?.[periodicity];
+    return typeof price === 'string' && price.trim() !== '';
   });
+}
+
+/** Orden comercial del servidor (`tier`), no el precio ni el nombre. */
+export function sortPlans(plans: readonly PlanOffer[]): PlanOffer[] {
+  return [...plans].sort(
+    (left, right) =>
+      left.tier - right.tier || left.name.localeCompare(right.name, 'es'),
+  );
 }
 
 export function findPlan(
@@ -111,15 +182,30 @@ export function findPlan(
 }
 
 export const SUBSCRIPTION_STATUS_LABEL: Record<SubscriptionStatus, string> = {
+  none: 'Sin suscripción',
+  pending_payment: 'Pago pendiente',
   active: 'Activa',
   paused: 'En pausa',
-  past_due: 'Pago pendiente',
-  cancelled: 'Cancelada',
+  expired: 'Vencida',
 };
 
 export function subscriptionStatusLabel(status: SubscriptionStatus): string {
   return SUBSCRIPTION_STATUS_LABEL[status];
 }
+
+export const PERIOD_STATUS_LABEL: Record<SubscriptionPeriodStatus, string> = {
+  pending: 'Pendiente',
+  paid: 'Pagado',
+  failed: 'Rechazado',
+  expired: 'Vencido',
+};
+
+export const CHARGE_STATUS_LABEL: Record<SubscriptionChargeStatus, string> = {
+  pending: 'Pendiente',
+  approved: 'Aprobado',
+  declined: 'Rechazado',
+  failed: 'Fallido',
+};
 
 export function formatBillingDate(iso: string | null, timeZone = 'America/Bogota'): string {
   if (!iso) return '—';
@@ -135,82 +221,44 @@ export function formatBillingDate(iso: string | null, timeZone = 'America/Bogota
 
 /** Importe y periodo de la suscripción; el importe lo manda la API. */
 export function subscriptionAmountLabel(
-  subscription: Pick<VenueSubscription, 'amountMinor' | 'periodicity'>,
+  subscription: Pick<VenueSubscription, 'priceMinor' | 'periodicity'>,
 ): string {
-  if (subscription.amountMinor === '0') return 'Gratis';
-  return `${formatMinor(subscription.amountMinor)} / ${periodicityLabel(subscription.periodicity)}`;
+  if (subscription.priceMinor === null) return 'Sin cobro';
+  if (subscription.priceMinor === '0') return 'Gratis';
+  if (!subscription.periodicity) return formatPlanAmount(subscription.priceMinor);
+  return `${formatPlanAmount(subscription.priceMinor)} / ${periodicityLabel(subscription.periodicity)}`;
 }
 
-export interface HistoryLine {
+export interface PeriodLine {
   id: string;
-  at: string;
   title: string;
   detail: string;
+  at: string;
 }
 
-export function historyLines(
-  history: readonly SubscriptionHistoryEntry[],
-  planName: (planId: string) => string = (planId) => planId,
-): HistoryLine[] {
-  return [...history]
-    .sort((a, b) => b.at.localeCompare(a.at))
-    .map((entry) => {
-      const from = entry.fromPlanId ? planName(entry.fromPlanId) : null;
-      const to = entry.toPlanId ? planName(entry.toPlanId) : null;
-      switch (entry.type) {
-        case 'plan_change':
-          return {
-            id: entry.id,
-            at: entry.at,
-            title: 'Cambio de plan',
-            detail: from && to ? `De ${from} a ${to}` : (to ?? from ?? 'Plan actualizado'),
-          };
-        case 'paused':
-          return { id: entry.id, at: entry.at, title: 'Pausa', detail: 'La suscripción quedó en pausa.' };
-        case 'resumed':
-          return {
-            id: entry.id,
-            at: entry.at,
-            title: 'Reactivación',
-            detail: 'La suscripción volvió a estar activa.',
-          };
-        case 'cancelled':
-          return {
-            id: entry.id,
-            at: entry.at,
-            title: 'Cancelación',
-            detail: 'La suscripción se canceló.',
-          };
-        default:
-          return {
-            id: entry.id,
-            at: entry.at,
-            title: 'Alta del plan',
-            detail: to ? `Plan ${to}` : 'Suscripción creada.',
-          };
-      }
-    });
+/** Historial de períodos tal como lo publica la API, del más reciente al más viejo. */
+export function periodLines(periods: readonly SubscriptionPeriod[]): PeriodLine[] {
+  return [...periods]
+    .sort((left, right) => right.startsAt.localeCompare(left.startsAt))
+    .map((period) => ({
+      id: period.id,
+      at: period.startsAt,
+      title: `${formatBillingDate(period.startsAt)} – ${formatBillingDate(period.endsAt)}`,
+      detail: `${formatPlanAmount(period.amountMinor)} · ${PERIOD_STATUS_LABEL[period.status]}`,
+    }));
 }
 
-/** Solo datos enmascarados: marca y últimos cuatro dígitos. */
-export function maskedPaymentMethodLabel(
-  method: VenueSubscription['paymentMethod'],
-): string | null {
-  if (!method) return null;
-  const brand = method.brand.trim();
-  const capitalized = brand.charAt(0).toUpperCase() + brand.slice(1).toLowerCase();
-  const expiry =
-    method.expMonth && method.expYear
-      ? ` · vence ${String(method.expMonth).padStart(2, '0')}/${String(method.expYear).slice(-2)}`
-      : '';
-  return `${capitalized} •••• ${method.last4}${expiry}`;
+/** Un consentimiento revocado se muestra como revocado, no como pendiente. */
+export function consentLabel(state: ConsentState): string {
+  if (state.revokedAt) return 'revocado';
+  return state.granted ? 'autorizado' : 'no autorizado';
 }
 
 export type CheckoutUnavailableReason =
   | 'free'
   | 'current'
-  | 'unsupported'
-  | 'missing';
+  | 'missing'
+  | 'tier';
 
 export interface CheckoutAvailability {
   available: boolean;
@@ -218,72 +266,54 @@ export interface CheckoutAvailability {
 }
 
 /**
- * El checkout solo se ofrece si la API declara soporte y el plan elegido es de
- * pago y distinto al actual. Nunca se simula un cobro desde el portal.
+ * Solo se ofrece cobrar un plan de pago que publique precio y que no sea el
+ * plan contratado: el portal nunca simula un cobro ni inventa un importe.
  */
 export function checkoutAvailability(input: {
-  catalog: PlanCatalog | null | undefined;
   plan: PlanOffer | null | undefined;
   subscription: VenueSubscription | null | undefined;
 }): CheckoutAvailability {
-  const { catalog, plan, subscription } = input;
-  if (!plan || !catalog) return { available: false, reason: 'missing' };
-  if (plan.priceMinor === '0') return { available: false, reason: 'free' };
-  if (subscription && subscription.planId === plan.id && subscription.status !== 'cancelled') {
+  const { plan, subscription } = input;
+  if (!plan) return { available: false, reason: 'missing' };
+  if (!plan.prices || planPeriodicities(plan).length === 0) {
+    return { available: false, reason: 'free' };
+  }
+  if (subscription?.planId === plan.id && subscription.status !== 'expired') {
     return { available: false, reason: 'current' };
   }
-  if (!catalog.checkout.supported) return { available: false, reason: 'unsupported' };
   return { available: true, reason: null };
 }
 
-export interface ConsentOption {
-  id: keyof CheckoutConsentSupport;
-  label: string;
-  detail: string;
-}
-
 /**
- * Consentimientos separados, y solo los que la API soporta. El cobro automático
- * se presenta como revocable porque la API expone pausa y cambio de plan.
+ * Ascender exige una suscripción activa y un plan de nivel superior: la API
+ * prorratea el resto del ciclo. Descender se programa para el fin del ciclo.
  */
-export function consentOptions(support: CheckoutConsentSupport): ConsentOption[] {
-  const options: ConsentOption[] = [];
-  if (support.savedCard) {
-    options.push({
-      id: 'savedCard',
-      label: 'Guardar la tarjeta para próximos cobros',
-      detail: 'La pasarela guarda la tarjeta; el portal solo verá la marca y los últimos dígitos.',
-    });
-  }
-  if (support.autoCharge) {
-    options.push({
-      id: 'autoCharge',
-      label: 'Autorizar el cobro automático',
-      detail: 'Puedes revocarlo cuando quieras pausando la suscripción o cambiando de plan.',
-    });
-  }
-  return options;
+export function planTransition(
+  plan: PlanOffer | null | undefined,
+  subscription: VenueSubscription | null | undefined,
+  currentTier: number | null,
+): 'upgrade' | 'downgrade' | null {
+  if (!plan || !subscription || subscription.status !== 'active') return null;
+  if (currentTier === null) return null;
+  if (plan.tier > currentTier) return 'upgrade';
+  if (plan.tier < currentTier) return 'downgrade';
+  return null;
 }
 
-export function subscriptionCanPause(
+export function subscriptionCanPayPending(
   subscription: Pick<VenueSubscription, 'status'> | null | undefined,
 ): boolean {
-  return subscription?.status === 'active';
+  return (
+    subscription?.status === 'pending_payment' ||
+    subscription?.status === 'paused'
+  );
 }
 
-export function subscriptionCanResume(
-  subscription: Pick<VenueSubscription, 'status'> | null | undefined,
+/** El plan contratado solo se aplica cuando el webhook confirma el pago. */
+export function awaitingProviderConfirmation(
+  subscription: Pick<VenueSubscription, 'status' | 'effectivePlanId' | 'planId'> | null | undefined,
 ): boolean {
-  return subscription?.status === 'paused';
-}
-
-/** Solo se envían consentimientos que la API soporta y el usuario marcó. */
-export function acceptedConsents(
-  support: CheckoutConsentSupport,
-  selected: Partial<Record<keyof CheckoutConsentSupport, boolean>>,
-): CheckoutConsentSupport {
-  return {
-    savedCard: support.savedCard && selected.savedCard === true,
-    autoCharge: support.autoCharge && selected.autoCharge === true,
-  };
+  if (!subscription) return false;
+  if (subscription.status !== 'pending_payment') return false;
+  return subscription.effectivePlanId !== subscription.planId;
 }

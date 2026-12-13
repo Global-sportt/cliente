@@ -1,139 +1,122 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PlanCatalog, PlanOffer } from '../../api/subscriptions';
+import { ApiError } from '../../api/client';
+import type { PlanOffer, SubscriptionCheckout } from '../../api/subscriptions';
 
-const api = vi.hoisted(() => ({ startSubscriptionCheckout: vi.fn() }));
+const api = vi.hoisted(() => ({
+  startSubscription: vi.fn(),
+  startPendingPayment: vi.fn(),
+}));
 
 vi.mock('../../api/subscriptions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/subscriptions')>();
-  return { ...actual, startSubscriptionCheckout: api.startSubscriptionCheckout };
+  return { ...actual, ...api };
 });
 
 import { SubscriptionCheckoutDialog } from './SubscriptionCheckoutDialog';
 
 const plan: PlanOffer = {
-  id: 'premium',
-  name: 'Premium',
-  priceMinor: '9990000',
+  id: 'basic',
+  name: 'Básico',
+  tier: 1,
+  prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
+  limits: { spaces: 3, monthlyBookings: 500 },
+};
+
+const session: SubscriptionCheckout = {
+  subscriptionId: 'sub-1',
+  chargeId: 'chg-1',
+  reference: 'ref-1',
+  amountMinor: '49900',
   currency: 'COP',
-  periodicity: 'monthly',
-  benefits: [],
+  checkout: {
+    sessionId: 'session-1',
+    checkoutScriptUrl: 'https://gateway.test/checkout.js',
+    testMode: true,
+  },
 };
 
-const catalogWithConsents: PlanCatalog = {
-  currency: 'COP',
-  plans: [plan],
-  checkout: { supported: true, consents: { savedCard: true, autoCharge: true } },
-};
-
-const catalogWithoutConsents: PlanCatalog = {
-  ...catalogWithConsents,
-  checkout: { supported: true, consents: { savedCard: false, autoCharge: false } },
-};
-
-const unsupportedCatalog: PlanCatalog = {
-  ...catalogWithConsents,
-  checkout: { supported: false, consents: { savedCard: false, autoCharge: false } },
-};
-
-const subscription = {
-  id: 'sub-1',
-  planId: 'basic',
-  planName: 'Básico',
-  status: 'active' as const,
-  amountMinor: '4999000',
-  currency: 'COP',
-  periodicity: 'monthly' as const,
-  startedAt: '2026-11-01T12:00:00.000Z',
-  currentPeriodStart: '2026-12-01T12:00:00.000Z',
-  currentPeriodEnd: '2027-01-01T12:00:00.000Z',
-  nextChargeAt: '2027-01-01T12:00:00.000Z',
-  pausedAt: null,
-  paymentMethod: { brand: 'visa', last4: '4242', expMonth: 8, expYear: 2029 },
-  consents: { savedCard: true, autoCharge: true },
-  history: [],
-};
-
-function renderDialog(catalog: PlanCatalog, overrides: { redirect?: (url: string) => void } = {}) {
+function renderDialog(overrides: Partial<Parameters<typeof SubscriptionCheckoutDialog>[0]> = {}) {
   const onClose = vi.fn();
+  const onVerifying = vi.fn();
+  const openCheckout = vi.fn().mockResolvedValue(undefined);
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>
       <SubscriptionCheckoutDialog
         establishmentId="est-1"
         plan={plan}
-        catalog={catalog}
-        subscription={subscription}
         onClose={onClose}
-        redirect={overrides.redirect}
+        onVerifying={onVerifying}
+        openCheckout={openCheckout}
+        {...overrides}
       />
     </QueryClientProvider>,
   );
-  return { onClose };
+  return { onClose, onVerifying, openCheckout };
 }
 
 describe('SubscriptionCheckoutDialog', () => {
   beforeEach(() => {
-    api.startSubscriptionCheckout.mockReset();
+    Object.values(api).forEach((mock) => mock.mockReset());
+    api.startSubscription.mockResolvedValue(session);
+    api.startPendingPayment.mockResolvedValue(session);
   });
 
   afterEach(cleanup);
 
-  it('muestra importe, tarjeta enmascarada y consentimientos separados', () => {
-    renderDialog(catalogWithConsents);
+  it('ofrece las periodicidades que publica la API con su precio', () => {
+    renderDialog();
 
-    expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Premium' })).toBeTruthy();
-    expect(screen.getByText('$ 99.900 / mes')).toBeTruthy();
-    expect(screen.getByText('Visa •••• 4242 · vence 08/29')).toBeTruthy();
-
-    const saveCard = screen.getByRole('checkbox', { name: /Guardar la tarjeta/ });
-    const autoCharge = screen.getByRole('checkbox', { name: /cobro automático/i });
-    expect(saveCard).not.toBe(autoCharge);
-    expect(screen.getByText(/revocarlo cuando quieras/)).toBeTruthy();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('Mensual');
+    expect(dialog.textContent).toContain('Trimestral');
+    expect(dialog.textContent).toContain('Anual');
+    expect(dialog.textContent).toContain('$ 49.900 / mes');
   });
 
-  it('envía solo lo marcado y redirige al checkout hospedado', async () => {
-    api.startSubscriptionCheckout.mockResolvedValue({
-      checkoutUrl: 'https://pay.example/session/1',
-    });
-    const redirect = vi.fn();
-    renderDialog(catalogWithConsents, { redirect });
+  it('contrata el plan con la periodicidad elegida y abre el checkout real', async () => {
+    const { openCheckout, onVerifying } = renderDialog();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: /Guardar la tarjeta/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /Anual/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
 
-    await waitFor(() => expect(redirect).toHaveBeenCalledWith('https://pay.example/session/1'));
-    expect(api.startSubscriptionCheckout).toHaveBeenCalledWith('est-1', {
-      planId: 'premium',
-      consents: { savedCard: true, autoCharge: false },
-    });
+    await waitFor(() =>
+      expect(api.startSubscription).toHaveBeenCalledWith('est-1', {
+        planId: 'basic',
+        periodicity: 'yearly',
+      }),
+    );
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledWith(session));
+    expect(onVerifying).toHaveBeenCalled();
+    // No se declara el cobro: el plan espera la confirmación del proveedor.
+    expect(await screen.findByText(/el proveedor confirma el pago/i)).toBeTruthy();
+    expect(screen.queryByText(/pago confirmado/i)).toBeNull();
   });
 
-  it('no muestra consentimientos que la API no soporta', () => {
-    renderDialog(catalogWithoutConsents);
-
-    expect(screen.queryByRole('checkbox')).toBeNull();
-    expect(screen.getByText(/no requiere consentimientos adicionales/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Continuar al pago' })).toBeTruthy();
-  });
-
-  it('bloquea el checkout y no captura nada si la API no lo soporta', () => {
-    renderDialog(unsupportedCatalog);
-
-    expect(screen.getByText(/todavía no habilitó el checkout/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Continuar al pago' })).toBeNull();
-    expect(screen.queryByRole('checkbox')).toBeNull();
-  });
-
-  it('informa el error de la API sin salir del diálogo', async () => {
-    api.startSubscriptionCheckout.mockRejectedValue(new Error('caído'));
-    renderDialog(catalogWithConsents, { redirect: vi.fn() });
+  it('muestra el error de la API y no abre el checkout si la contratación falla', async () => {
+    api.startSubscription.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'SUBSCRIPTION_EXISTS',
+        message: 'La sede ya tiene suscripción.',
+      }),
+    );
+    const { openCheckout, onVerifying } = renderDialog();
 
     fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
 
     expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByText(/ya tiene suscripción/i)).toBeTruthy();
+    expect(openCheckout).not.toHaveBeenCalled();
+    expect(onVerifying).not.toHaveBeenCalled();
+  });
+
+  it('no ofrece contratar un plan sin precio publicado', () => {
+    renderDialog({ plan: { ...plan, prices: null } });
+
+    expect(screen.getByRole('status').textContent).toContain('no publica precio');
+    expect(screen.queryByRole('button', { name: 'Continuar al pago' })).toBeNull();
   });
 });

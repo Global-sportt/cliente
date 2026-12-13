@@ -2,10 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { shouldRetry } from '../api/client';
 import { apiMessage } from '../api/establishments';
-import {
-  fetchPlanCatalog,
-  subscriptionKeys,
-} from '../api/subscriptions';
+import { fetchPlanCatalog, subscriptionKeys } from '../api/subscriptions';
+import { useAuth } from '../auth/AuthProvider';
 import logo from '../assets/logo.png';
 import { PlanComparison } from '../components/plans/PlanComparison';
 import { planEndpointFailure } from '../lib/plans';
@@ -16,11 +14,21 @@ const MISSING_CATALOG_MESSAGE =
 const SERVER_CATALOG_MESSAGE =
   'La API respondió con un error al leer los planes. No mostramos precios inventados; inténtalo de nuevo en unos segundos.';
 
-/** Comparador público: sin sesión, con el catálogo que publica la API. */
+/**
+ * Catálogo de planes.
+ *
+ * `GET /subscriptions/plans` exige sesión en la API, así que la vista no pide
+ * precios sin usuario: sin sesión remite al acceso en lugar de mostrar un
+ * catálogo inventado o un error de autorización.
+ */
 export function PublicPlansPage() {
+  const { status } = useAuth();
+  const authenticated = status === 'authenticated';
+
   const catalog = useQuery({
     queryKey: subscriptionKeys.catalog(),
     queryFn: fetchPlanCatalog,
+    enabled: authenticated,
     retry: (failureCount, error) =>
       planEndpointFailure(error) ? false : shouldRetry(failureCount, error),
     staleTime: 5 * 60_000,
@@ -50,38 +58,50 @@ export function PublicPlansPage() {
             <p className="plan-banner-kicker">Planes</p>
             <h1 id="public-plans-title">Elige cómo quieres hacer crecer tu sede</h1>
             <p>
-              Compara precio, periodicidad y prestaciones. Si ya tienes cuenta,
-              entra al panel para ver y cambiar tu plan actual.
+              Compara precio por periodicidad y límites comerciales. El catálogo
+              lo publica la API y se muestra con tu sesión.
             </p>
           </header>
 
-          {catalog.isPending && <p className="dash-empty">Cargando planes…</p>}
+          {!authenticated && (
+            <p className="dash-empty" role="status">
+              Inicia sesión para ver los precios y los límites vigentes de cada
+              plan.{' '}
+              <Link className="header-link" to="/login">
+                Entrar
+              </Link>
+            </p>
+          )}
 
-          {catalog.error && planEndpointFailure(catalog.error) === 'missing' && (
+          {authenticated && catalog.isPending && (
+            <p className="dash-empty">Cargando planes…</p>
+          )}
+
+          {authenticated && catalog.error && planEndpointFailure(catalog.error) === 'missing' && (
             <p className="dash-empty" role="status">
               {MISSING_CATALOG_MESSAGE}
             </p>
           )}
 
-          {catalog.error && planEndpointFailure(catalog.error) === 'server' && (
+          {authenticated && catalog.error && planEndpointFailure(catalog.error) === 'server' && (
             <p className="dash-empty" role="status">
               {SERVER_CATALOG_MESSAGE}
             </p>
           )}
 
-          {catalog.error && !planEndpointFailure(catalog.error) && (
+          {authenticated && catalog.error && !planEndpointFailure(catalog.error) && (
             <p className="dash-form-error" role="alert">
               {apiMessage(catalog.error)}
             </p>
           )}
 
-          {catalog.data && (
-            <PlanComparison plans={catalog.data.plans} label="Catálogo público de planes" />
+          {authenticated && catalog.data && (
+            <PlanComparison plans={catalog.data.plans} label="Catálogo de planes" />
           )}
 
           <p className="plan-public-foot">
-            <Link className="header-link" to="/login">
-              Ya tengo cuenta
+            <Link className="header-link" to="/panel/planes">
+              Ver mi plan en el panel
             </Link>
             {' · '}
             <Link className="header-link" to="/registro">
