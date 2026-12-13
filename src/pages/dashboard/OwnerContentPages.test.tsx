@@ -25,6 +25,18 @@ vi.mock('../../dashboard/useVenueContext', () => ({
     today: '2026-12-05',
   }),
 }));
+vi.mock('../../auth/useCapabilities', () => ({
+  useCapabilities: () => ({
+    context: null,
+    snapshot: null,
+    capabilities: [],
+    hasCapability: () => true,
+    requireCapability: () => true,
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+}));
 vi.mock('../../auth/usePermissions', () => ({
   usePermissions: () => ({
     requirePermission: (code: string) => !denied.has(code),
@@ -39,7 +51,7 @@ vi.mock('../../auth/usePermissions', () => ({
 
 import { installTransport, type TransportReply } from '../../api/testTransport';
 import type { DiscountCode, Promotion } from '../../api/discounts';
-import { resetOwnerContent } from '../../mocks/ownerContentStore';
+import type { NewsItem } from '../../api/news';
 import { CodigosPage } from './CodigosPage';
 import { NoticiasPage } from './NoticiasPage';
 import { PromocionesPage } from './PromocionesPage';
@@ -243,29 +255,75 @@ function installDiscounts(
   };
 }
 
-describe('contenido del dueño: noticias (mock local)', () => {
+describe('contenido del dueño: noticias por HTTP', () => {
+  let published: NewsItem[];
+  let requests: string[];
+
+  function handler(config: { url?: string; method?: string; data?: unknown }): TransportReply {
+    const url = config.url ?? '';
+    const method = (config.method ?? 'get').toLowerCase();
+    const body =
+      typeof config.data === 'string' ? JSON.parse(config.data) : (config.data ?? {});
+    requests.push(`${method} ${url}`);
+
+    if (method === 'get' && url.endsWith('/news') && url.includes('/establishments/')) {
+      return { status: 200, data: { items: published, nextCursor: null, hasMore: false } };
+    }
+    if (method === 'get' && url.endsWith('/news')) {
+      return { status: 200, data: { items: [], nextCursor: null, hasMore: false } };
+    }
+    if (method === 'post' && url.endsWith('/news')) {
+      const created: NewsItem = {
+        id: `news-${published.length + 1}`,
+        establishmentId: 'est-1',
+        title: body.title,
+        body: body.body,
+        publishedAt: '2026-12-12T10:00:00.000Z',
+        endsAt: body.endsAt ?? null,
+      };
+      published = [created, ...published];
+      return { status: 201, data: created };
+    }
+    return { status: 200, data: null };
+  }
+
+  beforeEach(() => {
+    denied.clear();
+    toast.success.mockReset();
+    toast.error.mockReset();
+    requests = [];
+    published = [
+      {
+        id: 'news-1',
+        establishmentId: 'est-1',
+        title: 'Torneo de fin de semana',
+        body: 'Inscripciones abiertas en la sede.',
+        publishedAt: '2026-12-10T10:00:00.000Z',
+        endsAt: null,
+      },
+    ];
+    transport = installTransport(handler);
+  });
+
   afterEach(() => {
     transport?.restore();
     cleanup();
   });
 
-  beforeEach(() => {
-    resetOwnerContent();
-    toast.success.mockReset();
-    toast.error.mockReset();
-    transport = installTransport(() => ({ status: 200, data: null }));
-  });
-
-  it('noticias lista la siembra y publica una nueva', async () => {
+  it('lista lo que sirve la API, sin siembra local', async () => {
     renderWithRouter(<NoticiasPage />);
 
-    expect(await screen.findByText('¡Nuevas canchas disponibles!')).toBeTruthy();
+    expect(await screen.findByText('Torneo de fin de semana')).toBeTruthy();
+    expect(screen.queryByText('¡Nuevas canchas disponibles!')).toBeNull();
+    expect(requests).toContain('get /establishments/est-1/news');
+  });
+
+  it('publica una noticia de sede contra el API', async () => {
+    renderWithRouter(<NoticiasPage />);
+    await screen.findByText('Torneo de fin de semana');
 
     fireEvent.change(screen.getByLabelText(/Título/), {
       target: { value: 'Noticia de prueba' },
-    });
-    fireEvent.change(screen.getByLabelText(/Categoría/), {
-      target: { value: 'Eventos' },
     });
     fireEvent.change(screen.getByLabelText(/Contenido/), {
       target: { value: 'Cuerpo de la noticia' },
@@ -273,17 +331,17 @@ describe('contenido del dueño: noticias (mock local)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
 
     expect(await screen.findByText('Noticia de prueba')).toBeTruthy();
+    expect(requests).toContain('post /establishments/est-1/news');
     expect(toast.success).toHaveBeenCalled();
   });
 
-  it('noticias valida antes de publicar', async () => {
+  it('valida antes de publicar y no manda la petición', async () => {
     renderWithRouter(<NoticiasPage />);
-    await screen.findByText('¡Nuevas canchas disponibles!');
+    await screen.findByText('Torneo de fin de semana');
 
     fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
 
-    expect(screen.getByText('Escribe un título de al menos 3 caracteres.')).toBeTruthy();
-    expect(screen.getByText('Selecciona una categoría.')).toBeTruthy();
+    expect(requests.some((entry) => entry.startsWith('post '))).toBe(false);
     expect(toast.success).not.toHaveBeenCalled();
   });
 });

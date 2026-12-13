@@ -97,7 +97,13 @@ describe('DashboardLayout', () => {
     renderLayout();
 
     expect(screen.queryByRole('link', { name: /Recaudo/ })).toBeNull();
-    expect(perms.calls).not.toContainEqual({ code: 'report:read', scope: 'tenant' });
+    // El recaudo de una sede vive en `/panel/:id/recaudo` (con `report:read`
+    // y sede), no como atajo del menú: ninguna entrada apunta ahí.
+    expect(
+      screen
+        .queryAllByRole('link')
+        .some((link) => /\/recaudo$/.test(link.getAttribute('href') ?? '')),
+    ).toBe(false);
   });
 
   it('filtra cada entrada del menú por su clave de permiso', () => {

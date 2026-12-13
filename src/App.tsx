@@ -5,6 +5,7 @@ import { CREATE_ESTABLISHMENT_PATH } from './auth/managedEstablishments';
 import { PANEL_ACCESS, type PanelSectionPath } from './auth/panelAccess';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
+import { DayCloseNoticeRoute } from './dashboard/DayCloseNoticeRoute';
 import { PublicLayout } from './components/public/PublicLayout';
 import { EventosLayout } from './components/EventosLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
@@ -119,6 +120,16 @@ export default function App() {
         <Route element={<EventosLayout />}>
           <Route path="/eventos" element={<EventosVitrinaPage />} />
           <Route path="/eventos/:competitionId" element={<EventoJugadorPage />} />
+        </Route>
+
+        {/* Aviso de cierre de día: el enlace histórico llega con la sede y la
+            fecha; el guard resuelve `:establishmentId`, así que solo entra
+            quien puede leer esa sede y nunca se muestra otra. */}
+        <Route
+          path="/establecimientos/:establishmentId/cierres/:fecha"
+          element={<PermissionRoute permission="shift:read" scope="tenant" />}
+        >
+          <Route index element={<DayCloseNoticeRoute />} />
         </Route>
 
         <Route

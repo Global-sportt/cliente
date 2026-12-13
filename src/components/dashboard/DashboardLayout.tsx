@@ -37,10 +37,6 @@ export function DashboardLayout() {
       }) &&
       (!item.capability || capabilities.hasCapability(item.capability)),
   );
-  const recaudoPath =
-    establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
-      ? `/panel/${establishmentId}/recaudo`
-      : null;
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -122,16 +118,6 @@ export function DashboardLayout() {
               {item.label}
             </NavLink>
           ))}
-          {recaudoPath ? (
-            <NavLink
-              to={recaudoPath}
-              className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
-              onClick={() => setNavOpen(false)}
-            >
-              <NavIcon name="credits" />
-              Recaudo
-            </NavLink>
-          ) : null}
           {isMaster && (
             <NavLink
               to="/panel/contrasenas"

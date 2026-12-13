@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
@@ -21,6 +22,7 @@ import { ConfirmDialog } from '../../components/dashboard/ConfirmDialog';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { STATUS_LABEL, personName } from '../../dashboard/bookingView';
 import { formatMinor } from '../../dashboard/model';
+import { normalizeDayKey } from '../../dashboard/DayCloseNoticeRoute';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { formatClock, monthStart } from '../../dashboard/venueTime';
 import {
@@ -84,6 +86,10 @@ export function ShiftsPage() {
   } | null>(null);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
 
+  const [searchParams] = useSearchParams();
+  // Aviso de cierre (`/establecimientos/:id/cierres/:fecha`): se resalta el día
+  // que trajo el enlace, sin cambiar el rango que se consulta.
+  const focusDate = normalizeDayKey(searchParams.get('fecha') ?? undefined);
   const fromDate = today ? monthStart(today) : '';
 
   useEffect(() => {
@@ -796,7 +802,11 @@ export function ShiftsPage() {
                   </thead>
                   <tbody>
                     {history.map(({ shift, close }) => (
-                      <tr key={close.id}>
+                      <tr
+                        key={close.id}
+                        className={focusDate === shift.date ? 'is-focused' : undefined}
+                        aria-current={focusDate === shift.date ? 'true' : undefined}
+                      >
                         <td>{shift.date}</td>
                         <td>
                           {timeZone ? shiftSchedule(shift, timeZone) : shift.date}
