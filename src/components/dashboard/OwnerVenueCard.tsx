@@ -49,7 +49,7 @@ export function AddVenueCard() {
   return (
     <Link
       className="odash-venue odash-venue-add"
-      to="/registro/establecimiento"
+      to="/crear-establecimiento"
       state={{ fromAddVenue: true }}
     >
       <span className="odash-add-circle" aria-hidden="true">

@@ -7911,3 +7911,162 @@ a.odash-action:hover {
   }
 
 }
+
+/* Alta de sede: pasos, resumen y contexto de la cuenta */
+
+.onboarding-steps {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.onboarding-steps li {
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: #eef6ff;
+  color: #5a6f88;
+  text-align: center;
+}
+
+.onboarding-steps li.is-current {
+  background: #0d4a8f;
+  color: #ffffff;
+}
+
+.onboarding-steps li.is-done {
+  color: #0d4a8f;
+}
+
+.onboarding-heading {
+  margin: 0 0 14px;
+  color: var(--blue-deep);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.onboarding-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid #dbe7f4;
+  border-radius: 14px;
+  background: #f8fbff;
+}
+
+.onboarding-summary div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.onboarding-summary span {
+  color: #6b7f97;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.onboarding-summary strong,
+.onboarding-summary code {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.onboarding-summary button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.onboarding-account {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #eef6ff;
+}
+
+.onboarding-account-lede {
+  margin: 0 0 10px;
+  color: #355a86;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.onboarding-account-note {
+  margin: 0;
+  color: #5a6f88;
+  font-size: 13px;
+}
+
+.onboarding-account-note button {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.onboarding-memberships {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.onboarding-memberships li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.onboarding-membership-name {
+  font-weight: 600;
+}
+
+.onboarding-role {
+  color: #0d4a8f;
+}
+
+.onboarding-status {
+  margin-left: auto;
+  color: #6b7f97;
+  font-size: 12px;
+}
+
+.onboarding-status.is-active {
+  color: #1f7a3d;
+}
+
+.onboarding-terms {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 4px 0 18px;
+  color: #355a86;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.onboarding-terms input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}

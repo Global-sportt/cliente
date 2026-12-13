@@ -1,15 +1,16 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { OwnerRoute } from './auth/OwnerRoute';
+import { CREATE_ESTABLISHMENT_PATH } from './auth/managedEstablishments';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { CollectionsPage } from './pages/CollectionsPage';
+import { CreateEstablishmentPage } from './pages/CreateEstablishmentPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { HomePage } from './pages/HomePage';
 import { RootPage } from './pages/RootPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { RegisterEstablishmentPage } from './pages/RegisterEstablishmentPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SpacesPage } from './pages/SpacesPage';
@@ -35,7 +36,8 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/registro" element={<RegisterPage />} />
-      <Route path="/registro/establecimiento" element={<RegisterEstablishmentPage />} />
+      <Route path={CREATE_ESTABLISHMENT_PATH} element={<CreateEstablishmentPage />} />
+      <Route path="/registro/establecimiento" element={<LegacyEstablishmentRoute />} />
       <Route path="/recuperar" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
@@ -88,5 +90,17 @@ export default function App() {
 
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
+  );
+}
+
+/** Ruta anterior del alta: conserva el estado y el borrador al redirigir. */
+function LegacyEstablishmentRoute() {
+  const location = useLocation();
+  return (
+    <Navigate
+      to={CREATE_ESTABLISHMENT_PATH}
+      replace
+      state={location.state}
+    />
   );
 }
