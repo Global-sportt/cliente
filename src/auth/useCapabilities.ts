@@ -19,7 +19,9 @@ import { capabilitiesFixture } from './capabilitiesFixture';
  * Con el guard apagado no hay red: se usa el fixture, igual que
  * `usePermissions`. Con `strict` se consulta `/establishments/:id/capabilities`
  * en cada montaje porque la API marca la respuesta `no-store`. Sin sede no hay
- * plan y la lista queda vacía: no se inventan capacidades globales.
+ * plan y la lista queda vacía: no se inventan capacidades globales. Un error
+ * —también el de un refetch posterior a datos buenos— deja el contexto en
+ * `null`: no se concede el plan desde la caché y el reintento es explícito.
  *
  * `hasCapability` y `requireCapability` son el mismo predicado: el portal
  * pregunta por capacidad, nunca compara un nombre de plan.
@@ -39,9 +41,16 @@ export function useCapabilities(establishmentId?: string | null, enabled = true)
 
   const context = useMemo<CapabilityContext | null>(() => {
     if (!enabled || !establishmentId) return null;
-    if (strict) return query.data ?? null;
-    return capabilitiesFixture(establishmentId);
-  }, [enabled, strict, query.data, establishmentId]);
+    if (!strict) return capabilitiesFixture(establishmentId);
+    /**
+     * Un refetch fallido conserva los datos anteriores en la caché de React
+     * Query. Mostrarlos sería conceder el plan que la API acaba de rechazar,
+     * así que mientras haya error no hay contexto verificado: las pantallas
+     * caen en `unverified` y el `refetch` sigue disponible para reintentar.
+     */
+    if (query.error) return null;
+    return query.data ?? null;
+  }, [enabled, strict, query.data, query.error, establishmentId]);
 
   const capabilities = useMemo(
     () => context?.capabilities ?? [],
