@@ -1,0 +1,380 @@
+/** @vitest-environment jsdom */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Credit, CreditListPage, CustomerProfile } from '../../api/credits';
+
+const api = vi.hoisted(() => ({
+  fetchCredits: vi.fn(),
+  fetchAllCredits: vi.fn(),
+  fetchCredit: vi.fn(),
+  fetchCustomerProfile: vi.fn(),
+  registerCreditPayment: vi.fn(),
+  closeCredit: vi.fn(),
+  updateCustomerPhoto: vi.fn(),
+  downloadCreditsXlsx: vi.fn(),
+  permissions: { read: true, manage: true },
+}));
+
+vi.mock('../../api/credits', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/credits')>();
+  return {
+    ...actual,
+    fetchCredits: api.fetchCredits,
+    fetchAllCredits: api.fetchAllCredits,
+    fetchCredit: api.fetchCredit,
+    fetchCustomerProfile: api.fetchCustomerProfile,
+    registerCreditPayment: api.registerCreditPayment,
+    closeCredit: api.closeCredit,
+    updateCustomerPhoto: api.updateCustomerPhoto,
+  };
+});
+
+vi.mock('../../credits/exportCredits', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../credits/exportCredits')>();
+  return { ...actual, downloadCreditsXlsx: api.downloadCreditsXlsx };
+});
+
+vi.mock('../../dashboard/useVenueData', () => ({
+  useVenueData: () => ({
+    establishmentId: 'est-1',
+    timeZone: 'America/Bogota',
+    today: '2026-12-13',
+  }),
+}));
+
+vi.mock('../../components/dashboard/VenueSwitch', () => ({ VenueSwitch: () => null }));
+
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({
+    requirePermission: (code: string) =>
+      code === 'credit:manage' ? api.permissions.manage : api.permissions.read,
+  }),
+}));
+
+import { ToastProvider } from '../../components/ToastProvider';
+import { CreditLedgerPage } from './CreditLedgerPage';
+
+function credit(overrides: Partial<Credit> = {}): Credit {
+  return {
+    id: 'cr-open',
+    establishmentId: 'est-1',
+    customerId: 'cus-ana',
+    debtorNationalId: '1020304050',
+    customerName: 'Ana Pérez',
+    spaceId: 'space-1',
+    spaceName: 'Cancha Norte',
+    bookingId: 'bk-1',
+    startsAt: '2026-12-05T15:00:00.000Z',
+    endsAt: '2026-12-05T16:00:00.000Z',
+    totalMinor: '9000000',
+    paidMinor: '3000000',
+    balanceMinor: '6000000',
+    currency: 'COP',
+    status: 'open',
+    createdAt: '2026-12-05T12:00:00.000Z',
+    closedAt: null,
+    payments: [
+      {
+        id: 'pay-1',
+        creditId: 'cr-open',
+        amountMinor: '3000000',
+        method: 'cash',
+        settlesBalance: false,
+        note: 'Abono inicial',
+        createdAt: '2026-12-04T16:00:00.000Z',
+        createdByUserId: 'user-1',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+const openCredit = credit();
+const settledCredit = credit({
+  id: 'cr-settled',
+  customerId: 'cus-carlos',
+  customerName: 'Carlos Ruiz',
+  debtorNationalId: '79543210',
+  totalMinor: '5000000',
+  paidMinor: '5000000',
+  balanceMinor: '0',
+  payments: [
+    {
+      id: 'pay-2',
+      creditId: 'cr-settled',
+      amountMinor: '5000000',
+      method: 'transfer',
+      settlesBalance: true,
+      note: null,
+      createdAt: '2026-12-06T16:00:00.000Z',
+      createdByUserId: 'user-1',
+    },
+  ],
+});
+
+const profiles: Record<string, CustomerProfile> = {
+  'cus-ana': {
+    id: 'cus-ana',
+    displayName: 'Ana Pérez',
+    email: 'ana@example.test',
+    phone: null,
+    nationalId: '1020304050',
+    birthDate: '1990-04-18',
+    photoUrl: null,
+  },
+  'cus-carlos': {
+    id: 'cus-carlos',
+    displayName: 'Carlos Ruiz',
+    email: 'carlos@example.test',
+    phone: null,
+    nationalId: '79543210',
+    birthDate: null,
+    photoUrl: null,
+  },
+};
+
+function page(items: Credit[], overrides: Partial<CreditListPage> = {}): CreditListPage {
+  return { items, nextCursor: null, hasMore: false, summary: {
+    totalMinor: '0',
+    paidMinor: '0',
+    balanceMinor: '0',
+    count: items.length,
+    openCount: items.length,
+    closedCount: 0,
+  }, ...overrides };
+}
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/panel/cartera']}>
+        <ToastProvider>
+          <CreditLedgerPage />
+        </ToastProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('CreditLedgerPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.permissions.read = true;
+    api.permissions.manage = true;
+    api.fetchCredits.mockResolvedValue(page([openCredit, settledCredit]));
+    api.fetchCredit.mockImplementation((_establishmentId: string, creditId: string) =>
+      Promise.resolve(creditId === settledCredit.id ? settledCredit : openCredit),
+    );
+    api.fetchCustomerProfile.mockImplementation((_establishmentId: string, customerId: string) =>
+      Promise.resolve(profiles[customerId]),
+    );
+    api.fetchAllCredits.mockResolvedValue([openCredit, settledCredit]);
+    api.downloadCreditsXlsx.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('combina cédula y rango al aplicar y limpia vuelve a la sede', async () => {
+    renderPage();
+    await screen.findByText('Ana Pérez');
+
+    fireEvent.change(screen.getByLabelText('Cédula del deudor'), {
+      target: { value: 'CC 1.020' },
+    });
+    fireEvent.change(screen.getByLabelText('Creado desde'), {
+      target: { value: '2026-12-01' },
+    });
+    fireEvent.change(screen.getByLabelText('Creado hasta'), {
+      target: { value: '2026-12-31' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+
+    await waitFor(() =>
+      expect(api.fetchCredits).toHaveBeenLastCalledWith(
+        'est-1',
+        expect.objectContaining({
+          nationalId: '1020',
+          createdFrom: '2026-12-01',
+          createdTo: '2026-12-31',
+          status: undefined,
+        }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar' }));
+
+    await waitFor(() =>
+      expect(api.fetchCredits).toHaveBeenLastCalledWith(
+        'est-1',
+        expect.objectContaining({
+          nationalId: undefined,
+          createdFrom: undefined,
+          createdTo: undefined,
+        }),
+      ),
+    );
+    expect((screen.getByLabelText('Cédula del deudor') as HTMLInputElement).value).toBe('');
+  });
+
+  it('no consulta con un rango invertido y avisa en el formulario', async () => {
+    renderPage();
+    await screen.findByText('Ana Pérez');
+    const calls = api.fetchCredits.mock.calls.length;
+
+    fireEvent.change(screen.getByLabelText('Creado desde'), {
+      target: { value: '2026-12-31' },
+    });
+    fireEvent.change(screen.getByLabelText('Creado hasta'), {
+      target: { value: '2026-12-01' },
+    });
+
+    expect(screen.getByRole('alert').textContent).toContain(
+      'La fecha inicial no puede ser posterior a la final.',
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Aplicar filtros' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(api.fetchCredits).toHaveBeenCalledTimes(calls);
+  });
+
+  it('exporta todos los resultados del filtro vigente, no solo la página', async () => {
+    api.fetchAllCredits.mockResolvedValue([openCredit, settledCredit, credit({ id: 'cr-3' })]);
+    renderPage();
+    await screen.findByText('Ana Pérez');
+
+    fireEvent.change(screen.getByLabelText('Cédula del deudor'), {
+      target: { value: '1020' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+    await waitFor(() =>
+      expect(api.fetchCredits).toHaveBeenLastCalledWith(
+        'est-1',
+        expect.objectContaining({ nationalId: '1020' }),
+      ),
+    );
+
+    await screen.findByText('Ana Pérez');
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar XLSX del filtro' }));
+
+    await waitFor(() => expect(api.downloadCreditsXlsx).toHaveBeenCalledTimes(1));
+    expect(api.fetchAllCredits).toHaveBeenCalledWith(
+      'est-1',
+      expect.objectContaining({ nationalId: '1020' }),
+    );
+    const [rows, , fileName] = api.downloadCreditsXlsx.mock.calls[0];
+    expect(rows).toHaveLength(3);
+    expect(fileName).toContain('cc-1020');
+    expect(fileName.endsWith('.xlsx')).toBe(true);
+  });
+
+  it('abre el detalle y solo ofrece cerrar cuando el saldo es cero', async () => {
+    renderPage();
+    await screen.findByText('Ana Pérez');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ver detalle del crédito de Ana Pérez' }),
+    );
+
+    expect(
+      await screen.findByText(/Solo podrás cerrar el crédito cuando el saldo llegue a cero/),
+    ).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Cerrar crédito' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a la lista' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ver detalle del crédito de Carlos Ruiz' }),
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Cerrar crédito' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar crédito' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar cierre' }));
+
+    await waitFor(() => expect(api.closeCredit).toHaveBeenCalledWith('est-1', 'cr-settled'));
+  });
+
+  it('registra un abono parcial con el monto en unidades menores', async () => {
+    renderPage();
+    await screen.findByText('Ana Pérez');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ver detalle del crédito de Ana Pérez' }),
+    );
+    await screen.findByRole('heading', { name: 'Registrar abono' });
+
+    fireEvent.change(screen.getByLabelText('Monto (COP)'), { target: { value: '10000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar abono' }));
+
+    await waitFor(() =>
+      expect(api.registerCreditPayment).toHaveBeenCalledWith(
+        'est-1',
+        'cr-open',
+        { amountMinor: '1000000', method: 'cash', note: null },
+        expect.any(String),
+      ),
+    );
+  });
+
+  it('muestra la edad cumplida o sin registrar en la ficha del cliente', async () => {
+    renderPage();
+    await screen.findByText('Ana Pérez');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ver detalle del crédito de Ana Pérez' }),
+    );
+
+    const anaCard = (await screen.findByRole('heading', { name: 'Ficha del cliente' })).closest(
+      'article',
+    )!;
+    expect(await within(anaCard).findByText(/^\d+ años$/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a la lista' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ver detalle del crédito de Carlos Ruiz' }),
+    );
+
+    await screen.findByRole('heading', { name: 'Ficha del cliente' });
+    const carlosCard = screen.getByRole('heading', { name: 'Ficha del cliente' }).closest(
+      'article',
+    )!;
+    expect((await within(carlosCard).findAllByText('Sin registrar')).length).toBeGreaterThan(0);
+  });
+
+  it('guarda la foto del cliente y la deja visible en la ficha', async () => {
+    const updated = { ...profiles['cus-ana'], photoUrl: 'https://cdn.example.test/ana.jpg' };
+    api.updateCustomerPhoto.mockResolvedValue(updated);
+
+    renderPage();
+    await screen.findByText('Ana Pérez');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ver detalle del crédito de Ana Pérez' }),
+    );
+    await screen.findByRole('heading', { name: 'Ficha del cliente' });
+
+    const file = new File(['png'], 'ana.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Seleccionar foto del cliente'), {
+      target: { files: [file] },
+    });
+
+    await waitFor(() => expect(api.updateCustomerPhoto).toHaveBeenCalledTimes(1));
+    expect(api.updateCustomerPhoto.mock.calls[0][0]).toBe('est-1');
+    expect(api.updateCustomerPhoto.mock.calls[0][1]).toBe('cus-ana');
+    expect(api.updateCustomerPhoto.mock.calls[0][2]).toMatch(/^data:image\/png;base64,/);
+    expect(
+      (await screen.findByAltText('Foto de Ana Pérez')).getAttribute('src'),
+    ).toBe('https://cdn.example.test/ana.jpg');
+  });
+
+  it('sin credit:read no consulta la cartera', async () => {
+    api.permissions.read = false;
+    renderPage();
+
+    expect(
+      screen.getByText('Tu grupo no tiene acceso a la cartera de créditos de esta sede.'),
+    ).toBeTruthy();
+    expect(api.fetchCredits).not.toHaveBeenCalled();
+  });
+});
