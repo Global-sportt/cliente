@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   creditKeys,
@@ -35,6 +35,17 @@ function formatPaymentDay(instant: string, timeZone: string): string {
   }).format(new Date(instant));
 }
 
+interface CreditPaymentInput {
+  amountMinor: string;
+  method: CreditPaymentMethod;
+  note: string | null;
+}
+
+/** Firma de la intención de abono: distingue un reintento de un abono nuevo. */
+function paymentSignature(creditId: string, input: CreditPaymentInput): string {
+  return [creditId, input.amountMinor, input.method, input.note ?? ''].join('|');
+}
+
 /**
  * Detalle de un crédito: ficha del deudor, totales, historial de abonos y las
  * dos acciones que cambian la cartera. El cierre exige saldo cero; el botón se
@@ -67,6 +78,12 @@ export function CustomerDetailPanel({
   const [method, setMethod] = useState<CreditPaymentMethod>('cash');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  /**
+   * Clave de idempotencia de la intención pendiente. Mientras el abono no se
+   * confirme, el reintento repite la misma clave para que la API devuelva el
+   * abono ya registrado en vez de crear un duplicado.
+   */
+  const pendingIntent = useRef<{ signature: string; key: string } | null>(null);
 
   const balanceMinor = creditBalanceMinor(credit);
   const settled = isCreditSettled({ balanceMinor });
@@ -86,18 +103,24 @@ export function CustomerDetailPanel({
     });
 
   const payment = useMutation({
-    mutationFn: (input: {
-      amountMinor: string;
-      method: CreditPaymentMethod;
-      note: string | null;
-    }) =>
-      registerCreditPayment(
+    mutationFn: (input: CreditPaymentInput) => {
+      // La clave se ata a la intención (crédito, monto, método y nota): el
+      // reintento manual tras un timeout repite la misma clave y la API, que
+      // es idempotente, responde con el abono ya registrado.
+      const signature = paymentSignature(credit.id, input);
+      if (pendingIntent.current?.signature !== signature) {
+        pendingIntent.current = { signature, key: newIdempotencyKey() };
+      }
+      return registerCreditPayment(
         establishmentId,
         credit.id,
         input,
-        newIdempotencyKey(),
-      ),
+        pendingIntent.current.key,
+      );
+    },
     onSuccess: async (updated) => {
+      // Cobro confirmado: el próximo abono es una intención nueva.
+      pendingIntent.current = null;
       queryClient.setQueryData(creditKeys.detail(establishmentId, credit.id), updated);
       setAmount('');
       setNote('');
