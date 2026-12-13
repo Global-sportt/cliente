@@ -82,4 +82,22 @@ describe('borrador del alta de sede', () => {
     expect(saveEstablishmentDraft(draft)).toEqual(draft);
     expect(() => clearEstablishmentDraft()).not.toThrow();
   });
+
+  it('sigue funcionando cuando el navegador ni siquiera expone sessionStorage', () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new Error('bloqueado');
+      },
+    });
+
+    try {
+      expect(readEstablishmentDraft()).toBeNull();
+      expect(saveEstablishmentDraft(draft)).toEqual(draft);
+      expect(() => clearEstablishmentDraft()).not.toThrow();
+    } finally {
+      if (original) Object.defineProperty(window, 'sessionStorage', original);
+    }
+  });
 });

@@ -116,6 +116,44 @@ describe('marco público y pie legal', () => {
     expect(screen.queryByRole('link', { name: /whatsapp/i })).toBeNull();
     expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
   });
+
+  it('muestra en el pie el correo y el WhatsApp configurados', () => {
+    vi.stubEnv('VITE_SITE_CONTACT_EMAIL', 'hola@globalsport.test');
+    vi.stubEnv('VITE_SITE_WHATSAPP', '573001112233');
+
+    renderIn(
+      <PublicShell>
+        <p>Contenido</p>
+      </PublicShell>,
+    );
+
+    const email = screen.getByRole('link', { name: 'hola@globalsport.test' });
+    expect(email.getAttribute('href')).toBe('mailto:hola@globalsport.test');
+    const whatsapp = screen.getByRole('link', { name: /whatsapp/i });
+    expect(whatsapp.getAttribute('href')).toContain('wa.me/573001112233');
+    expect(whatsapp.getAttribute('rel')).toBe('noopener noreferrer');
+  });
+
+  it('abre y cierra el menú móvil, incluso con Escape', () => {
+    renderIn(
+      <PublicShell>
+        <p>Contenido</p>
+      </PublicShell>,
+    );
+
+    const menu = screen.getByRole('button', { name: 'Menú' });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(menu);
+    expect(screen.getByRole('button', { name: 'Cerrar' }).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Menú' }).getAttribute('aria-expanded')).toBe(
+      'false',
+    );
+  });
 });
 
 describe('usar la app', () => {
