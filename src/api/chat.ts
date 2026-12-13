@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, requestForCurrentSession } from './client';
 import type { BookingStatus, PaymentMethod } from './bookings';
 
 /**
@@ -280,7 +280,7 @@ function establishmentPath(establishmentId: string, suffix: string): string {
 export function fetchClientChatThread(
   establishmentId: string,
 ): Promise<ChatThread> {
-  return request<unknown>(establishmentPath(establishmentId, '/chat/thread')).then(
+  return requestForCurrentSession<unknown>(establishmentPath(establishmentId, '/chat/thread')).then(
     (data) => normalizeChatThread(data, 'client'),
   );
 }
@@ -289,7 +289,7 @@ export function sendClientChatMessage(
   establishmentId: string,
   body: string,
 ): Promise<ChatMessage> {
-  return request<unknown>(
+  return requestForCurrentSession<unknown>(
     establishmentPath(establishmentId, '/chat/thread/messages'),
     { method: 'POST', data: { body } },
   ).then(normalizeMessage);
@@ -299,7 +299,7 @@ export function markClientChatRead(
   establishmentId: string,
   lastMessageId: string,
 ): Promise<ChatReadResult> {
-  return request<ChatReadResult>(
+  return requestForCurrentSession<ChatReadResult>(
     establishmentPath(establishmentId, '/chat/thread/read'),
     { method: 'POST', data: { lastMessageId } },
   );
@@ -310,7 +310,7 @@ export function fetchAdminChatThreads(
   query: AdminChatFilter = {},
 ): Promise<ChatThreadSummary[]> {
   const filter = query.filter ?? 'pending';
-  return request<unknown>(establishmentPath(establishmentId, '/chat/threads'), {
+  return requestForCurrentSession<unknown>(establishmentPath(establishmentId, '/chat/threads'), {
     params: {
       filter,
       limit: query.limit ?? 50,
@@ -322,7 +322,7 @@ export function fetchAdminChatThread(
   establishmentId: string,
   threadId: string,
 ): Promise<ChatThread> {
-  return request<unknown>(
+  return requestForCurrentSession<unknown>(
     establishmentPath(
       establishmentId,
       `/chat/threads/${encodeURIComponent(threadId)}`,
@@ -335,7 +335,7 @@ export function sendAdminChatMessage(
   threadId: string,
   body: string,
 ): Promise<ChatMessage> {
-  return request<unknown>(
+  return requestForCurrentSession<unknown>(
     establishmentPath(
       establishmentId,
       `/chat/threads/${encodeURIComponent(threadId)}/messages`,
@@ -349,7 +349,7 @@ export function markAdminChatRead(
   threadId: string,
   lastMessageId: string,
 ): Promise<ChatReadResult> {
-  return request<ChatReadResult>(
+  return requestForCurrentSession<ChatReadResult>(
     establishmentPath(
       establishmentId,
       `/chat/threads/${encodeURIComponent(threadId)}/read`,

@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, requestForCurrentSession } from './client';
 
 /**
  * Contratos de `src/modules/discounts` de la API de reservas.
@@ -109,14 +109,14 @@ function codesPath(establishmentId: string): string {
 }
 
 export function listPromotions(establishmentId: string): Promise<Promotion[]> {
-  return request<Promotion[]>(promotionsPath(establishmentId));
+  return requestForCurrentSession<Promotion[]>(promotionsPath(establishmentId));
 }
 
 export function createPromotion(
   establishmentId: string,
   input: CreatePromotionInput,
 ): Promise<Promotion> {
-  return request<Promotion>(promotionsPath(establishmentId), {
+  return requestForCurrentSession<Promotion>(promotionsPath(establishmentId), {
     method: 'POST',
     data: input,
   });
@@ -127,7 +127,7 @@ export function updatePromotion(
   promotionId: string,
   input: UpdatePromotionInput,
 ): Promise<Promotion> {
-  return request<Promotion>(
+  return requestForCurrentSession<Promotion>(
     `${promotionsPath(establishmentId)}/${encodeURIComponent(promotionId)}`,
     { method: 'PATCH', data: input },
   );
@@ -136,14 +136,14 @@ export function updatePromotion(
 export function listDiscountCodes(
   establishmentId: string,
 ): Promise<DiscountCode[]> {
-  return request<DiscountCode[]>(codesPath(establishmentId));
+  return requestForCurrentSession<DiscountCode[]>(codesPath(establishmentId));
 }
 
 export function createDiscountCode(
   establishmentId: string,
   input: CreateDiscountCodeInput,
 ): Promise<DiscountCode> {
-  return request<DiscountCode>(codesPath(establishmentId), {
+  return requestForCurrentSession<DiscountCode>(codesPath(establishmentId), {
     method: 'POST',
     data: input,
   });
@@ -154,7 +154,7 @@ export function deactivateDiscountCode(
   establishmentId: string,
   discountCodeId: string,
 ): Promise<DiscountCode> {
-  return request<DiscountCode>(
+  return requestForCurrentSession<DiscountCode>(
     `${codesPath(establishmentId)}/${encodeURIComponent(discountCodeId)}/deactivate`,
     { method: 'POST', data: {} },
   );

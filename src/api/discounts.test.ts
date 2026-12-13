@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { login, logout } from './client';
 import { installTransport } from './testTransport';
+import { PREVIEW_USER } from '../auth/routePreview';
 import {
   createDiscountCode,
   createPromotion,
@@ -179,5 +181,112 @@ describe('contrato de promociones y códigos', () => {
       fields: { description: 'Revisa este campo con los datos de la sede.' },
       formError: null,
     });
+  });
+});
+
+describe('promociones y códigos: sesión', () => {
+  const promotion = {
+    id: 'promo-1',
+    establishmentId: 'est-1',
+    name: 'Noche de fútbol',
+    description: null,
+    active: true,
+    startsAt: '2026-12-05T05:00:00.000Z',
+    endsAt: '2026-12-21T04:59:59.999Z',
+    space: null,
+    discountCode: null,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+
+  const code = {
+    id: 'code-1',
+    establishmentId: 'est-1',
+    code: 'VERANO10',
+    percentage: 10,
+    validFrom: '2026-12-01T05:00:00.000Z',
+    validUntil: '2027-01-31T04:59:59.999Z',
+    active: true,
+    usedAt: null,
+    usedByBookingId: null,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+
+  it('descarta la promoción si la cuenta cambia mientras la API responde', async () => {
+    let account = 'first';
+    transport.setHandler(async ({ url, method }) => {
+      const path = url ?? '';
+      if (path === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: account }, accessToken: account },
+        };
+      }
+      if (path === '/auth/logout') return { status: 204 };
+      if (path === '/establishments/est-1/promotions' && method === 'post') {
+        account = 'second';
+        await login('second@example.test', 'password');
+        return { status: 201, data: promotion };
+      }
+      throw new Error(`Solicitud inesperada: ${path}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      await expect(
+        createPromotion('est-1', {
+          name: 'Noche de fútbol',
+          startsAt: '2026-12-05T05:00:00.000Z',
+          endsAt: '2026-12-21T04:59:59.999Z',
+        }),
+      ).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/establishments/est-1/promotions',
+        '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
+  });
+
+  it('descarta el código si la cuenta cambia mientras la API responde', async () => {
+    let account = 'first';
+    transport.setHandler(async ({ url, method }) => {
+      const path = url ?? '';
+      if (path === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: account }, accessToken: account },
+        };
+      }
+      if (path === '/auth/logout') return { status: 204 };
+      if (path === '/establishments/est-1/discount-codes' && method === 'post') {
+        account = 'second';
+        await login('second@example.test', 'password');
+        return { status: 201, data: code };
+      }
+      throw new Error(`Solicitud inesperada: ${path}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      await expect(
+        createDiscountCode('est-1', {
+          code: 'VERANO10',
+          percentage: 10,
+          validFrom: '2026-12-01T05:00:00.000Z',
+          validUntil: '2027-01-31T04:59:59.999Z',
+        }),
+      ).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/establishments/est-1/discount-codes',
+        '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 });

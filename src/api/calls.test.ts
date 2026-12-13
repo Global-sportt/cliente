@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it } from 'vitest';
-import { ApiError } from './client';
+import { ApiError, login, logout } from './client';
 import {
   callErrorMessage,
   callKeys,
@@ -12,6 +12,7 @@ import {
   normalizeCallPage,
 } from './calls';
 import { installTransport } from './testTransport';
+import { PREVIEW_USER } from '../auth/routePreview';
 
 let transport: ReturnType<typeof installTransport> | undefined;
 
@@ -258,5 +259,41 @@ describe('convocatorias: detalle y claves de caché', () => {
     expect(callErrorMessage(failure(418, 'TEAPOT'), 'create')).toBe(
       'No pudimos completar la solicitud. Intenta de nuevo.',
     );
+  });
+});
+
+describe('convocatorias: sesión', () => {
+  it('no lanza la convocatoria si la cuenta cambió mientras la API responde', async () => {
+    let account = 'first';
+    transport = installTransport(async ({ url, method }) => {
+      const path = url ?? '';
+      if (path === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: account }, accessToken: account },
+        };
+      }
+      if (path === '/auth/logout') return { status: 204 };
+      if (path === '/me/bookings/booking-1/call' && method === 'post') {
+        account = 'second';
+        await login('second@example.test', 'password');
+        return { status: 201, data: detail };
+      }
+      throw new Error(`Solicitud inesperada: ${path}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      await expect(
+        createCall('booking-1', { description: detail.description, slots: 2 }),
+      ).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/me/bookings/booking-1/call',
+        '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 });
