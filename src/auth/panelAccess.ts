@@ -45,6 +45,18 @@ const PANEL_SECTION_DEFS = [
     permission: 'booking:read',
   },
   {
+    path: '/panel/operacion',
+    label: 'Operación del día',
+    icon: 'shift',
+    permission: 'shift:read',
+  },
+  {
+    path: '/panel/equipo',
+    label: 'Equipo',
+    icon: 'team',
+    permission: 'membership:read',
+  },
+  {
     path: '/panel/notificaciones',
     label: 'Notificaciones',
     icon: 'bell',

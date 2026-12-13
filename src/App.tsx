@@ -23,6 +23,8 @@ import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { EstablecimientosPage } from './pages/dashboard/EstablecimientosPage';
 import { NoticiasPage } from './pages/dashboard/NoticiasPage';
 import { NotificationsPage } from './pages/dashboard/NotificationsPage';
+import { ShiftsPage } from './pages/dashboard/ShiftsPage';
+import { TeamPage } from './pages/dashboard/TeamPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
@@ -75,6 +77,8 @@ export default function App() {
             <Route path={PANEL_ACCESS['/panel/establecimientos'].path} element={<PanelGuard section="/panel/establecimientos"><EstablecimientosPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/canchas'].path} element={<PanelGuard section="/panel/canchas"><CourtsPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/reservas'].path} element={<PanelGuard section="/panel/reservas"><ReservationsPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/operacion'].path} element={<PanelGuard section="/panel/operacion"><ShiftsPage /></PanelGuard>} />
+            <Route path={PANEL_ACCESS['/panel/equipo'].path} element={<PanelGuard section="/panel/equipo"><TeamPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/notificaciones'].path} element={<PanelGuard section="/panel/notificaciones"><NotificationsPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/noticias'].path} element={<PanelGuard section="/panel/noticias"><NoticiasPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/promociones'].path} element={<PanelGuard section="/panel/promociones"><PromocionesPage /></PanelGuard>} />
