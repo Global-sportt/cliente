@@ -526,15 +526,19 @@ async function main() {
         await page.getByRole('heading', { name: 'Pago de tu reserva' }).waitFor({ timeout: 15_000 });
       });
 
-      await step('fallido: «El pago no se completó», alerta y sin reintento', async () => {
+      await step('cancelada: la reserva ya no está activa, sin culpar al pago', async () => {
         state.bookings = [
           booking(IDS.failedCard, { status: 'expired', publicCode: 'PROPIA-FALLIDA' }),
         ];
         await page.goto(`${baseUrl}/reservas/${IDS.failedCard}?status=paid`, { waitUntil: 'load' });
-        await page.getByRole('heading', { name: 'El pago no se completó' }).waitFor({
+        await page.getByRole('heading', { name: 'La reserva ya no está activa' }).waitFor({
           timeout: 15_000,
         });
-        assert.match(await page.getByRole('alert').innerText(), /no se confirmó/);
+        // Cerrar el checkout o dejar vencer la reserva no prueba un cobro
+        // fallido: la copy remite a la sede y no declara el pago como fallido.
+        const alert = await page.getByRole('alert').innerText();
+        assert.match(alert, /cargo/);
+        assert.doesNotMatch(alert, /no se completó|no se confirmó/);
         assert.equal(await count(page.getByRole('link', { name: 'Reintentar pago' })), 0);
         assert.equal(await count(page.getByRole('heading', { name: 'Pago confirmado' })), 0);
       });

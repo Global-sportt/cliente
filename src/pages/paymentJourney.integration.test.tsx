@@ -336,9 +336,10 @@ describe('m3ar /reservas/:id (retorno de la pasarela)', () => {
 
     renderApp(`/reservas/${OWN.failedCard}`);
     expect(
-      await screen.findByRole('heading', { name: 'El pago no se completó' }),
+      await screen.findByRole('heading', { name: 'La reserva ya no está activa' }),
     ).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toMatch(/no se confirmó/);
+    expect(screen.getByRole('alert').textContent).toMatch(/cargo/);
+    expect(screen.getByRole('alert').textContent).not.toMatch(/no se completó|no se confirmó/);
     expect(screen.queryByRole('link', { name: 'Reintentar pago' })).toBeNull();
   });
 

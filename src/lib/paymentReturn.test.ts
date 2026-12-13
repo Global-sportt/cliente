@@ -22,20 +22,29 @@ describe('retorno de pago', () => {
     expect(paymentReturnState({ status: 'confirmed', paymentMethod: 'card' })).toBe('paid');
     expect(paymentReturnState({ status: 'checked_in', paymentMethod: 'card' })).toBe('paid');
     expect(paymentReturnState({ status: 'pending_payment', paymentMethod: 'card' })).toBe('pending');
-    expect(paymentReturnState({ status: 'expired', paymentMethod: 'card' })).toBe('failed');
-    expect(paymentReturnState({ status: 'cancelled', paymentMethod: 'card' })).toBe('failed');
+    expect(paymentReturnState({ status: 'expired', paymentMethod: 'card' })).toBe('cancelled');
+    expect(paymentReturnState({ status: 'cancelled', paymentMethod: 'card' })).toBe('cancelled');
     expect(paymentReturnState({ status: 'confirmed', paymentMethod: 'cash' })).toBe('unavailable');
     expect(paymentReturnState({ status: 'no_show', paymentMethod: 'card' })).toBe('unavailable');
+  });
+
+  it('no declara un cobro fallido solo porque la reserva venció o se canceló', () => {
+    // Cerrar el checkout, que la sede cancele o que la reserva venza no prueba
+    // que el cargo fallara: la copy informa y remite a la sede, nunca afirma un
+    // pago fallido.
+    const copy = paymentReturnCopy(paymentReturnState({ status: 'cancelled', paymentMethod: 'card' }));
+
+    expect(copy.tone).toBe('warning');
+    expect(copy.title).toBe('La reserva ya no está activa');
+    expect(copy.message).not.toMatch(/no se completó|no se confirmó|fall/i);
+    expect(copy.message).toMatch(/cargo/);
+    expect(paymentReturnState({ status: 'expired', paymentMethod: 'card' })).toBe('cancelled');
   });
 
   it('escribe un mensaje por estado sin prometer cobros simulados', () => {
     expect(paymentReturnCopy('paid')).toMatchObject({ title: 'Pago confirmado', tone: 'success' });
     expect(paymentReturnCopy('pending').tone).toBe('info');
     expect(paymentReturnCopy('pending').message).toMatch(/se actualiza solo/);
-    expect(paymentReturnCopy('failed')).toMatchObject({
-      title: 'El pago no se completó',
-      tone: 'warning',
-    });
     expect(paymentReturnCopy('unavailable').title).toBe('Estado de tu reserva');
   });
 

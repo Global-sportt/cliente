@@ -223,15 +223,17 @@ describe('BookingPaymentReturnPage', () => {
     expect(screen.getByText(/reserva sigue pendiente de pago/)).toBeTruthy();
   });
 
-  it('declara fallido el pago cuando la reserva venció o se canceló', async () => {
+  it('no da el pago por fallido cuando la reserva venció o se canceló', async () => {
     api.resolveBookingForPayment.mockResolvedValue({ ...booking, status: 'expired' });
 
-    renderPublic(<BookingPaymentReturnPage />);
+    renderPublic(<BookingPaymentReturnPage />, `/reservas/${bookingId}`);
 
     expect(
-      await screen.findByRole('heading', { name: 'El pago no se completó' }),
+      await screen.findByRole('heading', { name: 'La reserva ya no está activa' }),
     ).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toMatch(/no se confirmó/);
+    const alert = screen.getByRole('alert').textContent ?? '';
+    expect(alert).not.toMatch(/no se completó|no se confirmó|fall/i);
+    expect(alert).toMatch(/cargo/);
     expect(screen.queryByRole('link', { name: 'Reintentar pago' })).toBeNull();
   });
 
