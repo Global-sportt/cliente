@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiMessage } from '../../../api/establishments';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
+import { shouldRetry } from '../../../api/client';
+import {
+  apiMessage,
+  establishmentKeys,
+  fetchEstablishment,
+} from '../../../api/establishments';
 import {
   createCompetition,
   eventosKeys,
@@ -19,6 +24,7 @@ import {
   buildCompetitionInput,
   competitionFormDefaults,
   competitionToForm,
+  isoToLocalInput,
   sportPreset,
   type CompetitionFormErrors,
   type CompetitionFormValues,
@@ -69,19 +75,35 @@ export function EventoFormDialog({
     [venues, establishmentId],
   );
   const permissions = useAuthorizedEventVenues(otherVenueIds);
+  /**
+   * Zona horaria de la sede que organiza: las fechas del formulario se leen y
+   * se guardan en su reloj, no en el del navegador del operador.
+   */
+  const venueDetails = useQueries({
+    queries: venues.map((venue) => ({
+      queryKey: establishmentKeys.detail(venue.id),
+      queryFn: () => fetchEstablishment(venue.id),
+      retry: shouldRetry,
+    })),
+  });
+  const venueIndex = venues.findIndex((venue) => venue.id === establishmentId);
+  const venueTimeZone = venueDetails[venueIndex]?.data?.timezone ?? null;
   const [values, setValues] = useState<CompetitionFormValues>(() =>
     competitionFormDefaults({ sports, sportId: competition?.sport.id, currency }),
   );
   const [extraVenues, setExtraVenues] = useState<string[]>([]);
   const [errors, setErrors] = useState<CompetitionFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
+  /** Si la persona ya escribió una fecha, su valor manda sobre la precarga. */
+  const datesTouched = useRef(false);
 
   useEffect(() => {
     if (!open) return;
+    datesTouched.current = false;
     setErrors({});
     setServerError(null);
     if (competition) {
-      setValues(competitionToForm(competition, currency));
+      setValues(competitionToForm(competition, currency, venueTimeZone));
       setExtraVenues(
         (competition.venues ?? [])
           .filter((venue) => venue.establishmentId !== establishmentId)
@@ -91,7 +113,24 @@ export function EventoFormDialog({
     }
     setValues(competitionFormDefaults({ sports, currency }));
     setExtraVenues([]);
+    // La zona de la sede se agrega aparte (abajo): no debe volver a precargar
+    // el formulario ni borrar lo que la persona ya escribió.
   }, [open, competition, currency, sports, establishmentId]);
+
+  /**
+   * La zona de la sede puede resolverse después de abrir el diálogo. Cuando
+   * llega, las fechas precargadas se re-expresan en su reloj; si la persona ya
+   * tocó una fecha, no se pisa.
+   */
+  useEffect(() => {
+    if (!open || !competition || !venueTimeZone || datesTouched.current) return;
+    setValues((current) => ({
+      ...current,
+      registrationClosesAt: isoToLocalInput(competition.registrationClosesAt, venueTimeZone),
+      startsAt: isoToLocalInput(competition.startsAt, venueTimeZone),
+      endsAt: isoToLocalInput(competition.endsAt, venueTimeZone),
+    }));
+  }, [open, competition, venueTimeZone]);
 
   const preset = sportPreset(values.sportCode);
 
@@ -122,6 +161,12 @@ export function EventoFormDialog({
     setValues((current) => ({ ...current, ...patch }));
   };
 
+  /** Fechas escritas por la persona: mandan sobre la precarga de la sede. */
+  const updateDates = (patch: Partial<CompetitionFormValues>) => {
+    datesTouched.current = true;
+    update(patch);
+  };
+
   function selectSport(sportId: string) {
     const sport = sports.find((item) => item.id === sportId);
     setValues((current) => (sport ? applySport(current, sport) : { ...current, sportId }));
@@ -147,9 +192,18 @@ export function EventoFormDialog({
   function submit(event: FormEvent) {
     event.preventDefault();
     setServerError(null);
+    if (!venueTimeZone) {
+      // Sin la zona de la sede las fechas se guardarían en la hora del
+      // navegador; es preferible no guardar antes que moverlas de zona.
+      setErrors({
+        dates: 'Falta la zona horaria de la sede: espera a que cargue para guardar las fechas.',
+      });
+      return;
+    }
     const result = buildCompetitionInput(values, {
       extraVenueIds: extraVenues,
       currency,
+      timeZone: venueTimeZone,
     });
     setErrors(result.errors);
     if (!result.input) return;
@@ -355,7 +409,7 @@ export function EventoFormDialog({
                 id="evento-closes"
                 type="datetime-local"
                 value={values.registrationClosesAt}
-                onChange={(event) => update({ registrationClosesAt: event.target.value })}
+                onChange={(event) => updateDates({ registrationClosesAt: event.target.value })}
               />
             </ContentField>
             <ContentField id="evento-starts" label="Inicio">
@@ -363,7 +417,7 @@ export function EventoFormDialog({
                 id="evento-starts"
                 type="datetime-local"
                 value={values.startsAt}
-                onChange={(event) => update({ startsAt: event.target.value })}
+                onChange={(event) => updateDates({ startsAt: event.target.value })}
               />
             </ContentField>
             <ContentField id="evento-ends" label="Fin">
@@ -371,7 +425,7 @@ export function EventoFormDialog({
                 id="evento-ends"
                 type="datetime-local"
                 value={values.endsAt}
-                onChange={(event) => update({ endsAt: event.target.value })}
+                onChange={(event) => updateDates({ endsAt: event.target.value })}
               />
             </ContentField>
           </div>
@@ -380,6 +434,12 @@ export function EventoFormDialog({
               {errors.dates}
             </p>
           ) : null}
+          {venueTimeZone ? null : (
+            <p className="content-field-hint" role="status">
+              Las fechas se guardan en el reloj de la sede: se habilitan cuando
+              cargue su zona horaria.
+            </p>
+          )}
 
           <fieldset className="content-field">
             <legend>Sedes participantes</legend>
@@ -422,7 +482,11 @@ export function EventoFormDialog({
             <button type="button" className="button button-ghost" onClick={onClose}>
               Cancelar
             </button>
-            <button type="submit" className="button button-primary" disabled={mutation.isPending}>
+            <button
+              type="submit"
+              className="button button-primary"
+              disabled={mutation.isPending || !venueTimeZone}
+            >
               {mutation.isPending
                 ? 'Guardando…'
                 : competition

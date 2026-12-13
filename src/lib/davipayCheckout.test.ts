@@ -142,6 +142,31 @@ describe('openDavipayCheckout', () => {
     script?.emit('error');
     await expect(promise).rejects.toThrow(/No se pudo cargar el checkout/);
   });
+
+  it('no abre nada si la sesión cambió mientras cargaba el script', async () => {
+    let identity = 7;
+    const promise = openDavipayCheckout(session, 'onpage', { identity: () => identity });
+    await Promise.resolve();
+    identity = 8; // logout con el script en vuelo
+    [...dom.byUrl.values()][0]?.emit('load');
+
+    await expect(promise).resolves.toBe(false);
+    expect(configure).not.toHaveBeenCalled();
+  });
+
+  it('no llama a open si la sesión cambió entre configurar y abrir', async () => {
+    const open = vi.fn();
+    configure.mockReturnValue({ setHooks: () => {}, open });
+    const identity = vi.fn().mockReturnValueOnce(1).mockReturnValueOnce(1).mockReturnValue(2);
+
+    const promise = openDavipayCheckout(session, 'onpage', { identity });
+    await Promise.resolve();
+    [...dom.byUrl.values()][0]?.emit('load');
+
+    await expect(promise).resolves.toBe(false);
+    expect(configure).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+  });
 });
 describe('safeCheckoutUrl', () => {
   it('acepta solo http(s) sin credenciales', () => {

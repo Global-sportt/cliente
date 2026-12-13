@@ -1,7 +1,11 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { shouldRetry } from '../../../api/client';
-import { apiMessage } from '../../../api/establishments';
+import {
+  apiMessage,
+  establishmentKeys,
+  fetchEstablishment,
+} from '../../../api/establishments';
 import {
   createMatch,
   eventosKeys,
@@ -17,6 +21,7 @@ import { useToast } from '../../ToastProvider';
 import {
   MATCH_LABEL,
   formatEventMoment,
+  localInputToIso,
   sportPreset,
 } from '../../../eventos/model';
 
@@ -58,6 +63,31 @@ export function EventoPartidos({
   const [formError, setFormError] = useState<string | null>(null);
   const [resultFor, setResultFor] = useState<Match | null>(null);
 
+  /**
+   * Reloj de la sede: la fecha del partido se escribe y se muestra en su zona,
+   * no en la del navegador del operador.
+   */
+  const venue = useQuery({
+    queryKey: establishmentKeys.detail(establishmentId),
+    queryFn: () => fetchEstablishment(establishmentId),
+    retry: shouldRetry,
+  });
+  const venueTimeZone = venue.data?.timezone ?? null;
+
+  /**
+   * El formulario y el diálogo pertenecen a UNA competencia: al cambiar de
+   * competencia no puede quedar elegida una inscripción de la anterior ni un
+   * resultado abierto que se guardaría en la otra.
+   */
+  useEffect(() => {
+    setHomeId('');
+    setAwayId('');
+    setScheduledAt('');
+    setFormError(null);
+    setError(null);
+    setResultFor(null);
+  }, [competitionId]);
+
   const matches = useQuery({
     queryKey: eventosKeys.matches(establishmentId, competitionId),
     queryFn: () => fetchMatches(establishmentId, competitionId),
@@ -89,12 +119,14 @@ export function EventoPartidos({
   };
 
   const create = useMutation({
-    mutationFn: () =>
-      createMatch(establishmentId, competitionId, {
+    mutationFn: () => {
+      const scheduled = scheduledAt ? localInputToIso(scheduledAt, venueTimeZone) : undefined;
+      return createMatch(establishmentId, competitionId, {
         homeRegistrationId: homeId,
         awayRegistrationId: awayId,
-        ...(scheduledAt ? { scheduledAt: new Date(scheduledAt).toISOString() } : {}),
-      }),
+        ...(scheduled ? { scheduledAt: scheduled } : {}),
+      });
+    },
     onSuccess: async () => {
       await refresh();
       setHomeId('');
@@ -115,6 +147,12 @@ export function EventoPartidos({
     }
     if (homeId === awayId) {
       setFormError('Un equipo no puede jugar contra sí mismo.');
+      return;
+    }
+    if (scheduledAt && !venueTimeZone) {
+      setFormError(
+        'Falta la zona horaria de la sede: espera a que cargue para programar la fecha.',
+      );
       return;
     }
     create.mutate();
@@ -175,11 +213,21 @@ export function EventoPartidos({
               partido.
             </p>
           ) : null}
+          {scheduledAt && !venueTimeZone ? (
+            <p className="content-field-hint" role="status">
+              La fecha se programa en el reloj de la sede: se habilita cuando cargue su
+              zona horaria.
+            </p>
+          ) : null}
           <div className="content-actions">
             <button
               type="submit"
               className="button button-primary button-compact"
-              disabled={create.isPending || confirmed.length < 2}
+              disabled={
+                create.isPending ||
+                confirmed.length < 2 ||
+                Boolean(scheduledAt && !venueTimeZone)
+              }
             >
               {create.isPending ? 'Programando…' : 'Programar partido'}
             </button>
@@ -214,7 +262,7 @@ export function EventoPartidos({
                       {competitorName(match.awayRegistrationId, registrations.data ?? [])}
                     </strong>
                   </td>
-                  <td>{formatEventMoment(match.scheduledAt)}</td>
+                  <td>{formatEventMoment(match.scheduledAt, venueTimeZone)}</td>
                   <td>{MATCH_LABEL[match.status]}</td>
                   <td>
                     {match.result
@@ -249,7 +297,7 @@ export function EventoPartidos({
         </div>
       )}
 
-      {resultFor ? (
+      {resultFor && resultFor.competitionId === competitionId ? (
         <ResultadoDialog
           establishmentId={establishmentId}
           match={resultFor}

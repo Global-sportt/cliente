@@ -98,6 +98,16 @@ type CheckoutHooks = {
   onClosed?: (errors: unknown) => void;
 };
 
+export type DavipayOpenOptions = {
+  /**
+   * Identidad de la sesión que pidió el checkout (por ejemplo la versión de
+   * sesión del cliente). Se lee antes de cargar el script y otra vez antes de
+   * configurar y de abrir: si cambió, hubo logout o cambio de usuario mientras
+   * cargaba, y el checkout no se abre.
+   */
+  identity?: () => unknown;
+};
+
 type CheckoutHandle = {
   open: () => void;
   setHooks?: (hooks: CheckoutHooks) => void;
@@ -124,22 +134,32 @@ const epayco = (): EPaycoCheckoutApi => {
 /**
  * Abre el checkout hospedado por DaviPay. Los datos de tarjeta nunca pasan por
  * el portal: solo usamos el `sessionId` que devuelve la API.
+ *
+ * Devuelve `true` si el checkout llegó a abrirse y `false` si no se abrió
+ * porque la sesión cambió (logout) mientras cargaba el script. Los llamadores
+ * que no pasan `options.identity` mantienen el comportamiento anterior.
  */
 export const openDavipayCheckout = async (
   session: DavipaySession,
   mode: 'onpage' | 'standard' = 'onpage',
-): Promise<void> => {
+  options: DavipayOpenOptions = {},
+): Promise<boolean> => {
   const scriptUrl = safeCheckoutUrl(session.checkout.checkoutScriptUrl);
   if (!scriptUrl || !session.checkout.sessionId) {
     throw new Error('La pasarela devolvió un checkout de DaviPay inválido.');
   }
+  const startedWith = options.identity?.();
   await loadScript(scriptUrl);
+  // El script tarda: si el logout ocurrió mientras cargaba, esta sesión ya no
+  // existe y abrir la pasarela cobraría a nombre de nadie.
+  if (identityChanged(options, startedWith)) return false;
   const checkout = epayco().checkout.configure({
     sessionId: session.checkout.sessionId,
     type: mode,
     test: session.checkout.testMode,
   });
 
+  let opened = false;
   await new Promise<void>((resolve) => {
     let settled = false;
     const finish = () => {
@@ -154,6 +174,20 @@ export const openDavipayCheckout = async (
       onClosed: () => finish(),
     });
 
+    // Última comprobación justo antes de abrir: entre el script y este punto
+    // también puede haber terminado la sesión.
+    if (identityChanged(options, startedWith)) {
+      finish();
+      return;
+    }
+
+    opened = true;
     checkout.open();
   });
+  return opened;
 };
+
+function identityChanged(options: DavipayOpenOptions, startedWith: unknown): boolean {
+  if (!options.identity) return false;
+  return !Object.is(options.identity(), startedWith);
+}

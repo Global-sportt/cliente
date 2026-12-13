@@ -180,6 +180,35 @@ describe('EventoCalendario', () => {
     expect((screen.getByLabelText('Fin') as HTMLInputElement).value).toBe('11:30');
   });
 
+  it('no reserva mientras falte la zona horaria de la sede', async () => {
+    // Sin zona, el bloque se reservaría con la hora del navegador: mejor parar.
+    api.fetchEstablishment.mockReset().mockResolvedValue({
+      id: 'est-1',
+      name: 'Sede Norte',
+      timezone: '',
+    });
+
+    renderCalendar();
+
+    const matchSelect = await screen.findByLabelText(/Partido/i);
+    await waitFor(() => expect(screen.getByRole('option', { name: /match-1/ })).toBeTruthy());
+    fireEvent.change(matchSelect, { target: { value: 'match-1' } });
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'Cancha 1' })).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByLabelText('Cancha'), { target: { value: 'space-1' } });
+    fireEvent.change(screen.getByLabelText('Fecha'), { target: { value: '2027-03-05' } });
+    fireEvent.change(screen.getByLabelText('Inicio'), { target: { value: '10:00' } });
+    fireEvent.change(screen.getByLabelText('Fin'), { target: { value: '11:30' } });
+
+    expect(await screen.findByText(/reloj de la sede/)).toBeTruthy();
+    const submit = screen.getByRole('button', { name: 'Reservar bloque' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(submit);
+
+    expect(api.createScheduleBlock).not.toHaveBeenCalled();
+  });
+
   it('reprograma un bloque existente sin crear otro', async () => {
     api.fetchCalendar.mockResolvedValue([block]);
 

@@ -23,6 +23,16 @@ vi.mock('../../../api/eventos', async (importOriginal) => {
   };
 });
 
+const venueApi = vi.hoisted(() => ({ fetchEstablishment: vi.fn() }));
+
+vi.mock('../../../api/establishments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../api/establishments')>();
+  return {
+    ...actual,
+    fetchEstablishment: venueApi.fetchEstablishment,
+  };
+});
+
 import { ToastProvider } from '../../ToastProvider';
 import { EventoPartidos } from './EventoPartidos';
 
@@ -77,23 +87,33 @@ const match: Match = {
   },
 };
 
-function renderMatches(canManage = true) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+function eventTree(client: QueryClient, competitionId: string, canManage: boolean) {
+  return (
     <QueryClientProvider client={client}>
       <ToastProvider>
         <EventoPartidos
           establishmentId="est-1"
-          competitionId="c1"
+          competitionId={competitionId}
           sport={sport}
           canManage={canManage}
         />
       </ToastProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
 }
 
+function renderMatches(canManage = true, competitionId = 'c1') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const utils = render(eventTree(client, competitionId, canManage));
+  return { ...utils, client };
+}
+
 beforeEach(() => {
+  venueApi.fetchEstablishment.mockReset().mockResolvedValue({
+    id: 'est-1',
+    name: 'Sede Norte',
+    timezone: 'America/Bogota',
+  });
   api.fetchMatches.mockReset().mockResolvedValue([match]);
   api.fetchRegistrations
     .mockReset()
@@ -215,7 +235,7 @@ describe('EventoPartidos: estados y ramas del resultado', () => {
     expect(screen.queryByRole('button', { name: /resultado/ })).toBeNull();
   });
 
-  it('programa con fecha opcional en ISO', async () => {
+  it('programa con fecha opcional en el reloj de la sede', async () => {
     renderMatches();
 
     await screen.findByText('Los Cóndores vs Atlético Sur');
@@ -224,10 +244,31 @@ describe('EventoPartidos: estados y ramas del resultado', () => {
     fireEvent.change(screen.getByLabelText('Fecha (opcional)'), {
       target: { value: '2027-02-01T10:00' },
     });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Programar partido' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Programar partido' }));
 
     await waitFor(() => expect(api.createMatch).toHaveBeenCalledTimes(1));
-    expect(api.createMatch.mock.calls[0][2].scheduledAt).toMatch(/^2027-02-01T/);
+    // 10:00 en Bogotá son las 15:00Z: la fecha va en el reloj de la sede.
+    expect(api.createMatch.mock.calls[0][2].scheduledAt).toBe('2027-02-01T15:00:00.000Z');
+  });
+
+  it('al cambiar de competencia limpia el formulario y cierra el diálogo', async () => {
+    const { client, rerender } = renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'r1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir resultado' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    rerender(eventTree(client, 'c2', true));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect((await screen.findByLabelText('Local') as HTMLSelectElement).value).toBe('');
   });
 
   it('si el alta falla muestra el error del API', async () => {

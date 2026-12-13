@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { shouldRetry } from '../api/client';
+import { shouldRetry, currentSessionVersion } from '../api/client';
 import { apiMessage } from '../api/establishments';
 import {
   createTeam,
@@ -145,7 +145,12 @@ export function EventoJugadorPage() {
   const card = useMutation({
     mutationFn: (registrationId: string) => startRegistrationCardPayment(registrationId),
     onSuccess: async (result) => {
-      await openDavipayCheckout(result, 'onpage');
+      // Si el jugador cerró sesión mientras cargaba el script, la pasarela no
+      // se abrió: no hay pago que anunciar ni inscripción que refrescar.
+      const opened = await openDavipayCheckout(result, 'onpage', {
+        identity: currentSessionVersion,
+      });
+      if (!opened) return;
       // El proveedor cerró el checkout: aquí no se confirma nada. La API
       // confirma la inscripción cuando el webhook firmado registra el pago.
       await refresh();
@@ -177,6 +182,10 @@ export function EventoJugadorPage() {
   }
 
   const detail = competition.data;
+  // El detalle del jugador puede omitir el estado de su inscripción: la
+  // inscripción personal (`mine`) es la que decide si toca pagar y si ya no se
+  // puede volver a inscribir. Nunca se reinscribe a quien ya tiene plaza.
+  const myStatus = myRegistration?.status ?? detail.myRegistrationStatus ?? null;
 
   return (
     <section className="dash-page">
@@ -247,8 +256,8 @@ export function EventoJugadorPage() {
             <strong>
               {mine.isError
                 ? 'No disponible'
-                : detail.myRegistrationStatus
-                  ? REGISTRATION_LABEL[detail.myRegistrationStatus]
+                : myStatus
+                  ? REGISTRATION_LABEL[myStatus]
                   : 'Sin inscripción'}
             </strong>
           </div>
@@ -256,7 +265,7 @@ export function EventoJugadorPage() {
         {detail.rules ? <p className="evento-rules">{detail.rules}</p> : null}
       </div>
 
-      {detail.myRegistrationStatus === 'pending_payment' ? (
+      {myStatus === 'pending_payment' ? (
         <div className="dash-card">
           <h3 className="content-card-title">Pago pendiente</h3>
           <p className="content-field-hint">
@@ -290,11 +299,11 @@ export function EventoJugadorPage() {
             type="button"
             className="button button-primary button-compact"
             disabled={
-              !open || mine.isError || Boolean(detail.myRegistrationStatus) || register.isPending
+              !open || mine.isError || Boolean(myStatus) || register.isPending
             }
             onClick={() => register.mutate()}
           >
-            {detail.myRegistrationStatus
+            {myStatus
               ? 'Ya estás inscrito'
               : register.isPending
                 ? 'Inscribiendo…'
@@ -304,7 +313,7 @@ export function EventoJugadorPage() {
       ) : (
         <div className="dash-card">
           <h3 className="content-card-title">Equipos</h3>
-          {detail.myRegistrationStatus ? (
+          {myStatus ? (
             <p className="content-field-hint">
               Ya tienes una inscripción
               {myTeamId ? ' con tu equipo' : ''}. La API no permite duplicarla en la
@@ -383,7 +392,7 @@ export function EventoJugadorPage() {
                         !open ||
                         mine.isError ||
                         join.isPending ||
-                        Boolean(detail.myRegistrationStatus)
+                        Boolean(myStatus)
                       }
                       onClick={() => join.mutate(team.id)}
                     >

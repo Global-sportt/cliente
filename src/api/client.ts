@@ -99,6 +99,15 @@ export function setSessionListener(
   };
 }
 
+/**
+ * Versión de la sesión actual: cambia con cada login, logout o cambio de
+ * usuario. Una operación que espera (una promesa, un script) puede capturarla
+ * antes y comprobar después que sigue siendo la misma sesión.
+ */
+export function currentSessionVersion(): number {
+  return sessionVersion;
+}
+
 function applySession(session: AuthSession): void {
   if (userId !== session.user.id) sessionVersion++;
   userId = session.user.id;

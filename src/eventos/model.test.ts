@@ -13,6 +13,7 @@ import {
   currencyDecimals,
   formatBlockRange,
   formatEventFee,
+  localInputToIso,
   parseFeeToMinor,
   sportPreset,
 } from './model';
@@ -191,6 +192,59 @@ describe('eventos/model formulario de competencia', () => {
     expect(form.fee).toBe('50000');
     expect(form.rules).toBe('Reglas');
     expect(form.registrationClosesAt).toMatch(/^2027-01-01T/);
+  });
+
+  it('escribe y precarga las fechas en el reloj de la sede', () => {
+    const built = buildCompetitionInput(
+      {
+        ...baseValues(),
+        name: 'Copa Bogotá',
+        startsAt: '2027-02-01T09:00',
+        registrationClosesAt: '2027-01-20T20:00',
+      },
+      { extraVenueIds: [], currency: 'COP', timeZone: 'America/Bogota' },
+    );
+    // 09:00 en Bogotá son las 14:00Z: la sede manda, no el navegador.
+    expect(built.errors).toEqual({});
+    expect(built.input?.startsAt).toBe('2027-02-01T14:00:00.000Z');
+    expect(built.input?.registrationClosesAt).toBe('2027-01-21T01:00:00.000Z');
+  });
+
+  it('los helpers sin sede conservan el respaldo del navegador', () => {
+    expect(localInputToIso('2027-02-01T09:00')).toBe(
+      new Date('2027-02-01T09:00').toISOString(),
+    );
+    expect(localInputToIso('2027-02-01T09:00', 'America/Bogota')).toBe(
+      '2027-02-01T14:00:00.000Z',
+    );
+    expect(localInputToIso('', 'America/Bogota')).toBeUndefined();
+  });
+
+  it('precarga la edición en el reloj de la sede', () => {
+    const competition: Competition = {
+      id: 'c9',
+      establishmentId: 'est-1',
+      sport: SPORTS[0],
+      name: 'Copa',
+      modality: 'teams',
+      status: 'draft',
+      visibility: 'public',
+      registrationFeeMinor: '0',
+      currency: 'COP',
+      tiebreakCriteria: [],
+      matchDurationMinutes: 90,
+      phases: ['grupos'],
+      prize: null,
+      rules: null,
+      registrationClosesAt: null,
+      startsAt: '2027-02-01T14:00:00.000Z',
+      endsAt: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    expect(competitionToForm(competition, 'COP', 'America/Bogota').startsAt).toBe(
+      '2027-02-01T09:00',
+    );
   });
 });
 

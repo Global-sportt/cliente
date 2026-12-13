@@ -18,6 +18,16 @@ vi.mock('../../../api/eventos', async (importOriginal) => {
   };
 });
 
+const venueApi = vi.hoisted(() => ({ fetchEstablishment: vi.fn() }));
+
+vi.mock('../../../api/establishments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../api/establishments')>();
+  return {
+    ...actual,
+    fetchEstablishment: venueApi.fetchEstablishment,
+  };
+});
+
 vi.mock('../../../auth/AuthProvider', () => ({
   useAuth: () => ({ status: 'authenticated' }),
 }));
@@ -85,6 +95,11 @@ function renderDialog(options: { competition?: Competition | null } = {}) {
 }
 
 beforeEach(() => {
+  venueApi.fetchEstablishment.mockReset().mockResolvedValue({
+    id: 'est-1',
+    name: 'Sede Norte',
+    timezone: 'America/Bogota',
+  });
   api.createCompetition.mockReset().mockResolvedValue({
     id: 'c-new',
     name: 'Copa Nueva',
@@ -131,6 +146,12 @@ describe('EventoFormDialog', () => {
     fireEvent.click(screen.getByLabelText('Sede Sur'));
     fireEvent.click(screen.getByRole('button', { name: 'Partido único' }));
 
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Crear competencia' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Crear competencia' }));
 
     await waitFor(() => expect(api.createCompetition).toHaveBeenCalledTimes(1));
@@ -159,6 +180,11 @@ describe('EventoFormDialog', () => {
     fireEvent.change(screen.getByLabelText(/^Nombre/), {
       target: { value: 'Copa Corregida' },
     });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Guardar cambios' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
 
     await waitFor(() => expect(api.updateCompetition).toHaveBeenCalledTimes(1));
@@ -176,10 +202,63 @@ describe('EventoFormDialog', () => {
 
     fireEvent.change(screen.getByLabelText(/^Nombre/), { target: { value: 'ab' } });
     fireEvent.change(screen.getByLabelText(/^Fases/), { target: { value: '   ' } });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Crear competencia' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Crear competencia' }));
 
     expect(await screen.findByText(/al menos 3 caracteres/)).toBeTruthy();
     expect(screen.getByText(/al menos una fase/)).toBeTruthy();
+    expect(api.createCompetition).not.toHaveBeenCalled();
+  });
+
+  it('guarda las fechas en el reloj de la sede, no en el del navegador', async () => {
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/^Nombre/), {
+      target: { value: 'Copa Nueva' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Inicio/), {
+      target: { value: '2027-04-10T09:00' },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Crear competencia' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Crear competencia' }));
+
+    await waitFor(() => expect(api.createCompetition).toHaveBeenCalledTimes(1));
+    // 09:00 en Bogotá son las 14:00Z, sin importar el reloj de la máquina.
+    expect(api.createCompetition.mock.calls[0][1]).toMatchObject({
+      startsAt: '2027-04-10T14:00:00.000Z',
+    });
+  });
+
+  it('no guarda mientras falte la zona horaria de la sede', async () => {
+    venueApi.fetchEstablishment.mockReset().mockResolvedValue({
+      id: 'est-1',
+      name: 'Sede Norte',
+      timezone: '',
+    });
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/^Nombre/), {
+      target: { value: 'Copa Nueva' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Inicio/), {
+      target: { value: '2027-04-10T09:00' },
+    });
+
+    expect(await screen.findByText(/reloj de la sede/)).toBeTruthy();
+    const submit = screen.getByRole('button', { name: 'Crear competencia' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(submit);
+
     expect(api.createCompetition).not.toHaveBeenCalled();
   });
 });
