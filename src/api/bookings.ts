@@ -81,11 +81,20 @@ export const myBookingKeys = {
   list: (limit: number) => ['my-bookings', limit] as const,
 };
 
-/** Reservas propias del cliente autenticado (`GET /me/bookings`). */
+/**
+ * Reservas propias (`GET /me/bookings`). El API siempre las limita al jugador
+ * de la sesión; el filtro `status` lo aplica el servidor.
+ */
 export async function fetchMyBookings(
-  limit = 50,
+  query: Pick<BookingListQuery, 'status' | 'limit' | 'cursor'> = {},
 ): Promise<PaginatedBookings> {
-  const raw = await request<unknown>('/me/bookings', { params: { limit } });
+  const raw = await request<unknown>('/me/bookings', {
+    params: {
+      status: query.status,
+      limit: query.limit,
+      cursor: query.cursor,
+    },
+  });
   return normalizePaginatedBookings(raw);
 }
 

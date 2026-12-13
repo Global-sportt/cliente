@@ -22,7 +22,7 @@ interface ImportMetaEnv {
   readonly VITE_SITE_LOCATION?: string;
   /** Destino del formulario de sedes interesadas. Sin valor: envío manual. */
   readonly VITE_JOIN_LEADS_ENDPOINT?: string;
-  /** URLs de descarga por plataforma; sin valor se muestra «Próximamente». */
+  /** Descarga de la app por plataforma; sin valor se muestra «Próximamente». */
   readonly VITE_APP_IOS_URL?: string;
   readonly VITE_APP_ANDROID_URL?: string;
   readonly VITE_APP_WEB_URL?: string;

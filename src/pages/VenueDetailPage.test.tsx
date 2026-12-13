@@ -1,0 +1,232 @@
+/** @vitest-environment jsdom */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../api/client';
+import type { Booking } from '../api/bookings';
+import { VenueDetailPage } from './VenueDetailPage';
+
+const api = vi.hoisted(() => ({
+  fetchPublicVenue: vi.fn(),
+  findVenuePaymentBooking: vi.fn(),
+  auth: { state: null as null | { status: 'authenticated' } },
+}));
+
+vi.mock('../api/geo', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/geo')>();
+  return { ...actual, fetchPublicVenue: api.fetchPublicVenue };
+});
+
+vi.mock('../api/myPendingBooking', () => ({
+  findVenuePaymentBooking: api.findVenuePaymentBooking,
+}));
+
+vi.mock('../auth/AuthProvider', () => ({
+  useOptionalAuth: () => api.auth.state,
+}));
+
+function renderDetail() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+
+  return render(
+    <MemoryRouter initialEntries={['/sedes/sede-norte']}>
+      <QueryClientProvider client={client}>
+        <Routes>
+          <Route path="/sedes/:slug" element={<VenueDetailPage />} />
+        </Routes>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+function venueDetail(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'est-1',
+    slug: 'sede-norte',
+    name: 'Sede Norte',
+    city: 'Bogotá',
+    address: 'Calle 100 # 15-20',
+    contactPhone: '+57 300 123 4567',
+    contactEmail: 'hola@sede.test',
+    timezone: 'America/Bogota',
+    currency: 'COP',
+    latitude: 4.65,
+    longitude: -74.05,
+    distanceKm: null,
+    sports: ['futbol', 'padel'],
+    photos: ['https://cdn.example/cancha.jpg'],
+    spaces: [
+      {
+        id: 'space-1',
+        name: 'Cancha principal',
+        sport: 'futbol',
+        operatingHours: [
+          { dayOfWeek: 1, opensAtMinutes: 360, closesAtMinutes: 720 },
+        ],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function pendingBooking(overrides: Partial<Booking> = {}): Booking {
+  return {
+    id: 'booking-uuid',
+    publicCode: 'PRIVADO-123',
+    establishmentId: 'est-1',
+    spaceId: 'space-1',
+    playerId: 'player-1',
+    createdByUserId: 'player-1',
+    startsAt: '2026-12-20T15:00:00.000Z',
+    endsAt: '2026-12-20T16:00:00.000Z',
+    status: 'pending_payment',
+    paymentMethod: 'card',
+    totalMinor: '120000',
+    currency: 'COP',
+    expiresAt: null,
+    createdAt: '2026-12-13T12:00:00.000Z',
+    updatedAt: '2026-12-13T12:00:00.000Z',
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.auth.state = null;
+  api.findVenuePaymentBooking.mockResolvedValue(null);
+  vi.stubEnv('VITE_APP_IOS_URL', '');
+  vi.stubEnv('VITE_APP_ANDROID_URL', '');
+  vi.stubEnv('VITE_APP_WEB_URL', '');
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+describe('VenueDetailPage', () => {
+  it('muestra ficha pública con horarios, fotos, mapa y respaldo de marca', async () => {
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+
+    renderDetail();
+
+    expect(await screen.findByRole('heading', { name: 'Sede Norte' })).toBeTruthy();
+    expect(screen.getByText('Bogotá · Calle 100 # 15-20')).toBeTruthy();
+    expect(screen.getByText('Lunes')).toBeTruthy();
+    expect(screen.getByText('06:00–12:00')).toBeTruthy();
+    expect(screen.getByText('Cancha principal · Fútbol')).toBeTruthy();
+    expect(screen.getByAltText('Sede Norte — foto 1')).toBeTruthy();
+    expect(
+      screen.getByTitle('Ubicación de Sede Norte en el mapa'),
+    ).toBeTruthy();
+    expect(screen.getAllByAltText('Global Sport')).toHaveLength(2);
+    expect(
+      screen.getAllByRole('link', { name: 'Reservar en la app' }),
+    ).toHaveLength(1);
+  });
+
+  it('ofrece la descarga configurable de las tiendas y «Próximamente» sin URL', async () => {
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+
+    renderDetail();
+
+    expect(
+      await screen.findByRole('heading', { name: 'Descarga la app' }),
+    ).toBeTruthy();
+    expect(screen.getAllByText('Próximamente')).toHaveLength(3);
+  });
+
+  it('enlaza solo la tienda que tiene URL publicada', async () => {
+    vi.stubEnv('VITE_APP_IOS_URL', 'https://apps.apple.com/app/id1');
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+
+    renderDetail();
+
+    const link = await screen.findByRole('link', {
+      name: /Descargar para iOS/,
+    });
+    expect(link.getAttribute('href')).toBe('https://apps.apple.com/app/id1');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(screen.getAllByText('Próximamente')).toHaveLength(2);
+  });
+
+  it('sin sesión no ofrece enlace de pago ni consulta reservas', async () => {
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+
+    renderDetail();
+
+    expect(await screen.findByRole('heading', { name: 'Sede Norte' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Pagar mi reserva' })).toBeNull();
+    expect(api.findVenuePaymentBooking).not.toHaveBeenCalled();
+  });
+
+  it('con sesión y reserva pendiente en la sede enlaza al pago sin datos privados', async () => {
+    api.auth.state = { status: 'authenticated' };
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+    api.findVenuePaymentBooking.mockResolvedValue(pendingBooking());
+
+    renderDetail();
+
+    const link = await screen.findByRole('link', { name: 'Pagar mi reserva' });
+    expect(link.getAttribute('href')).toBe('/pagar/reserva/booking-uuid');
+    expect(api.findVenuePaymentBooking).toHaveBeenCalledWith('est-1');
+    expect(screen.queryByText(/PRIVADO-123/)).toBeNull();
+    expect(screen.queryByText(/1200,00/)).toBeNull();
+  });
+
+  it('con sesión pero sin reserva pendiente no hay enlace de pago', async () => {
+    api.auth.state = { status: 'authenticated' };
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+    api.findVenuePaymentBooking.mockResolvedValue(null);
+
+    renderDetail();
+
+    expect(await screen.findByRole('heading', { name: 'Sede Norte' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Pagar mi reserva' })).toBeNull();
+  });
+
+  it('renderiza 404 cuando la sede no existe o está inactiva', async () => {
+    api.fetchPublicVenue.mockRejectedValue(
+      new ApiError(404, {
+        status: 404,
+        code: 'ESTABLISHMENT_NOT_FOUND',
+        message: 'El establecimiento no existe o no está disponible.',
+      }),
+    );
+
+    renderDetail();
+
+    expect(
+      await screen.findByRole('heading', { name: 'No encontramos esta sede' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Ver todas las sedes')).toBeTruthy();
+  });
+
+  it('no renderiza mapa cuando el servicio no tiene coordenadas vigentes', async () => {
+    api.fetchPublicVenue.mockResolvedValue(
+      venueDetail({
+        city: null,
+        address: null,
+        contactPhone: null,
+        contactEmail: null,
+        latitude: null,
+        longitude: null,
+        sports: [],
+        photos: [],
+        spaces: [],
+      }),
+    );
+
+    renderDetail();
+
+    expect(
+      await screen.findByText(
+        'Esta sede todavía no tiene coordenadas públicas para mostrar el mapa.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('Horarios por confirmar.')).toBeTruthy();
+  });
+});

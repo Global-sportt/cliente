@@ -23,6 +23,11 @@ import { HowItWorksPage } from './pages/public/HowItWorksPage';
 import { JoinPage } from './pages/public/JoinPage';
 import { LegalPage } from './pages/public/LegalPage';
 import { UseAppPage } from './pages/public/UseAppPage';
+import { CityVenuesPage } from './pages/CityVenuesPage';
+import { SiteMapPage } from './pages/SiteMapPage';
+import { SportVenuesPage } from './pages/SportVenuesPage';
+import { VenueDetailPage } from './pages/VenueDetailPage';
+import { VenuesPage } from './pages/VenuesPage';
 import { CalendarPage } from './pages/dashboard/CalendarPage';
 import { ChatInboxPage } from './pages/dashboard/ChatInboxPage';
 import { CodigosPage } from './pages/dashboard/CodigosPage';
@@ -58,6 +63,11 @@ export default function App() {
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/pagar/reserva/:bookingId" element={<PublicBookingPaymentPage />} />
       <Route path="/reservas/:bookingId" element={<BookingPaymentReturnPage />} />
+      <Route path="/sedes" element={<VenuesPage />} />
+      <Route path="/sedes/ciudad/:city" element={<CityVenuesPage />} />
+      <Route path="/sedes/deporte/:sport" element={<SportVenuesPage />} />
+      <Route path="/sedes/:slug" element={<VenueDetailPage />} />
+      <Route path="/mapa-del-sitio" element={<SiteMapPage />} />
       <Route path="/" element={<RootPage />} />
 
       <Route element={<PublicLayout />}>
