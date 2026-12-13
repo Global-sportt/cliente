@@ -2,7 +2,7 @@ import { upsertBookings } from '../dashboard/bookingList';
 import { dateInTimeZone } from '../dashboard/venueTime';
 import { paymentFlowMock } from '../mocks/paymentFlow';
 import { fetchAllEstablishmentBookings } from './bookings';
-import { request } from './client';
+import { request, requestForCurrentSession } from './client';
 
 /**
  * Tenant booking contracts from the API.
@@ -216,7 +216,9 @@ export function createTenantBooking(
   input: CreateTenantBookingInput,
   idempotencyKey: string,
 ): Promise<Booking> {
-  return request<Booking>(tenantPath(establishmentId, '/bookings'), {
+  // Alta de reserva con sesión: si la cuenta cambió mientras la API respondía
+  // (401 tardío), la respuesta se descarta en vez de pintar una reserva ajena.
+  return requestForCurrentSession<Booking>(tenantPath(establishmentId, '/bookings'), {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
     data: {
@@ -235,7 +237,7 @@ export function updateBookingStatus(
   bookingId: string,
   status: BookingStatus,
 ): Promise<Booking> {
-  return request<Booking>(
+  return requestForCurrentSession<Booking>(
     tenantPath(
       establishmentId,
       `/bookings/${encodeURIComponent(bookingId)}/status`,

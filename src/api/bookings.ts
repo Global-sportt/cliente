@@ -1,5 +1,5 @@
 import { assertPaginatedContinuation } from './paginatedList';
-import { request } from './client';
+import { request, requestForCurrentSession } from './client';
 
 export type BookingStatus =
   | 'pending_payment'
@@ -188,7 +188,7 @@ export function updateBookingStatus(
   bookingId: string,
   status: BookingStatus,
 ): Promise<Booking> {
-  return request<Booking>(
+  return requestForCurrentSession<Booking>(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings/${encodeURIComponent(bookingId)}/status`,
     {
       method: 'PATCH',

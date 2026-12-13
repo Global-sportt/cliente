@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { request } = vi.hoisted(() => ({
+const { request, requestForCurrentSession } = vi.hoisted(() => ({
   request: vi.fn(),
+  requestForCurrentSession: vi.fn(),
 }));
 
 vi.mock('./client', () => ({
   request,
+  requestForCurrentSession,
 }));
 
 import {
@@ -21,6 +23,10 @@ import {
 describe('bookings API', () => {
   beforeEach(() => {
     request.mockReset();
+    requestForCurrentSession.mockReset();
+    requestForCurrentSession.mockImplementation((url, config) =>
+      request(url as string, config as never) as Promise<never>,
+    );
   });
 
   it('normaliza un array legacy como una sola página', () => {
@@ -97,6 +103,11 @@ describe('bookings API', () => {
         method: 'PATCH',
         data: { status: 'cancelled' },
       }),
+    );
+    // La escritura va atada a la sesión: un 401 tardío no se aplica bajo otra.
+    expect(requestForCurrentSession).toHaveBeenCalledWith(
+      '/establishments/est-1/bookings/b1/status',
+      expect.objectContaining({ method: 'PATCH' }),
     );
   });
 });
