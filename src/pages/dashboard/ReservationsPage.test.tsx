@@ -328,6 +328,29 @@ describe('ReservationsPage', () => {
     expect(await screen.findByText(/Ya está en Cartera/)).toBeTruthy();
   });
 
+  it('explica que una reserva cobrada con tarjeta no deja saldo que acreditar', async () => {
+    api.createCreditFromBooking.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'BOOKING_NOT_CREDITABLE',
+        message: 'La reserva ya está cobrada con tarjeta; no deja saldo pendiente.',
+        details: { reason: 'CARD_PAYMENT_ALREADY_PAID' },
+      }),
+    );
+
+    renderPage();
+    fireEvent.click((await screen.findByText('R-2')).closest('button')!);
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Abrir cuenta por cobrar' }),
+    );
+
+    expect(
+      await screen.findByText(/no hace falta abrir un crédito/),
+    ).toBeTruthy();
+  });
+
   it('no ofrece crédito para una reserva pendiente de pago', async () => {
     renderPage();
     fireEvent.click((await screen.findByText('R-1')).closest('button')!);
@@ -367,6 +390,29 @@ describe('ReservationsPage', () => {
       endsAt: '2026-12-05T16:00:00.000Z',
     });
     expect(await screen.findByText('La reserva fue agendada correctamente.')).toBeTruthy();
+  });
+
+  it('explica cómo salir de un total cero rechazado con tarjeta', async () => {
+    api.createTenantBooking.mockRejectedValue(
+      new ApiError(422, {
+        status: 422,
+        code: 'CARD_PAYMENT_TOTAL_REQUIRED',
+        message: 'El total a cobrar con tarjeta debe ser mayor que cero.',
+      }),
+    );
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Tarjeta/ }));
+    pickSlot();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    // El 422 no se queda en el texto del servidor: dice qué hacer para cobrar.
+    expect(
+      await screen.findByText(/quita el código de descuento o cobra en efectivo/),
+    ).toBeTruthy();
   });
 
   it('envía el código de descuento cuando hay una sola franja', async () => {

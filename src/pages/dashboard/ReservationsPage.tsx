@@ -22,6 +22,7 @@ import {
 import { ReservationPaymentMethods } from '../../components/dashboard/ReservationPaymentMethods';
 import { usePermissions } from '../../auth/usePermissions';
 import { creditErrorMessage } from '../../credits/creditErrors';
+import { bookingCreateErrorMessage } from '../../lib/bookingCreateErrors';
 import { isBookingCreditable, newIdempotencyKey } from '../../credits/creditModel';
 import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
 import { paymentFlowMock } from '../../mocks/paymentFlow';
@@ -473,7 +474,7 @@ export function ReservationsPage() {
         });
         return;
       }
-      toast.error({ title: 'No se pudo crear', message: apiMessage(error) });
+      toast.error({ title: 'No se pudo crear', message: bookingCreateErrorMessage(error) });
     },
   });
 
