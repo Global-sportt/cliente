@@ -299,4 +299,26 @@ describe('convocatorias públicas', () => {
     expect(await screen.findByLabelText('Descripción')).toBeTruthy();
     expect(screen.getByText(/No pudimos leer el plan de esta sede/)).toBeTruthy();
   });
+
+  it('no bloquea la adhesión a una convocatoria ajena cuando el plan no incluye lanzarlas', async () => {
+    state.canLaunch = false;
+    state.calls = [call()];
+    api.joinCall.mockImplementation(async (callId: string) => {
+      const updated = call({ id: callId, joinedCount: 1, remainingSlots: 1, joinedByMe: true });
+      state.calls = [updated];
+      return updated;
+    });
+
+    renderPage();
+
+    // El formulario de lanzar queda fuera, pero unirse a otro jugador no es una
+    // capacidad de la sede: la API decide y el botón sigue disponible.
+    const join = (await screen.findByRole('button', { name: 'Unirme' })) as HTMLButtonElement;
+    expect(join.disabled).toBe(false);
+
+    fireEvent.click(join);
+
+    expect(await screen.findByText('Ya estás anotado.')).toBeTruthy();
+    expect(api.joinCall).toHaveBeenCalledWith('call-1');
+  });
 });
