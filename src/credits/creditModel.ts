@@ -209,20 +209,101 @@ export function matchesCreditFilters(
 }
 
 /**
- * Convierte pesos escritos por la persona (`45000`, `45.000`) a unidades
- * menores. Devuelve null para vacío, cero o valores no numéricos.
+ * Monedas sin decimales (exponente 0 en ISO 4217). El portal guarda las
+ * unidades menores con dos decimales implícitos, como el resto de la API, pero
+ * al leer un monto escrito a mano sí distingue: en COP `1,50` no es un monto.
  */
-export function pesosToMinor(raw: string): string | null {
-  const digits = digitsOnly(raw, 14);
-  if (!digits) return null;
-  const amount = BigInt(digits);
-  if (amount <= 0n) return null;
-  return (amount * 100n).toString();
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  'COP',
+  'CLP',
+  'PYG',
+  'ISK',
+  'JPY',
+  'KRW',
+  'VND',
+  'XOF',
+  'XAF',
+  'XPF',
+  'UGX',
+  'RWF',
+  'VUV',
+  'KMF',
+  'DJF',
+  'GNF',
+  'BIF',
+]);
+
+/** Decimales con los que se escribe un monto de la moneda (0 o 2). */
+export function currencyDecimals(currency: string | null | undefined): 0 | 2 {
+  const code = (currency ?? '').trim().toUpperCase();
+  return ZERO_DECIMAL_CURRENCIES.has(code) ? 0 : 2;
 }
 
-/** Saldo en unidades menores a pesos editables, sin decimales de COP. */
-export function minorToPesosInput(minor: string): string {
-  return (bigintOrZero(minor) / 100n).toString();
+/** Caracteres admitidos en un monto escrito a mano; el signo queda fuera. */
+const AMOUNT_ALLOWED = /^[\d.,'\s\u00a0]+$/;
+/**
+ * Entero válido: solo dígitos, o grupos de miles (1 a 3 dígitos en el primero,
+ * exactamente 3 en los siguientes). Un separador con otra longitud no es
+ * agrupación ni decimal: se rechaza.
+ */
+const AMOUNT_GROUPING = /^(?:\d+|\d{1,3}(?:[.,']\d{3})+)$/;
+
+const AMOUNT_MAX_INTEGER_DIGITS = 14;
+
+/**
+ * Convierte un monto escrito por la persona a unidades menores.
+ *
+ * Se valida **antes** de limpiar separadores: un signo (`-100`) o un decimal
+ * que la moneda no admite (`1,50` en COP) se rechazan en vez de convertirse en
+ * otro número. Formatos válidos se conservan: agrupación de miles (`45.000`,
+ * `1 200`, `1'200`) y, solo en monedas con decimales, `1,50`, `1.234,50` o
+ * `1,234.50`. Un separador seguido de tres dígitos siempre agrupa miles.
+ *
+ * Devuelve null para vacío, cero, negativos o texto no numérico.
+ */
+export function amountToMinor(raw: string, currency = 'COP'): string | null {
+  const text = raw.trim();
+  if (!text || !AMOUNT_ALLOWED.test(text)) return null;
+
+  const decimals = currencyDecimals(currency);
+  const compact = text.replace(/\s|\u00a0/g, '');
+  const lastSeparator = Math.max(compact.lastIndexOf('.'), compact.lastIndexOf(','));
+  let integerPart = compact;
+  let fractionPart = '';
+
+  if (lastSeparator > 0) {
+    const tail = compact.slice(lastSeparator + 1);
+    const head = compact.slice(0, lastSeparator);
+    // Decimal solo si la moneda lo admite y la cola trae 1 o 2 dígitos.
+    if (decimals > 0 && tail.length >= 1 && tail.length <= decimals) {
+      integerPart = head;
+      fractionPart = tail;
+    }
+  }
+
+  if (!AMOUNT_GROUPING.test(integerPart)) return null;
+
+  const digits = integerPart.replace(/\D/g, '');
+  if (!digits || digits.length > AMOUNT_MAX_INTEGER_DIGITS) return null;
+
+  const minor = BigInt(`${digits}${fractionPart.padEnd(2, '0')}`);
+  if (minor <= 0n) return null;
+  return minor.toString();
+}
+
+/** Monto en pesos colombianos (sin decimales) a unidades menores. */
+export function pesosToMinor(raw: string): string | null {
+  return amountToMinor(raw, 'COP');
+}
+
+/** Saldo en unidades menores a un monto editable de la moneda. */
+export function minorToPesosInput(minor: string, currency = 'COP'): string {
+  const value = bigintOrZero(minor);
+  if (currencyDecimals(currency) === 0) return (value / 100n).toString();
+  const major = value / 100n;
+  const cents = value % 100n;
+  if (cents === 0n) return major.toString();
+  return `${major},${cents.toString().padStart(2, '0')}`;
 }
 
 export type PaymentAmountError =
@@ -233,8 +314,9 @@ export type PaymentAmountError =
 export function paymentAmountError(
   raw: string,
   balanceMinor: string,
+  currency = 'COP',
 ): PaymentAmountError {
-  const minor = pesosToMinor(raw);
+  const minor = amountToMinor(raw, currency);
   if (!minor) return 'EMPTY';
   if (BigInt(minor) > bigintOrZero(balanceMinor)) return 'EXCEEDS_BALANCE';
   return null;
@@ -243,10 +325,12 @@ export function paymentAmountError(
 export function paymentAmountErrorMessage(
   error: PaymentAmountError,
   balanceMinor: string,
+  currency = 'COP',
 ): string | null {
   if (error === 'EMPTY') return 'Ingresa un monto mayor a cero.';
   if (error === 'EXCEEDS_BALANCE') {
-    return `El abono no puede superar el saldo pendiente (${minorToPesosInput(balanceMinor)} COP).`;
+    const code = (currency || 'COP').trim().toUpperCase() || 'COP';
+    return `El abono no puede superar el saldo pendiente (${minorToPesosInput(balanceMinor, currency)} ${code}).`;
   }
   return null;
 }

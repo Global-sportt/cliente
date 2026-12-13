@@ -1,53 +1,53 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Credit } from '../../api/credits';
+import { resetPaymentIntents } from '../../credits/creditPaymentIntent';
+import { ToastProvider } from '../ToastProvider';
+import { CustomerDetailPanel } from './CustomerDetailPanel';
 
-const api = vi.hoisted(() => ({ registerCreditPayment: vi.fn() }));
+const { registerCreditPayment } = vi.hoisted(() => ({ registerCreditPayment: vi.fn() }));
 
 vi.mock('../../api/credits', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/credits')>();
-  return { ...actual, registerCreditPayment: api.registerCreditPayment };
+  return { ...actual, registerCreditPayment };
 });
-
-import { CustomerDetailPanel } from './CustomerDetailPanel';
-import { ToastProvider } from '../ToastProvider';
 
 function credit(overrides: Partial<Credit> = {}): Credit {
   return {
-    id: 'credit-1',
+    id: 'cr-1',
     establishmentId: 'est-1',
-    customerId: 'customer-1',
+    customerId: 'cus-1',
     debtorNationalId: '1020304050',
     customerName: 'Ana Pérez',
     spaceId: 'space-1',
     spaceName: 'Cancha Norte',
-    bookingId: 'booking-1',
+    bookingId: 'bk-1',
     startsAt: '2026-12-05T15:00:00.000Z',
     endsAt: '2026-12-05T16:00:00.000Z',
-    totalMinor: '4500000',
-    paidMinor: '0',
-    balanceMinor: '4500000',
+    totalMinor: '9000000',
+    paidMinor: '3000000',
+    balanceMinor: '6000000',
     currency: 'COP',
     status: 'open',
-    createdAt: '2026-12-05T18:00:00.000Z',
+    createdAt: '2026-12-05T12:00:00.000Z',
     closedAt: null,
     payments: [],
     ...overrides,
   };
 }
 
-function renderPanel(initial: Credit = credit()) {
+function renderPanel(current: Credit = credit()) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const panel = (current: Credit) => (
+  const tree = (shown: Credit) => (
     <QueryClientProvider client={client}>
       <ToastProvider>
         <CustomerDetailPanel
           establishmentId="est-1"
-          credit={current}
+          credit={shown}
           timeZone="America/Bogota"
           profile={undefined}
           profileLoading={false}
@@ -59,110 +59,153 @@ function renderPanel(initial: Credit = credit()) {
       </ToastProvider>
     </QueryClientProvider>
   );
-  const utils = render(panel(initial));
+  const view = render(tree(current));
   return {
-    ...utils,
-    rerenderCredit: (next: Credit) => utils.rerender(panel(next)),
+    view,
+    showCredit: (next: Credit) => view.rerender(tree(next)),
   };
 }
 
+function amountInput(): HTMLInputElement {
+  return screen.getByLabelText('Monto (COP)') as HTMLInputElement;
+}
+
+function noteInput(): HTMLInputElement {
+  return screen.getByLabelText('Nota (opcional)') as HTMLInputElement;
+}
+
 function fillPayment(amount: string, note = '') {
-  fireEvent.change(screen.getByLabelText('Monto (COP)'), {
-    target: { value: amount },
-  });
+  fireEvent.change(amountInput(), { target: { value: amount } });
   if (note) {
-    fireEvent.change(screen.getByLabelText('Nota (opcional)'), {
-      target: { value: note },
-    });
+    fireEvent.change(noteInput(), { target: { value: note } });
   }
 }
 
-function submitPayment() {
+function submitPayment(amount?: string) {
+  if (amount) fillPayment(amount);
   fireEvent.click(screen.getByRole('button', { name: 'Registrar abono' }));
 }
 
-afterEach(cleanup);
-
-beforeEach(() => {
-  api.registerCreditPayment.mockReset();
+afterEach(() => {
+  cleanup();
+  registerCreditPayment.mockReset();
 });
 
-describe('CustomerDetailPanel · abonos', () => {
-  it('reintenta el mismo abono con la misma clave para no duplicar el cobro', async () => {
+beforeEach(resetPaymentIntents);
+
+describe('idempotencia del abono', () => {
+  it('repite la misma clave cuando hay timeout y el panel se desmonta', async () => {
+    registerCreditPayment.mockRejectedValueOnce(new Error('timeout'));
+    renderPanel(credit());
+    submitPayment('50000');
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(1));
+    const firstKey = registerCreditPayment.mock.calls[0][3];
+    expect(firstKey).toMatch(/^[0-9a-f-]{36}$/);
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some((node) => node.textContent?.includes('timeout'))).toBe(true);
+
+    cleanup();
+    // El panel vuelve a montarse: la intención pendiente no vive en el estado
+    // del componente, así que el reintento reusa la clave original.
+    registerCreditPayment.mockResolvedValueOnce(
+      credit({ paidMinor: '8000000', balanceMinor: '1000000' }),
+    );
+    renderPanel(credit());
+    submitPayment('50000');
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(2));
+    expect(registerCreditPayment.mock.calls[1][3]).toBe(firstKey);
+  });
+
+  it('no borra el formulario del crédito abierto cuando el éxito de otro llega tarde', async () => {
+    let resolveFirst: (value: Credit) => void = () => {};
+    registerCreditPayment.mockImplementationOnce(
+      () => new Promise<Credit>((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+
+    const panel = renderPanel(credit({ id: 'cr-1' }));
+    submitPayment('50000');
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(1));
+
+    panel.showCredit(credit({ id: 'cr-2', customerName: 'Otro cliente' }));
+    fireEvent.change(amountInput(), { target: { value: '70000' } });
+
+    await act(async () => {
+      resolveFirst(credit({ id: 'cr-1', status: 'closed', paidMinor: '9000000', balanceMinor: '0' }));
+    });
+
+    expect(amountInput().value).toBe('70000');
+    expect(registerCreditPayment.mock.calls[0][1]).toBe('cr-1');
+  });
+
+  it('reintenta el mismo abono con la misma clave y abre una nueva al confirmar', async () => {
     // El primer envío expira sin respuesta: la API pudo registrarlo.
-    api.registerCreditPayment.mockRejectedValueOnce(new Error('timeout'));
-    const updated = credit({ paidMinor: '3000000', balanceMinor: '1500000' });
-    api.registerCreditPayment.mockResolvedValue(updated);
+    registerCreditPayment.mockRejectedValueOnce(new Error('timeout'));
+    const updated = credit({ paidMinor: '4000000', balanceMinor: '5000000' });
+    registerCreditPayment.mockResolvedValue(updated);
 
     renderPanel();
-    fillPayment('30000');
-    submitPayment();
+    submitPayment('30000');
 
-    await waitFor(() => expect(api.registerCreditPayment).toHaveBeenCalledTimes(1));
-    const firstKey = api.registerCreditPayment.mock.calls[0]?.[3];
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(1));
+    const firstKey = registerCreditPayment.mock.calls[0][3];
     expect(typeof firstKey).toBe('string');
 
     // El jugador reintenta sin tocar el formulario: repite la misma intención,
     // así que la API reconoce el abono ya registrado en vez de duplicarlo.
     submitPayment();
 
-    await waitFor(() => expect(api.registerCreditPayment).toHaveBeenCalledTimes(2));
-    expect(api.registerCreditPayment.mock.calls[1]?.[3]).toBe(firstKey);
-    expect(api.registerCreditPayment.mock.calls[1]?.[1]).toBe('credit-1');
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(2));
+    expect(registerCreditPayment.mock.calls[1][3]).toBe(firstKey);
+    expect(registerCreditPayment.mock.calls[1][1]).toBe('cr-1');
 
     // Confirmado el abono, el siguiente es una intención nueva: otra clave.
-    fillPayment('30000');
-    submitPayment();
+    submitPayment('30000');
 
-    await waitFor(() => expect(api.registerCreditPayment).toHaveBeenCalledTimes(3));
-    expect(api.registerCreditPayment.mock.calls[2]?.[3]).not.toBe(firstKey);
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(3));
+    expect(registerCreditPayment.mock.calls[2][3]).not.toBe(firstKey);
   });
 
   it('una intención distinta (monto, método o nota) usa una clave nueva', async () => {
-    api.registerCreditPayment.mockRejectedValue(new Error('timeout'));
+    registerCreditPayment.mockRejectedValue(new Error('timeout'));
 
     renderPanel();
     fillPayment('30000');
     submitPayment();
-    await waitFor(() => expect(api.registerCreditPayment).toHaveBeenCalledTimes(1));
-    const firstKey = api.registerCreditPayment.mock.calls[0]?.[3];
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(1));
+    const firstKey = registerCreditPayment.mock.calls[0][3];
 
-    fireEvent.change(screen.getByLabelText('Nota (opcional)'), {
-      target: { value: 'transferencia' },
-    });
+    fireEvent.change(noteInput(), { target: { value: 'transferencia' } });
     submitPayment();
 
-    await waitFor(() => expect(api.registerCreditPayment).toHaveBeenCalledTimes(2));
-    expect(api.registerCreditPayment.mock.calls[1]?.[3]).not.toBe(firstKey);
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(2));
+    expect(registerCreditPayment.mock.calls[1][3]).not.toBe(firstKey);
   });
 
-  it('cambiar de crédito limpia el formulario y la clave pendiente', async () => {
-    api.registerCreditPayment.mockRejectedValue(new Error('timeout'));
+  it('cambiar de crédito limpia el formulario y no reutiliza la clave pendiente', async () => {
+    registerCreditPayment.mockRejectedValue(new Error('timeout'));
 
-    const { rerenderCredit } = renderPanel();
+    const panel = renderPanel();
     fillPayment('30000', 'nota del primer crédito');
     submitPayment();
-    await waitFor(() => expect(api.registerCreditPayment).toHaveBeenCalledTimes(1));
-    const firstKey = api.registerCreditPayment.mock.calls[0]?.[3];
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(1));
+    const firstKey = registerCreditPayment.mock.calls[0][3];
     expect((await screen.findAllByText('timeout')).length).toBeGreaterThan(0);
 
-    // Otro crédito es otra intención: ni el monto, ni la nota, ni el error, ni
-    // la clave pendiente pueden sobrevivir al cambio.
-    rerenderCredit(credit({ id: 'credit-2', spaceName: 'Cancha Sur' }));
+    // Otro crédito es otra intención: ni el monto, ni la nota, ni el error del
+    // anterior pueden sobrevivir al cambio (abonarían al crédito equivocado).
+    panel.showCredit(credit({ id: 'credit-2', spaceName: 'Cancha Sur' }));
 
-    expect(
-      (screen.getByLabelText('Monto (COP)') as HTMLInputElement).value,
-    ).toBe('');
-    expect(
-      (screen.getByLabelText('Nota (opcional)') as HTMLInputElement).value,
-    ).toBe('');
+    expect(amountInput().value).toBe('');
+    expect(noteInput().value).toBe('');
     expect(screen.queryAllByText('timeout')).toHaveLength(0);
 
     fillPayment('30000');
     submitPayment();
 
-    await waitFor(() => expect(api.registerCreditPayment).toHaveBeenCalledTimes(2));
-    expect(api.registerCreditPayment.mock.calls[1]?.[1]).toBe('credit-2');
-    expect(api.registerCreditPayment.mock.calls[1]?.[3]).not.toBe(firstKey);
+    await waitFor(() => expect(registerCreditPayment).toHaveBeenCalledTimes(2));
+    expect(registerCreditPayment.mock.calls[1][1]).toBe('credit-2');
+    expect(registerCreditPayment.mock.calls[1][3]).not.toBe(firstKey);
   });
 });

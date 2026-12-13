@@ -13,14 +13,17 @@ import { dateInTimeZone, formatSchedule } from '../../dashboard/venueTime';
 import {
   CREDIT_PAYMENT_METHOD_LABEL,
   CREDIT_STATUS_LABEL,
+  amountToMinor,
   creditBalanceMinor,
   isCreditSettled,
   minorToPesosInput,
-  newIdempotencyKey,
   paymentAmountError,
   paymentAmountErrorMessage,
-  pesosToMinor,
 } from '../../credits/creditModel';
+import {
+  forgetPaymentIntent,
+  paymentIntentKey,
+} from '../../credits/creditPaymentIntent';
 import { creditErrorMessage } from '../../credits/creditErrors';
 import { CustomerProfileCard } from './CustomerProfileCard';
 
@@ -41,9 +44,10 @@ interface CreditPaymentInput {
   note: string | null;
 }
 
-/** Firma de la intención de abono: distingue un reintento de un abono nuevo. */
-function paymentSignature(creditId: string, input: CreditPaymentInput): string {
-  return [creditId, input.amountMinor, input.method, input.note ?? ''].join('|');
+/** La mutación lleva la sede y la cuenta que originaron el cobro. */
+interface CreditPaymentVariables extends CreditPaymentInput {
+  establishmentId: string;
+  creditId: string;
 }
 
 /**
@@ -78,17 +82,15 @@ export function CustomerDetailPanel({
   const [method, setMethod] = useState<CreditPaymentMethod>('cash');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  /**
-   * Clave de idempotencia de la intención pendiente. Mientras el abono no se
-   * confirme, el reintento repite la misma clave para que la API devuelva el
-   * abono ya registrado en vez de crear un duplicado.
-   */
-  const pendingIntent = useRef<{ signature: string; key: string } | null>(null);
 
   const balanceMinor = creditBalanceMinor(credit);
   const settled = isCreditSettled({ balanceMinor });
-  const amountError = paymentAmountError(amount, balanceMinor);
-  const amountErrorMessage = paymentAmountErrorMessage(amountError, balanceMinor);
+  const amountError = paymentAmountError(amount, balanceMinor, credit.currency);
+  const amountErrorMessage = paymentAmountErrorMessage(
+    amountError,
+    balanceMinor,
+    credit.currency,
+  );
   const schedule = formatSchedule(credit.startsAt, credit.endsAt, timeZone);
   const payments = [...credit.payments].sort((left, right) =>
     right.createdAt.localeCompare(left.createdAt),
@@ -97,34 +99,71 @@ export function CustomerDetailPanel({
     ? dateInTimeZone(timeZone, new Date(credit.closedAt))
     : null;
 
-  const invalidateList = () =>
+  /**
+   * Crédito que el panel muestra ahora mismo. Las respuestas tardías se
+   * comparan contra este valor y no contra el cierre del render que inició la
+   * mutación (React Query invoca los callbacks con las opciones vigentes).
+   */
+  const currentTarget = useRef({ establishmentId, creditId: credit.id });
+  currentTarget.current = { establishmentId, creditId: credit.id };
+
+  /** ¿La respuesta pertenece al crédito abierto en este momento? */
+  function isCurrentCredit(variables: CreditPaymentVariables): boolean {
+    return (
+      variables.establishmentId === currentTarget.current.establishmentId &&
+      variables.creditId === currentTarget.current.creditId
+    );
+  }
+
+  /**
+   * ¿El formulario sigue representando la intención que se cobró? Solo en ese
+   * caso se limpian monto y nota: un éxito tardío del crédito anterior no
+   * puede borrar lo que la persona está escribiendo para otro.
+   */
+  function matchesCurrentIntent(variables: CreditPaymentVariables): boolean {
+    if (!isCurrentCredit(variables)) return false;
+    const minor = amountToMinor(amount, credit.currency);
+    return (
+      minor !== null &&
+      minor === variables.amountMinor &&
+      method === variables.method &&
+      (note.trim() || null) === variables.note
+    );
+  }
+
+  const invalidateList = (target: string) =>
     queryClient.invalidateQueries({
-      queryKey: creditKeys.listPrefix(establishmentId),
+      queryKey: creditKeys.listPrefix(target),
     });
 
   const payment = useMutation({
-    mutationFn: (input: CreditPaymentInput) => {
-      // La clave se ata a la intención (crédito, monto, método y nota): el
-      // reintento manual tras un timeout repite la misma clave y la API, que
-      // es idempotente, responde con el abono ya registrado.
-      const signature = paymentSignature(credit.id, input);
-      if (pendingIntent.current?.signature !== signature) {
-        pendingIntent.current = { signature, key: newIdempotencyKey() };
-      }
-      return registerCreditPayment(
-        establishmentId,
-        credit.id,
-        input,
-        pendingIntent.current.key,
+    mutationFn: (variables: CreditPaymentVariables) =>
+      // La clave se ata a la intención (sede, cuenta, monto, método y nota):
+      // un reintento tras un timeout repite la misma clave aunque el panel se
+      // haya desmontado o el crédito se reabra, y la API idempotente responde
+      // con el abono ya registrado en vez de crear un duplicado.
+      registerCreditPayment(
+        variables.establishmentId,
+        variables.creditId,
+        {
+          amountMinor: variables.amountMinor,
+          method: variables.method,
+          note: variables.note,
+        },
+        paymentIntentKey(variables.establishmentId, variables.creditId, variables),
+      ),
+    onSuccess: async (updated, variables) => {
+      // Cobro confirmado: esa intención ya no puede reutilizarse.
+      forgetPaymentIntent(variables.establishmentId, variables.creditId, variables);
+      queryClient.setQueryData(
+        creditKeys.detail(variables.establishmentId, variables.creditId),
+        updated,
       );
-    },
-    onSuccess: async (updated) => {
-      // Cobro confirmado: el próximo abono es una intención nueva.
-      pendingIntent.current = null;
-      queryClient.setQueryData(creditKeys.detail(establishmentId, credit.id), updated);
-      setAmount('');
-      setNote('');
-      setFormError(null);
+      if (matchesCurrentIntent(variables)) {
+        setAmount('');
+        setNote('');
+        setFormError(null);
+      }
       toast.success({
         title: updated.status === 'closed' ? 'Crédito cerrado' : 'Abono registrado',
         message:
@@ -132,29 +171,31 @@ export function CustomerDetailPanel({
             ? 'El abono saldó el saldo y el crédito quedó cerrado.'
             : `Saldo pendiente: ${formatMinor(updated.balanceMinor)}.`,
       });
-      await invalidateList();
+      await invalidateList(variables.establishmentId);
     },
-    onError: (error) => {
+    onError: (error, variables) => {
+      // El error de otro crédito no pisa el mensaje del que está abierto.
+      if (!isCurrentCredit(variables)) return;
       setFormError(creditErrorMessage(error));
     },
   });
 
-  // Otro crédito es otra intención: el monto, la nota y la clave pendiente del
-  // crédito anterior no pueden sobrevivir al cambio (abonarían al crédito
-  // equivocado o reutilizarían una clave ajena).
+  // Otro crédito es otra intención: el monto y la nota del crédito anterior no
+  // pueden sobrevivir al cambio (abonarían al crédito equivocado). La clave
+  // pendiente sí sobrevive en el almacén de intenciones, para que reabrir el
+  // crédito tras un timeout no pierda la que ya viajó a la API.
   useEffect(() => {
     setAmount('');
     setMethod('cash');
     setNote('');
     setFormError(null);
-    pendingIntent.current = null;
     payment.reset();
   }, [credit.id]);
 
   function submitPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canManage || payment.isPending) return;
-    const minor = pesosToMinor(amount);
+    const minor = amountToMinor(amount, credit.currency);
     if (!minor) {
       setFormError('Ingresa un monto mayor a cero.');
       return;
@@ -164,11 +205,17 @@ export function CustomerDetailPanel({
       return;
     }
     setFormError(null);
-    payment.mutate({ amountMinor: minor, method, note: note.trim() || null });
+    payment.mutate({
+      establishmentId,
+      creditId: credit.id,
+      amountMinor: minor,
+      method,
+      note: note.trim() || null,
+    });
   }
 
   function fillFullBalance() {
-    setAmount(minorToPesosInput(balanceMinor));
+    setAmount(minorToPesosInput(balanceMinor, credit.currency));
     setFormError(null);
   }
 
@@ -287,7 +334,7 @@ export function CustomerDetailPanel({
               <h3 id="credit-payment-title">Registrar abono</h3>
               <div className="credit-payment-fields">
                 <label className="filter-field">
-                  <span>Monto (COP)</span>
+                  <span>Monto ({credit.currency})</span>
                   <input
                     type="text"
                     inputMode="numeric"
