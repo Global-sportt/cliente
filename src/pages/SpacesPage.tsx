@@ -275,8 +275,8 @@ function SpaceForm({
   };
 
   return (
-    <form className="panel space-form" onSubmit={handleSubmit} noValidate>
-      <div className="panel-heading">
+    <form className="dash-card space-form" onSubmit={handleSubmit} noValidate>
+      <div className="dash-card-head">
         <h2>{space ? 'Editar cancha' : 'Nueva cancha'}</h2>
         <button
           className="button button-ghost button-compact"
@@ -659,17 +659,18 @@ export function SpacesPage() {
     <div className="app-shell">
       <AppHeader />
       <main className="app-main">
+        <section className="dash-page spaces-page">
         <nav className="breadcrumb" aria-label="Ruta de navegación">
           <Link to="/panel">Panel</Link>
           <span aria-hidden="true">/</span>
           <span>{venueName}</span>
         </nav>
 
-        <section className="app-hero">
+        <header className="dash-page-head spaces-head">
           <div>
             <p className="eyebrow">Espacios de la sede</p>
             <h1>{venueName}</h1>
-            <p className="app-hero-lede">
+            <p>
               Administra las canchas y consulta las franjas libres por fecha.
             </p>
           </div>
@@ -682,7 +683,7 @@ export function SpacesPage() {
               Nueva cancha
             </button>
           )}
-        </section>
+        </header>
 
         {establishment && establishment.status !== 'active' && (
           <div className="notice notice-warn" role="status">
@@ -741,8 +742,8 @@ export function SpacesPage() {
           />
         )}
 
-        <section className="panel" aria-labelledby="spaces-title">
-          <div className="panel-heading">
+        <section className="dash-card" aria-labelledby="spaces-title">
+          <div className="dash-card-head">
             <h2 id="spaces-title">Canchas</h2>
             <span className="pill pill-muted">{spaces.length}</span>
           </div>
@@ -786,11 +787,11 @@ export function SpacesPage() {
         </section>
 
         <section
-          className="panel availability-panel"
+          className="dash-card availability-panel"
           id="disponibilidad"
           aria-labelledby="availability-title"
         >
-          <div className="panel-heading">
+          <div className="dash-card-head">
             <h2 id="availability-title">Disponibilidad por fecha</h2>
             {establishment && (
               <span className="pill pill-muted">{establishment.timezone}</span>
@@ -862,6 +863,7 @@ export function SpacesPage() {
               ) : null}
             </>
           )}
+        </section>
         </section>
       </main>
 

@@ -8185,3 +8185,67 @@ a.odash-action:hover {
     grid-column: 2;
   }
 }
+
+/* ---------- Espacios (portal) ---------- */
+
+.spaces-head {
+  align-items: flex-start;
+}
+
+.spaces-head h1 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.spaces-page .dash-page-head > div {
+  min-width: 0;
+}
+
+.spaces-page .dash-card {
+  margin-bottom: 0;
+}
+
+.spaces-page .space-card {
+  border-color: #e3ecf6;
+  background: #f7fafd;
+}
+
+.spaces-page .space-card-heading h3 {
+  color: var(--blue-deep);
+}
+
+.spaces-page .space-facts dt {
+  color: #8aa0b8;
+}
+
+.spaces-page .space-form {
+  margin-bottom: 0;
+}
+
+@media (max-width: 900px) {
+  .spaces-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .spaces-head h1 {
+    font-size: 21px;
+  }
+
+  .spaces-page .space-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .spaces-page .space-facts {
+    grid-template-columns: 1fr;
+  }
+
+  .spaces-page .availability-controls {
+    grid-template-columns: 1fr;
+  }
+}
