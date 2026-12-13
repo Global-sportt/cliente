@@ -1774,7 +1774,7 @@ h3 {
   color: var(--muted);
 }
 
-.court-modal-card {
+.dash-modal-card.court-modal-card {
   width: min(100%, 760px);
   max-height: min(92vh, calc(100dvh - 40px));
   overflow-y: auto;
