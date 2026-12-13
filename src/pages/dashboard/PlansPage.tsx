@@ -85,6 +85,12 @@ export function PlansPage() {
   const effectivePlanId =
     subscription.data?.effectivePlanId ?? ownerPlan.plan?.id ?? null;
   const currentTier = planById(effectivePlanId)?.tier ?? null;
+  /**
+   * Solo hay estado de suscripción cuando la API lo devolvió: mientras carga o
+   * si falló, el estado es desconocido y no se ofrece ningún alta ni checkout
+   * (un cobro a ciegas puede duplicar la suscripción de la sede).
+   */
+  const subscriptionKnown = Boolean(establishmentId) && subscription.isSuccess;
 
   const refreshSubscription = () => {
     void queryClient.invalidateQueries({
@@ -396,9 +402,20 @@ export function PlansPage() {
               const availability = checkoutAvailability({
                 plan,
                 subscription: subscription.data,
+                subscriptionKnown,
               });
               if (availability.reason === 'current') {
                 return <p className="plan-action-note">Es tu plan actual.</p>;
+              }
+
+              // Sin estado de la suscripción no se cotiza ni se cobra: el
+              // portal no sabe si la sede ya tiene un plan activo.
+              if (availability.reason === 'unknown') {
+                return (
+                  <p className="plan-action-note">
+                    Verificando tu suscripción… No ofrecemos un cobro hasta conocer tu estado actual.
+                  </p>
+                );
               }
 
               // Con una suscripción activa, un plan de otro nivel se cambia:

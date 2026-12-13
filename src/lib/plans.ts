@@ -283,6 +283,7 @@ export type CheckoutUnavailableReason =
   | 'free'
   | 'current'
   | 'missing'
+  | 'unknown'
   | 'tier';
 
 export interface CheckoutAvailability {
@@ -293,16 +294,22 @@ export interface CheckoutAvailability {
 /**
  * Solo se ofrece cobrar un plan de pago que publique precio y que no sea el
  * plan contratado: el portal nunca simula un cobro ni inventa un importe.
+ *
+ * Con la suscripción sin leer (`subscriptionKnown: false`) no se ofrece nada:
+ * no se puede saber si la sede ya la tiene y el alta duplicaría el cobro. El
+ * estado queda "desconocido", nunca "libre".
  */
 export function checkoutAvailability(input: {
   plan: PlanOffer | null | undefined;
   subscription: VenueSubscription | null | undefined;
+  subscriptionKnown?: boolean;
 }): CheckoutAvailability {
-  const { plan, subscription } = input;
+  const { plan, subscription, subscriptionKnown = true } = input;
   if (!plan) return { available: false, reason: 'missing' };
   if (!plan.prices || planPeriodicities(plan).length === 0) {
     return { available: false, reason: 'free' };
   }
+  if (!subscriptionKnown) return { available: false, reason: 'unknown' };
   if (subscription?.planId === plan.id && subscription.status !== 'expired') {
     return { available: false, reason: 'current' };
   }

@@ -267,6 +267,25 @@ describe('contratación y cambios de plan', () => {
     ).toBe('current');
   });
 
+  it('no ofrece alta mientras el estado de la suscripción es desconocido', () => {
+    // Sin la suscripción leída no se sabe si la sede ya la tiene: el estado es
+    // desconocido, nunca "libre", porque un alta a ciegas duplicaría el cobro.
+    expect(
+      checkoutAvailability({
+        plan: paidPlan(),
+        subscription: null,
+        subscriptionKnown: false,
+      }),
+    ).toEqual({ available: false, reason: 'unknown' });
+    expect(
+      checkoutAvailability({
+        plan: paidPlan(),
+        subscription: subscription(),
+        subscriptionKnown: false,
+      }).reason,
+    ).toBe('unknown');
+  });
+
   it('no ofrece checkout de un plan sin precio publicado', () => {
     expect(
       checkoutAvailability({

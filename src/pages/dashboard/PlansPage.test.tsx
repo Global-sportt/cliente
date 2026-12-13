@@ -265,6 +265,17 @@ describe('PlansPage', () => {
     expect(screen.getAllByText('Básico').length).toBeGreaterThan(0);
   });
 
+  it('no ofrece alta ni checkout mientras no conoce el estado de la suscripción', async () => {
+    api.fetchVenueSubscription.mockRejectedValue(
+      new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
+    );
+    renderPage();
+
+    expect((await screen.findAllByText(/Verificando tu suscripción/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Contratar/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Ascender de plan/ })).toBeNull();
+  });
+
   it('abre el checkout de un plan de pago desde el comparador', async () => {
     api.fetchVenueSubscription.mockResolvedValue({ ...subscription, status: 'none', planId: 'free', effectivePlanId: 'free', effectivePlanName: 'Gratuito' });
     api.startSubscription.mockResolvedValue(checkoutSession);
