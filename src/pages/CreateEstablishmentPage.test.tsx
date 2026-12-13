@@ -447,6 +447,51 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
     expect(screen.queryByLabelText(/^Contraseña/)).toBeNull();
   });
 
+  it('conserva el borrador tras iniciar sesión y no registra nada antes del envío final', async () => {
+    // El cliente llenó la sede, se le pidió iniciar sesión y volvió con sesión.
+    saveEstablishmentDraft({ ...draft, name: 'Sede Borrador', slug: 'sede-borrador' });
+    transport.setHandler((request) =>
+      request.url === '/portal/establishments'
+        ? {
+            status: 201,
+            data: {
+              id: 'est-draft',
+              name: 'Sede Borrador',
+              slug: 'sede-borrador',
+              defaultSpace: CREATED.establishment.defaultSpace,
+            },
+          }
+        : { status: 500 },
+    );
+
+    renderWizard();
+
+    // El borrador sobrevive al login y precarga el formulario.
+    const nameInput = screen.getByLabelText(
+      /Nombre del establecimiento/,
+    ) as HTMLInputElement;
+    expect(nameInput.value).toBe('Sede Borrador');
+    // Resumen de roles de la cuenta antes de enviar nada.
+    expect(screen.getByText('Propietario')).toBeTruthy();
+    expect(screen.getByText('Jugador')).toBeTruthy();
+    // Nada se ha registrado todavía y el borrador sigue guardado.
+    expect(transport.requests.filter((request) => request.method === 'post')).toHaveLength(
+      0,
+    );
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+
+    // Sólo el envío final crea la sede, y una sola vez.
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    expect(await screen.findByText('panel general')).toBeTruthy();
+
+    const posts = transport.requests.filter(
+      (request) => request.url === '/portal/establishments' && request.method === 'post',
+    );
+    expect(posts).toHaveLength(1);
+    expect(portalPosts()).toHaveLength(0);
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
+  });
+
   it('crea la sede con POST /portal/establishments y vuelve al panel', async () => {
     transport.setHandler((request) => {
       if (request.url === '/portal/establishments') {

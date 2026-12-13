@@ -5,6 +5,8 @@ import {
   fetchCreditsExport,
   fetchCustomerProfile,
   mapApiCredit,
+  mapApiCreditPage,
+  mapApiCustomer,
   registerCreditPayment,
 } from './credits';
 import type { ApiCreditDto } from './credits';
@@ -214,6 +216,31 @@ describe('créditos API', () => {
     });
   });
 
+  it('lee la fecha de nacimiento cuando el contrato la incluye', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: [
+        {
+          id: 'cus-1',
+          displayName: 'Ana Pérez',
+          email: 'ana@example.test',
+          phone: null,
+          nationalId: '1012345678',
+          birthDate: '1990-05-20T00:00:00.000Z',
+          avatarUrl: null,
+          bookingsCount: 1,
+          lastBookingAt: '2026-12-05T12:00:00.000Z',
+        },
+      ],
+    }));
+
+    const profile = await fetchCustomerProfile('est-1', 'cus-1');
+
+    // La fecha viaja como instante: la ficha sólo usa el día calendario.
+    expect(profile.birthDate).toBe('1990-05-20');
+    expect(profile.nationalId).toBe('1012345678');
+  });
+
   it('responde 404 si el deudor no aparece en el listado de la sede', async () => {
     transport.setHandler(() => ({ status: 200, data: [] }));
 
@@ -234,4 +261,164 @@ describe('créditos API', () => {
       code: 'PERMISSION_DENIED',
     });
   });
+
+  it('envía cursor, estado, cédula y rango con los nombres del contrato', async () => {
+    transport.setHandler(() => ({ status: 200, data: { items: [] } }));
+
+    await fetchCredits('est-1', {
+      limit: 25,
+      cursor: 'cur-2',
+      status: 'closed',
+      nationalId: '1020304050',
+      createdFrom: '2026-12-01',
+      createdTo: '2026-12-31',
+    });
+    expect(transport.requests.at(-1)!.params).toEqual({
+      limit: 25,
+      cursor: 'cur-2',
+      status: 'paid',
+      nationalId: '1020304050',
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
+
+    await fetchCredits('est-1', { status: 'open' });
+    expect(transport.requests.at(-1)!.params).toEqual({
+      limit: 50,
+      status: 'open',
+    });
+  });
+
+  it('tolera un listado que no es un arreglo al armar la ficha', async () => {
+    transport.setHandler(() => ({ status: 200, data: { items: [] } }));
+
+    await expect(fetchCustomerProfile('est-1', 'cus-1')).rejects.toMatchObject({
+      status: 404,
+      code: 'CUSTOMER_NOT_FOUND',
+    });
+  });
 });
+
+describe('créditos · mapeo tolerante', () => {
+  it('rellena los valores por defecto de un crédito sin anidar', () => {
+    const mapped = mapApiCredit({
+      id: 'cr-2',
+      establishmentId: 'est-1',
+      customerId: 'cus-2',
+      debtorNationalId: '990111',
+      customerName: null,
+      spaceId: 'sp-2',
+      spaceName: 'Cancha 2',
+      startsAt: '2026-11-01T10:00:00.000Z',
+      endsAt: '2026-11-01T11:00:00.000Z',
+      totalMinor: 5000000,
+      currency: 'COP',
+      status: 'open',
+      createdAt: '2026-11-01T09:00:00.000Z',
+    } as unknown as ApiCreditDto);
+
+    expect(mapped).toMatchObject({
+      customerId: 'cus-2',
+      debtorNationalId: '990111',
+      spaceName: 'Cancha 2',
+      bookingId: null,
+      // Sin `paidMinor` ni `balanceMinor` se derivan del total y los abonos.
+      totalMinor: '5000000',
+      paidMinor: '0',
+      balanceMinor: '5000000',
+      status: 'open',
+      closedAt: null,
+      payments: [],
+    });
+  });
+
+  it('traduce valores monetarios inválidos a cero en lugar de fallar', () => {
+    const mapped = mapApiCredit({
+      id: 'cr-3',
+      establishmentId: 'est-1',
+      debtor: {},
+      space: {},
+      startsAt: '2026-11-01T10:00:00.000Z',
+      endsAt: '2026-11-01T11:00:00.000Z',
+      totalMinor: 'no-es-numero',
+      paidMinor: 'tampoco',
+      balanceMinor: '-1',
+      currency: 'COP',
+      status: 'paid',
+      createdAt: '2026-11-01T09:00:00.000Z',
+      payments: [
+        {
+          id: 'pay-x',
+          amountMinor: 'abc',
+          // Sin método ni fechas: se asume efectivo y la fecha del listado.
+          note: null,
+        },
+      ],
+    } as unknown as ApiCreditDto);
+
+    expect(mapped.totalMinor).toBe('0');
+    expect(mapped.paidMinor).toBe('0');
+    // Un saldo negativo se publica como cero.
+    expect(mapped.balanceMinor).toBe('0');
+    expect(mapped.customerId).toBe('');
+    expect(mapped.spaceName).toBe('Cancha');
+    expect(mapped.status).toBe('closed');
+    expect(mapped.payments[0]).toMatchObject({
+      amountMinor: '0',
+      method: 'cash',
+      note: null,
+      createdByUserId: '',
+      settlesBalance: false,
+    });
+    expect(Number.isNaN(Date.parse(mapped.payments[0].createdAt))).toBe(false);
+  });
+
+  it('deriva settlesBalance sólo del abono que alcanza el total', () => {
+    const mapped = mapApiCredit({
+      ...apiCredit,
+      paidMinor: undefined,
+      balanceMinor: undefined,
+      payments: [
+        // Sin `paidAt` ni `createdAt`: el orden cae en el acumulado.
+        { id: 'p-2', amountMinor: '4000000', method: 'transfer', paidAt: undefined } as never,
+        { id: 'p-1', amountMinor: '5000000', method: 'cash', createdAt: undefined } as never,
+      ],
+    } as ApiCreditDto);
+
+    expect(mapped.paidMinor).toBe('9000000');
+    // Sin fechas útiles el orden es el del listado: el último abono cierra.
+    expect(mapped.payments.map((payment) => [payment.id, payment.settlesBalance])).toEqual([
+      ['p-2', false],
+      ['p-1', true],
+    ]);
+  });
+
+  it('arma la página con cursor, hasMore y resumen', () => {
+    const page = mapApiCreditPage({
+      items: [apiCredit],
+      nextCursor: 'cur-9',
+    } as never);
+
+    expect(page.nextCursor).toBe('cur-9');
+    expect(page.hasMore).toBe(true);
+    expect(page.summary).toMatchObject({ count: 1, closedCount: 1, openCount: 0 });
+
+    const empty = mapApiCreditPage({ items: [], hasMore: false } as never);
+    expect(empty.nextCursor).toBeNull();
+    expect(empty.hasMore).toBe(false);
+    expect(empty.summary).toMatchObject({ count: 0, totalMinor: '0' });
+  });
+
+  it('acepta las variantes de nombre del cliente de la ficha', () => {
+    expect(
+      mapApiCustomer({ userId: 'cus-9', name: 'Luis' } as never, 'fallback'),
+    ).toMatchObject({ id: 'cus-9', displayName: 'Luis', email: '', photoUrl: null, birthDate: null });
+
+    expect(mapApiCustomer({ name: null } as never, 'fallback')).toMatchObject({
+      id: 'fallback',
+      displayName: null,
+      nationalId: null,
+    });
+  });
+});
+
