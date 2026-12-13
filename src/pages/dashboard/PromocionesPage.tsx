@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { ContentDialog } from '../../components/dashboard/content/ContentDialog';
@@ -39,6 +40,7 @@ import {
 } from '../../mocks/ownerContent';
 import {
   createPromotion,
+  setPromoCodePromotion,
   setPromotionStatus,
   updatePromotion,
 } from '../../mocks/ownerContentStore';
@@ -53,6 +55,7 @@ function emptyDraft(): PromotionDraft {
     imageUrl: null,
     startsAt: todayKey(),
     endsAt: shiftDay(todayKey(), 7),
+    codeId: '',
   };
 }
 
@@ -102,6 +105,12 @@ export function PromocionesPage() {
     matchesFilter(contentState(item.status, item.endsAt, today), filter),
   );
 
+  // Solo códigos libres o ya asociados a esta promoción: mover el código de
+  // otra promoción cambiaría su descuento sin que su dueño lo espere.
+  const availableCodes = content.codes.filter(
+    (code) => !code.promotionId || code.promotionId === editingId,
+  );
+
   const startEdit = (item: Promotion) => {
     setEditingId(item.id);
     setErrors({});
@@ -112,6 +121,8 @@ export function PromocionesPage() {
       imageUrl: item.imageUrl,
       startsAt: item.startsAt,
       endsAt: item.endsAt,
+      codeId:
+        content.codes.find((code) => code.promotionId === item.id)?.id ?? '',
     });
     document
       .getElementById('promo-form')
@@ -133,6 +144,19 @@ export function PromocionesPage() {
     if (Object.keys(nextErrors).length > 0) return;
 
     const category = draft.category as PromotionCategory;
+    // El código es opcional: la promoción se guarda igual y puede asociarse
+    // después desde Códigos. Al elegir uno, se libera el que tuviera antes.
+    const syncCode = (promotionId: string) => {
+      for (const code of content.codes) {
+        if (code.promotionId === promotionId && code.id !== draft.codeId) {
+          setPromoCodePromotion(data.establishmentId, code.id, null);
+        }
+      }
+      if (draft.codeId) {
+        setPromoCodePromotion(data.establishmentId, draft.codeId, promotionId);
+      }
+    };
+
     if (editingId) {
       updatePromotion(editingId, {
         title: draft.title.trim(),
@@ -142,12 +166,13 @@ export function PromocionesPage() {
         startsAt: draft.startsAt,
         endsAt: draft.endsAt,
       });
+      syncCode(editingId);
       toast.success({
         title: 'Promoción actualizada',
         message: 'Los cambios se verán cuando la API exista; por ahora es local.',
       });
     } else {
-      createPromotion({
+      const created = createPromotion({
         establishmentId: data.establishmentId,
         title: draft.title.trim(),
         category,
@@ -156,6 +181,7 @@ export function PromocionesPage() {
         startsAt: draft.startsAt,
         endsAt: draft.endsAt,
       });
+      syncCode(created.id);
       toast.success({
         title: 'Promoción publicada',
         message: `Visible para jugadores de ${MOCK_CITY} (demo local).`,
@@ -346,6 +372,31 @@ export function PromocionesPage() {
                 </ContentField>
               </div>
 
+              <ContentField
+                id="promo-code"
+                label="Código de descuento (opcional)"
+              >
+                <select
+                  id="promo-code"
+                  value={draft.codeId}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, codeId: event.target.value }))
+                  }
+                >
+                  <option value="">Sin código</option>
+                  {availableCodes.map((code) => (
+                    <option key={code.id} value={code.id}>
+                      {code.code} · {code.discountValue}
+                      {code.discountType === 'percent' ? '%' : ' (COP)'}
+                    </option>
+                  ))}
+                </select>
+                <span className="field-hint">
+                  Puedes guardar sin código y asociarlo después desde{' '}
+                  <Link to="/panel/codigos">Códigos</Link>.
+                </span>
+              </ContentField>
+
               <div className="content-actions">
                 <button type="button" className="button button-ghost" onClick={reset}>
                   Limpiar
@@ -377,6 +428,7 @@ export function PromocionesPage() {
                       <th scope="col">Imagen</th>
                       <th scope="col">Título</th>
                       <th scope="col">Categoría</th>
+                      <th scope="col">Código</th>
                       <th scope="col">Estado</th>
                       <th scope="col">Vigencia</th>
                       <th scope="col">
@@ -397,6 +449,10 @@ export function PromocionesPage() {
                           </td>
                           <td>
                             <CategoryChip label={item.category} />
+                          </td>
+                          <td>
+                            {content.codes.find((code) => code.promotionId === item.id)
+                              ?.code ?? 'Sin código'}
                           </td>
                           <td>
                             <StatusPill

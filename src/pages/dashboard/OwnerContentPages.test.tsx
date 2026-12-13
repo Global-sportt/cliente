@@ -23,7 +23,11 @@ vi.mock('../../dashboard/useVenueContext', () => ({
   }),
 }));
 import { installTransport } from '../../api/testTransport';
-import { listPromoCodes, resetOwnerContent } from '../../mocks/ownerContentStore';
+import {
+  listPromoCodes,
+  listPromotions,
+  resetOwnerContent,
+} from '../../mocks/ownerContentStore';
 
 let transport: ReturnType<typeof installTransport>;
 import { CodigosPage } from './CodigosPage';
@@ -162,6 +166,57 @@ describe('pantallas de contenido del dueño', () => {
 
     expect(await screen.findByText('20% de descuento en canchas')).toBeTruthy();
     expect(screen.getByText('Combo Deportivo')).toBeTruthy();
+  });
+
+  it('asocia un código opcional a la promoción y permite guardar sin código', async () => {
+    renderWithRouter(<PromocionesPage />);
+    await screen.findByText('20% de descuento en canchas');
+
+    fireEvent.change(screen.getByLabelText(/^Título/), {
+      target: { value: 'Martes de pádel' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Categoría/), {
+      target: { value: 'Descuentos' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Fecha de inicio/), {
+      target: { value: '2026-12-05' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Fecha de fin/), {
+      target: { value: '2026-12-20' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Código de descuento \(opcional\)/), {
+      target: { value: 'est-1:code:2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar promoción' }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    const created = listPromotions('est-1').find(
+      (item) => item.title === 'Martes de pádel',
+    );
+    expect(created).toBeTruthy();
+    expect(
+      listPromoCodes('est-1').find((code) => code.id === 'est-1:code:2')?.promotionId,
+    ).toBe(created?.id);
+
+    // El código es opcional: la promoción se guarda igual sin elegir uno.
+    fireEvent.change(screen.getByLabelText(/^Título/), {
+      target: { value: 'Jueves sin código' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Categoría/), {
+      target: { value: 'Descuentos' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Fecha de inicio/), {
+      target: { value: '2026-12-05' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Fecha de fin/), {
+      target: { value: '2026-12-21' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar promoción' }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect(
+      listPromotions('est-1').some((item) => item.title === 'Jueves sin código'),
+    ).toBe(true);
   });
 
   it('códigos pinta la siembra, genera y exige la promoción', async () => {
