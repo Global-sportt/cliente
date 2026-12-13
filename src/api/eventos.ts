@@ -1,0 +1,639 @@
+import { ApiError, request } from './client';
+
+/**
+ * Contratos del bloque de eventos deportivos (ADR-007 de la API).
+ *
+ * Los importes viajan como string en la unidad mínima cobrable de la moneda
+ * (COP en pesos enteros) y el servidor los calcula. Las rutas de administración
+ * cuelgan de `/establishments/:establishmentId/eventos`; las del jugador, de
+ * `/eventos` y `/me/eventos`, sin sede en la ruta.
+ */
+
+export type CompetitionStatus =
+  | 'draft'
+  | 'published'
+  | 'in_progress'
+  | 'finished'
+  | 'cancelled';
+
+export type CompetitionModality = 'teams' | 'individual';
+export type CompetitionVisibility = 'public' | 'private';
+export type RegistrationStatus =
+  | 'pending_payment'
+  | 'confirmed'
+  | 'rejected'
+  | 'cancelled';
+export type MatchStatus = 'scheduled' | 'played' | 'cancelled';
+export type TeamVisibility = 'public' | 'private';
+export type JoinRequestStatus = 'pending' | 'approved' | 'rejected';
+
+/** Métodos de pago manual que acepta la sede; `card` se rechaza (usa DaviPay). */
+export type ManualPaymentMethod = 'cash' | 'transfer';
+
+export interface Sport {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface CompetitionVenue {
+  establishmentId: string;
+  name: string;
+  slug: string;
+  isPrimary: boolean;
+}
+
+export interface Competition {
+  id: string;
+  establishmentId: string;
+  sport: Sport;
+  name: string;
+  modality: CompetitionModality;
+  status: CompetitionStatus;
+  /** La API de eventos aún no publica visibilidad en todas las ramas. */
+  visibility?: CompetitionVisibility;
+  venues?: CompetitionVenue[];
+  registrationFeeMinor: string;
+  currency: string;
+  tiebreakCriteria: string[];
+  matchDurationMinutes: number | null;
+  phases: string[];
+  prize: string | null;
+  rules: string | null;
+  registrationClosesAt: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  myRegistrationStatus?: RegistrationStatus | null;
+  myTeamId?: string | null;
+}
+
+export interface CompetitionSummary extends Competition {
+  teamsCount: number;
+  registrationsCount: number;
+  matchesCount: number;
+}
+
+export interface CompetitionInput {
+  name: string;
+  sportId: string;
+  modality: CompetitionModality;
+  status?: CompetitionStatus;
+  visibility?: CompetitionVisibility;
+  venueEstablishmentIds?: string[];
+  registrationFeeMinor?: number;
+  currency?: string;
+  tiebreakCriteria?: string[];
+  matchDurationMinutes?: number;
+  phases?: string[];
+  prize?: string;
+  rules?: string;
+  registrationClosesAt?: string;
+  startsAt?: string;
+  endsAt?: string;
+}
+
+export type CompetitionPatch = Partial<CompetitionInput>;
+
+export interface MatchResult {
+  id: string;
+  homeScore: number;
+  awayScore: number;
+  homeSets: number | null;
+  awaySets: number | null;
+  homeGames: number | null;
+  awayGames: number | null;
+  homeYellowCards: number;
+  homeRedCards: number;
+  awayYellowCards: number;
+  awayRedCards: number;
+  registeredAt: string;
+}
+
+export interface Match {
+  id: string;
+  competitionId: string;
+  groupId: string | null;
+  homeRegistrationId: string;
+  awayRegistrationId: string;
+  status: MatchStatus;
+  scheduledAt: string | null;
+  result: MatchResult | null;
+}
+
+export interface CreateMatchInput {
+  homeRegistrationId: string;
+  awayRegistrationId: string;
+  groupId?: string;
+  scheduledAt?: string;
+}
+
+export interface RegisterResultInput {
+  homeScore: number;
+  awayScore: number;
+  homeGames?: number;
+  awayGames?: number;
+  homeYellowCards?: number;
+  homeRedCards?: number;
+  awayYellowCards?: number;
+  awayRedCards?: number;
+}
+
+export interface StandingRow {
+  position: number;
+  registrationId: string;
+  teamId: string | null;
+  userId: string | null;
+  competitorName: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  points: number | null;
+  goalsFor: number | null;
+  goalsAgainst: number | null;
+  goalDifference: number | null;
+  yellowCards: number | null;
+  redCards: number | null;
+  setsFor: number | null;
+  setsAgainst: number | null;
+  setDifference: number | null;
+  gamesFor: number | null;
+  gamesAgainst: number | null;
+  gameDifference: number | null;
+}
+
+export interface Standings {
+  competitionId: string;
+  sportCode: string;
+  sportName: string;
+  modality: CompetitionModality;
+  groupId: string | null;
+  phase: string | null;
+  generatedAt: string;
+  rows: StandingRow[];
+}
+
+export interface Registration {
+  id: string;
+  competitionId: string;
+  teamId: string | null;
+  userId: string | null;
+  status: RegistrationStatus;
+  paymentMethod: 'cash' | 'transfer' | 'card' | null;
+  amountMinor: string;
+  currency: string;
+  paidAt: string | null;
+  groupId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RegistrationWithCompetitor extends Registration {
+  teamName: string | null;
+  playerName: string | null;
+}
+
+export interface MyRegistration extends Registration {
+  competitionName: string;
+  sportCode: string;
+  teamName: string | null;
+}
+
+export interface RegistrationPaymentResult {
+  registrationId: string;
+  status: RegistrationStatus;
+  paymentMethod: 'cash' | 'transfer';
+  paidAt: string;
+  amountMinor: string;
+}
+
+export interface CardPaymentResult {
+  paymentId: string;
+  reference: string;
+  status: string;
+  amountMinor: string;
+  currency: string;
+  checkout: {
+    sessionId: string;
+    url?: string;
+    [key: string]: unknown;
+  };
+}
+
+export interface Team {
+  id: string;
+  competitionId: string;
+  name: string;
+  visibility: TeamVisibility;
+  leaderId: string;
+  groupId: string | null;
+  memberCount: number;
+  createdAt: string;
+}
+
+export interface TeamRegistration {
+  team: Team;
+  registration: {
+    id: string;
+    competitionId: string;
+    teamId: string | null;
+    status: RegistrationStatus;
+    amountMinor: string;
+    currency: string;
+    paidAt: string | null;
+  };
+}
+
+export interface JoinTeamResult {
+  teamId: string;
+  status: 'joined' | 'requested';
+  requestId: string | null;
+}
+
+export interface JoinRequest {
+  id: string;
+  teamId: string;
+  userId: string;
+  status: JoinRequestStatus;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+/**
+ * Bloque del calendario de partidos: ocupa una cancha con una reserva real, así
+ * que la API no admite dos bloques solapados en el mismo espacio.
+ */
+export interface ScheduleBlock {
+  id: string;
+  competitionId: string;
+  match: {
+    id: string;
+    status: MatchStatus;
+    homeName: string;
+    awayName: string;
+  };
+  establishment: { id: string; name: string; slug: string };
+  space: { id: string; name: string };
+  startsAt: string;
+  endsAt: string;
+  bookingId: string;
+  durationMinutes: number;
+}
+
+/** Detalle que la API adjunta en `details` del 409 `SCHEDULE_CONFLICT`. */
+export interface ScheduleConflict {
+  spaceId: string;
+  startsAt: string;
+  endsAt: string;
+  occupiedBy: 'booking' | 'match';
+  occupyingBookingId: string | null;
+  occupyingMatchId: string | null;
+  occupyingStartsAt: string | null;
+  occupyingEndsAt: string | null;
+  occupyingPublicCode: string | null;
+}
+
+export interface ScheduleBlockInput {
+  establishmentId: string;
+  spaceId: string;
+  startsAt: string;
+  endsAt: string;
+}
+
+export interface SchedulePatch {
+  spaceId?: string;
+  startsAt?: string;
+  endsAt?: string;
+}
+
+export interface ListCalendarQuery {
+  from?: string;
+  to?: string;
+  spaceId?: string;
+}
+
+export const eventosKeys = {
+  sports: (establishmentId: string) =>
+    ['eventos', establishmentId, 'deportes'] as const,
+  competitions: (establishmentId: string) =>
+    ['eventos', establishmentId, 'competencias'] as const,
+  competition: (establishmentId: string, competitionId: string) =>
+    ['eventos', establishmentId, 'competencias', competitionId] as const,
+  registrations: (establishmentId: string, competitionId: string) =>
+    [
+      'eventos',
+      establishmentId,
+      'competencias',
+      competitionId,
+      'inscripciones',
+    ] as const,
+  matches: (establishmentId: string, competitionId: string) =>
+    ['eventos', establishmentId, 'competencias', competitionId, 'partidos'] as const,
+  standings: (establishmentId: string, competitionId: string) =>
+    ['eventos', establishmentId, 'competencias', competitionId, 'tabla'] as const,
+  teams: (establishmentId: string, competitionId: string) =>
+    ['eventos', establishmentId, 'competencias', competitionId, 'equipos'] as const,
+  calendar: (establishmentId: string, competitionId: string) =>
+    [
+      'eventos',
+      establishmentId,
+      'competencias',
+      competitionId,
+      'calendario',
+    ] as const,
+  playerCompetitions: (establishmentId: string, sportCode?: string) =>
+    ['eventos', 'jugador', establishmentId, sportCode ?? null] as const,
+};
+
+function tenant(establishmentId: string): string {
+  return `/establishments/${encodeURIComponent(establishmentId)}/eventos`;
+}
+
+function competitionPath(
+  establishmentId: string,
+  competitionId: string,
+  suffix = '',
+): string {
+  return `${tenant(establishmentId)}/competencias/${encodeURIComponent(competitionId)}${suffix}`;
+}
+
+export function fetchSports(establishmentId: string): Promise<Sport[]> {
+  return request<Sport[]>(`${tenant(establishmentId)}/deportes`);
+}
+
+export function fetchCompetitions(
+  establishmentId: string,
+  query: { status?: CompetitionStatus; sportCode?: string } = {},
+): Promise<Competition[]> {
+  return request<Competition[]>(`${tenant(establishmentId)}/competencias`, {
+    params: query,
+  });
+}
+
+export function fetchCompetition(
+  establishmentId: string,
+  competitionId: string,
+): Promise<CompetitionSummary> {
+  return request<CompetitionSummary>(competitionPath(establishmentId, competitionId));
+}
+
+export function createCompetition(
+  establishmentId: string,
+  input: CompetitionInput,
+): Promise<Competition> {
+  return request<Competition>(`${tenant(establishmentId)}/competencias`, {
+    method: 'POST',
+    data: input,
+  });
+}
+
+export function updateCompetition(
+  establishmentId: string,
+  competitionId: string,
+  patch: CompetitionPatch,
+): Promise<Competition> {
+  return request<Competition>(competitionPath(establishmentId, competitionId), {
+    method: 'PATCH',
+    data: patch,
+  });
+}
+
+export function fetchRegistrations(
+  establishmentId: string,
+  competitionId: string,
+  query: { status?: RegistrationStatus; limit?: number } = {},
+): Promise<RegistrationWithCompetitor[]> {
+  return request<RegistrationWithCompetitor[]>(
+    competitionPath(establishmentId, competitionId, '/inscripciones'),
+    { params: query },
+  );
+}
+
+export function updateRegistrationStatus(
+  establishmentId: string,
+  competitionId: string,
+  registrationId: string,
+  status: RegistrationStatus,
+): Promise<Registration> {
+  return request<Registration>(
+    competitionPath(
+      establishmentId,
+      competitionId,
+      `/inscripciones/${encodeURIComponent(registrationId)}/estado`,
+    ),
+    { method: 'PATCH', data: { status } },
+  );
+}
+
+export function payRegistration(
+  establishmentId: string,
+  competitionId: string,
+  registrationId: string,
+  method: ManualPaymentMethod,
+): Promise<RegistrationPaymentResult> {
+  return request<RegistrationPaymentResult>(
+    competitionPath(
+      establishmentId,
+      competitionId,
+      `/inscripciones/${encodeURIComponent(registrationId)}/pago`,
+    ),
+    { method: 'POST', data: { method } },
+  );
+}
+
+export function fetchMatches(
+  establishmentId: string,
+  competitionId: string,
+  query: { groupId?: string; status?: MatchStatus } = {},
+): Promise<Match[]> {
+  return request<Match[]>(competitionPath(establishmentId, competitionId, '/partidos'), {
+    params: query,
+  });
+}
+
+export function createMatch(
+  establishmentId: string,
+  competitionId: string,
+  input: CreateMatchInput,
+): Promise<Match> {
+  return request<Match>(competitionPath(establishmentId, competitionId, '/partidos'), {
+    method: 'POST',
+    data: input,
+  });
+}
+
+export function registerMatchResult(
+  establishmentId: string,
+  competitionId: string,
+  matchId: string,
+  input: RegisterResultInput,
+): Promise<Match> {
+  return request<Match>(
+    competitionPath(
+      establishmentId,
+      competitionId,
+      `/partidos/${encodeURIComponent(matchId)}/resultado`,
+    ),
+    { method: 'POST', data: input },
+  );
+}
+
+export function fetchStandings(
+  establishmentId: string,
+  competitionId: string,
+): Promise<Standings> {
+  return request<Standings>(competitionPath(establishmentId, competitionId, '/tabla'));
+}
+
+/**
+ * Calendario de bloques de una competencia.
+ *
+ * Contrato del servicio `EventScheduleService` de la rama de eventos de la API.
+ * Mientras esa rama no se despliegue, la ruta responde 404 y la pantalla lo
+ * comunica sin inventar bloques locales.
+ */
+export function fetchCalendar(
+  establishmentId: string,
+  competitionId: string,
+  query: ListCalendarQuery = {},
+): Promise<ScheduleBlock[]> {
+  return request<ScheduleBlock[]>(
+    competitionPath(establishmentId, competitionId, '/calendario'),
+    { params: query },
+  );
+}
+
+export function createScheduleBlock(
+  establishmentId: string,
+  competitionId: string,
+  matchId: string,
+  input: ScheduleBlockInput,
+): Promise<ScheduleBlock> {
+  return request<ScheduleBlock>(
+    competitionPath(
+      establishmentId,
+      competitionId,
+      `/partidos/${encodeURIComponent(matchId)}/bloque`,
+    ),
+    { method: 'POST', data: input },
+  );
+}
+
+export function updateScheduleBlock(
+  establishmentId: string,
+  competitionId: string,
+  blockId: string,
+  patch: SchedulePatch,
+): Promise<ScheduleBlock> {
+  return request<ScheduleBlock>(
+    competitionPath(establishmentId, competitionId, `/bloques/${encodeURIComponent(blockId)}`),
+    { method: 'PATCH', data: patch },
+  );
+}
+
+export function deleteScheduleBlock(
+  establishmentId: string,
+  competitionId: string,
+  blockId: string,
+): Promise<void> {
+  return request<void>(
+    competitionPath(establishmentId, competitionId, `/bloques/${encodeURIComponent(blockId)}`),
+    { method: 'DELETE' },
+  );
+}
+
+/** Detalle del 409 de solapamiento, si la API lo adjuntó. */
+export function scheduleConflict(error: unknown): ScheduleConflict | null {
+  if (!(error instanceof ApiError) || error.code !== 'SCHEDULE_CONFLICT') {
+    return null;
+  }
+  const details = error.problem.details;
+  if (!details || typeof details !== 'object') return null;
+  const candidate = details as Partial<ScheduleConflict>;
+  if (typeof candidate.spaceId !== 'string' || typeof candidate.occupiedBy !== 'string') {
+    return null;
+  }
+  return candidate as ScheduleConflict;
+}
+
+// ---------------------------------------------------------------------------
+// Rutas del jugador (portal web): sin membresía, con alcance `own`.
+// ---------------------------------------------------------------------------
+
+export function fetchPlayerCompetitions(
+  establishmentId: string,
+  sportCode?: string,
+): Promise<Competition[]> {
+  return request<Competition[]>('/eventos/competencias', {
+    params: { establishmentId, ...(sportCode ? { sportCode } : {}) },
+  });
+}
+
+export function fetchPlayerCompetition(competitionId: string): Promise<Competition> {
+  return request<Competition>(`/eventos/competencias/${encodeURIComponent(competitionId)}`);
+}
+
+export function fetchPlayerTeams(competitionId: string): Promise<Team[]> {
+  return request<Team[]>(
+    `/eventos/competencias/${encodeURIComponent(competitionId)}/equipos`,
+  );
+}
+
+export function createTeam(
+  competitionId: string,
+  input: { name: string; visibility?: TeamVisibility },
+): Promise<TeamRegistration> {
+  return request<TeamRegistration>(
+    `/eventos/competencias/${encodeURIComponent(competitionId)}/equipos`,
+    { method: 'POST', data: input },
+  );
+}
+
+export function joinTeam(teamId: string): Promise<JoinTeamResult> {
+  return request<JoinTeamResult>(`/eventos/equipos/${encodeURIComponent(teamId)}/ingreso`, {
+    method: 'POST',
+  });
+}
+
+export function fetchTeamJoinRequests(
+  teamId: string,
+  status: JoinRequestStatus = 'pending',
+): Promise<JoinRequest[]> {
+  return request<JoinRequest[]>(
+    `/eventos/equipos/${encodeURIComponent(teamId)}/solicitudes`,
+    { params: { status } },
+  );
+}
+
+export function resolveTeamJoinRequest(
+  teamId: string,
+  requestId: string,
+  status: Exclude<JoinRequestStatus, 'pending'>,
+): Promise<JoinRequest> {
+  return request<JoinRequest>(
+    `/eventos/equipos/${encodeURIComponent(teamId)}/solicitudes/${encodeURIComponent(requestId)}`,
+    { method: 'PATCH', data: { status } },
+  );
+}
+
+export function registerIndividual(competitionId: string): Promise<Registration> {
+  return request<Registration>(
+    `/eventos/competencias/${encodeURIComponent(competitionId)}/inscripciones`,
+    { method: 'POST', data: {} },
+  );
+}
+
+export function startRegistrationCardPayment(
+  registrationId: string,
+): Promise<CardPaymentResult> {
+  return request<CardPaymentResult>(
+    `/eventos/inscripciones/${encodeURIComponent(registrationId)}/pago-davipay`,
+    { method: 'POST' },
+  );
+}
+
+export function fetchMyRegistrations(): Promise<MyRegistration[]> {
+  return request<MyRegistration[]>('/me/eventos/inscripciones');
+}
