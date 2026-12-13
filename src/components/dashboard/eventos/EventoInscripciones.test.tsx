@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../../api/client';
 import type { Competition, RegistrationWithCompetitor } from '../../../api/eventos';
 
 const api = vi.hoisted(() => ({
@@ -140,5 +141,102 @@ describe('EventoInscripciones', () => {
     renderTable();
 
     expect(await screen.findByText(/Todavía no hay inscripciones/)).toBeTruthy();
+  });
+});
+
+describe('EventoInscripciones: pago, carga y errores', () => {
+  it('mientras carga muestra el aviso', () => {
+    api.fetchRegistrations.mockReset().mockReturnValue(new Promise(() => {}));
+    renderTable();
+    expect(screen.getByText('Cargando inscripciones…')).toBeTruthy();
+  });
+
+  it('un fallo del listado se muestra con su mensaje', async () => {
+    api.fetchRegistrations
+      .mockReset()
+      .mockRejectedValue(
+        new ApiError(400, { status: 400, code: 'FAILED', message: 'sin inscripciones' }),
+      );
+    renderTable();
+    expect(await screen.findByText('sin inscripciones')).toBeTruthy();
+  });
+
+  it('registra el pago por transferencia y permite cancelar el panel', async () => {
+    renderTable();
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar pago' }));
+    const panel = screen.getByRole('group', { name: 'Registrar pago' });
+
+    fireEvent.change(within(panel).getByLabelText('Método'), {
+      target: { value: 'transfer' },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Registrar pago' }));
+
+    await waitFor(() =>
+      expect(api.payRegistration).toHaveBeenCalledWith('est-1', 'c1', 'r1', 'transfer'),
+    );
+  });
+
+  it('cancelar el panel no registra el pago', async () => {
+    renderTable();
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar pago' }));
+    const panel = screen.getByRole('group', { name: 'Registrar pago' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cancelar' }));
+
+    expect(screen.queryByRole('group', { name: 'Registrar pago' })).toBeNull();
+    expect(api.payRegistration).not.toHaveBeenCalled();
+  });
+
+  it('un fallo del pago se muestra sin cerrar el panel', async () => {
+    api.payRegistration.mockRejectedValue(new Error('caja cerrada'));
+    renderTable();
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar pago' }));
+    const panel = screen.getByRole('group', { name: 'Registrar pago' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Registrar pago' }));
+
+    expect(await screen.findByText('caja cerrada')).toBeTruthy();
+  });
+
+  it('una competencia sin costo no ofrece registrar pago', async () => {
+    const free = { ...competition, registrationFeeMinor: '0' };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <EventoInscripciones establishmentId="est-1" competition={free} canManage />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Los Cóndores')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Registrar pago' })).toBeNull();
+  });
+
+  it('una inscripción rechazada no ofrece acciones', async () => {
+    api.fetchRegistrations.mockResolvedValue([
+      { ...registration, status: 'rejected', paidAt: '2026-12-03T00:00:00.000Z', paymentMethod: 'cash' },
+    ]);
+    renderTable();
+
+    expect(await screen.findByText('Rechazada')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Rechazar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).toBeNull();
+  });
+
+  it('un jugador sin equipo se etiqueta como jugador y usa su nombre', async () => {
+    api.fetchRegistrations.mockResolvedValue([
+      {
+        ...registration,
+        teamId: null,
+        teamName: null,
+        playerName: 'Ana Pérez',
+        status: 'confirmed',
+        paymentMethod: 'cash',
+        paidAt: '2026-12-03T00:00:00.000Z',
+      },
+    ]);
+    renderTable();
+
+    expect(await screen.findByText('Ana Pérez')).toBeTruthy();
+    expect(screen.getByText('Jugador')).toBeTruthy();
   });
 });

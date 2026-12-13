@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../../api/client';
 import type { Match, RegistrationWithCompetitor } from '../../../api/eventos';
 
 const api = vi.hoisted(() => ({
@@ -170,3 +171,142 @@ function withinDialog(dialog: HTMLElement, label: string): HTMLInputElement {
   if (!input) throw new Error(`No input for ${label}`);
   return input as HTMLInputElement;
 }
+
+describe('EventoPartidos: estados y ramas del resultado', () => {
+  it('mientras carga muestra el aviso de partidos', () => {
+    api.fetchMatches.mockReset().mockReturnValue(new Promise(() => {}));
+    renderMatches();
+    expect(screen.getByText('Cargando partidos…')).toBeTruthy();
+  });
+
+  it('un fallo del listado no oculta el error', async () => {
+    api.fetchMatches
+      .mockReset()
+      .mockRejectedValue(new ApiError(400, { status: 400, code: 'FAILED', message: 'sin red' }));
+    renderMatches();
+    expect(await screen.findByText(/sin red/)).toBeTruthy();
+  });
+
+  it('sin inscripciones confirmadas no deja programar y lo explica', async () => {
+    api.fetchRegistrations.mockReset().mockResolvedValue([]);
+    renderMatches();
+
+    expect(
+      await screen.findByText(/al menos dos inscripciones confirmadas/),
+    ).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Programar partido' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it('sin partidos programados muestra el vacío', async () => {
+    api.fetchMatches.mockReset().mockResolvedValue([]);
+    renderMatches();
+
+    expect(await screen.findByText('Todavía no hay partidos programados.')).toBeTruthy();
+  });
+
+  it('el jugador sin gestión no ve el formulario ni las acciones', async () => {
+    renderMatches(false);
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    expect(screen.queryByRole('button', { name: 'Programar partido' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /resultado/ })).toBeNull();
+  });
+
+  it('programa con fecha opcional en ISO', async () => {
+    renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'r1' } });
+    fireEvent.change(screen.getByLabelText('Visitante'), { target: { value: 'r2' } });
+    fireEvent.change(screen.getByLabelText('Fecha (opcional)'), {
+      target: { value: '2027-02-01T10:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Programar partido' }));
+
+    await waitFor(() => expect(api.createMatch).toHaveBeenCalledTimes(1));
+    expect(api.createMatch.mock.calls[0][2].scheduledAt).toMatch(/^2027-02-01T/);
+  });
+
+  it('si el alta falla muestra el error del API', async () => {
+    api.createMatch.mockReset().mockRejectedValue(new Error('cupo lleno'));
+    renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'r1' } });
+    fireEvent.change(screen.getByLabelText('Visitante'), { target: { value: 'r2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Programar partido' }));
+
+    expect(await screen.findByText('cupo lleno')).toBeTruthy();
+  });
+
+  it('cancelar cierra el diálogo sin guardar', async () => {
+    renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir resultado' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.registerMatchResult).not.toHaveBeenCalled();
+  });
+
+  it('un marcador no entero se rechaza antes de llamar al API', async () => {
+    renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir resultado' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(withinDialog(dialog, 'Los Cóndores'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar resultado' }));
+
+    expect(
+      await screen.findByText('Los marcadores deben ser enteros.'),
+    ).toBeTruthy();
+    expect(api.registerMatchResult).not.toHaveBeenCalled();
+  });
+
+  it('en deportes de sets muestra games y los envía', async () => {
+    const padel = { id: 's2', code: 'padel', name: 'Pádel' };
+    const setsMatch: Match = {
+      ...match,
+      result: { ...match.result!, homeGames: 6, awayGames: 4 },
+    };
+    api.fetchMatches.mockReset().mockResolvedValue([setsMatch]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <EventoPartidos
+            establishmentId="est-1"
+            competitionId="c1"
+            sport={padel}
+            canManage
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('2–1 (6–4 games)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir resultado' }));
+    const dialog = screen.getByRole('dialog');
+    expect(withinDialog(dialog, 'Games local').value).toBe('6');
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar resultado' }));
+
+    await waitFor(() => expect(api.registerMatchResult).toHaveBeenCalledTimes(1));
+    expect(api.registerMatchResult.mock.calls[0][3]).toMatchObject({
+      homeGames: 6,
+      awayGames: 4,
+    });
+  });
+
+  it('un partido cancelado no ofrece registrar resultado', async () => {
+    api.fetchMatches.mockReset().mockResolvedValue([{ ...match, status: 'cancelled' }]);
+    renderMatches();
+
+    const button = await screen.findByRole('button', { name: /resultado/ });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+});

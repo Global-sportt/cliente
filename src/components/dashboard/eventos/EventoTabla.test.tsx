@@ -131,3 +131,11 @@ describe('EventoTabla', () => {
     expect(await screen.findByText(/se llena cuando haya resultados/)).toBeTruthy();
   });
 });
+
+describe('EventoTabla: carga', () => {
+  it('mientras calcula muestra el aviso', () => {
+    api.fetchStandings.mockReset().mockReturnValue(new Promise(() => {}));
+    renderTable();
+    expect(screen.getByText('Calculando la tabla…')).toBeTruthy();
+  });
+});
