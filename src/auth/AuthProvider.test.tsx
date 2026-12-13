@@ -51,7 +51,7 @@ vi.mock('./routePreview', () => ({
   },
 }));
 
-import { AuthProvider, useAuth } from './AuthProvider';
+import { AuthProvider, useAuth, useOptionalAuth } from './AuthProvider';
 import { resetPassword, restoreSession } from '../api/client';
 import {
   clearPermissionsCache,
@@ -217,5 +217,22 @@ describe('AuthProvider', () => {
     expect(screen.getByText('anonymous:sin-usuario')).toBeTruthy();
     expect(client.getQueryCache().getAll()).toHaveLength(0);
     expect(readPermissionsCache('est-1')).toBeUndefined();
+  });
+
+  it('useOptionalAuth devuelve null fuera del proveedor y el contexto dentro', async () => {
+    function OptionalStatus() {
+      const auth = useOptionalAuth();
+      return <p>{auth ? auth.status : 'sin-proveedor'}</p>;
+    }
+
+    const outside = renderHook(() => useOptionalAuth());
+    expect(outside.result.current).toBeNull();
+    outside.unmount();
+
+    renderProvider(new QueryClient(), <OptionalStatus />);
+
+    await waitFor(() =>
+      expect(screen.getByText('anonymous')).toBeTruthy(),
+    );
   });
 });
