@@ -118,6 +118,54 @@ describe('listado público de noticias', () => {
     });
   });
 
+  it('permite cargar más cuando el filtro vacía la primera página', async () => {
+    api.fetchPublicNews
+      .mockResolvedValueOnce(page([news()], { hasMore: true, nextCursor: 'c-2' }))
+      .mockResolvedValueOnce(
+        page([
+          news({
+            id: 'news-2',
+            establishmentId: null,
+            title: 'Aviso general de la segunda página',
+          }),
+        ]),
+      );
+
+    renderAt('/noticias');
+
+    expect(await screen.findByText('Torneo de fin de semana')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Generales/ }));
+
+    // El filtro deja la página vacía, pero el feed no está agotado: no se
+    // afirma que no existan y se ofrece seguir cargando.
+    expect(screen.queryByText(/Todavía no hay noticias/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cargar más noticias' }));
+
+    expect(
+      await screen.findByText('Aviso general de la segunda página'),
+    ).toBeTruthy();
+    expect(api.fetchPublicNews).toHaveBeenLastCalledWith({
+      limit: 20,
+      cursor: 'c-2',
+    });
+  });
+
+  it('solo afirma que no hay generales cuando el feed está agotado', async () => {
+    api.fetchPublicNews.mockResolvedValue(page([news()]));
+
+    renderAt('/noticias');
+
+    expect(await screen.findByText('Torneo de fin de semana')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Generales/ }));
+
+    expect(
+      screen.getByText(/Todavía no hay noticias publicadas generales/),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'Cargar más noticias' }),
+    ).toBeNull();
+  });
+
   it('explica el error y reintenta sin inventar noticias', async () => {
     api.fetchPublicNews.mockRejectedValue(
       new ApiError(503, { status: 503, code: 'UNAVAILABLE', message: 'x' }),

@@ -81,6 +81,26 @@ export function PublicNewsPage() {
         <p className="news-empty" role="status">
           Cargando noticias…
         </p>
+      ) : visible.length === 0 && hasNextPage ? (
+        // El filtro puede vaciar la primera página sin que el feed esté
+        // agotado: se ofrece seguir cargando en vez de afirmar que no existe.
+        <div className="news-empty-block">
+          <p className="news-empty">
+            No hay noticias{scope === 'all' ? '' : scope === 'venue' ? ' de sede' : ' generales'} en
+            lo que va cargado.
+          </p>
+          <p className="news-empty-hint">
+            El servidor anuncia más páginas: carga más para seguir revisando.
+          </p>
+          <button
+            type="button"
+            className="button button-ghost"
+            onClick={fetchNextPage}
+            disabled={isFetchingNextPage}
+          >
+            {isFetchingNextPage ? 'Cargando…' : 'Cargar más noticias'}
+          </button>
+        </div>
       ) : visible.length === 0 ? (
         <div className="news-empty-block">
           <p className="news-empty">

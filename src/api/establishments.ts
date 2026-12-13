@@ -40,6 +40,10 @@ export interface EstablishmentDetail {
 }
 
 export type EstablishmentPatch = {
+  /** Datos de contacto que exige el checklist de primer acceso. */
+  address?: string | null;
+  city?: string | null;
+  contactPhone?: string | null;
   paymentReminderMessageTemplate?: string | null;
   /** Identidad visual: solo URLs del almacenamiento firmado o `null`. */
   logoUrl?: string | null;
@@ -202,6 +206,23 @@ export function updateEstablishment(
   return request<EstablishmentDetail>(
     `/establishments/${encodeURIComponent(establishmentId)}`,
     { method: 'PATCH', data: patch },
+  );
+}
+
+/**
+ * `PUT /establishments/:id/transfer-key`.
+ *
+ * Permiso propio (`establishment:transfer-key`), separado de
+ * `establishment:update`: un dueño sin ese permiso no puede rotar la llave.
+ * `null` o `''` la limpian; el body vacío responde 400.
+ */
+export function rotateTransferKey(
+  establishmentId: string,
+  transferKey: string | null,
+): Promise<EstablishmentDetail> {
+  return request<EstablishmentDetail>(
+    `/establishments/${encodeURIComponent(establishmentId)}/transfer-key`,
+    { method: 'PUT', data: { transferKey } },
   );
 }
 

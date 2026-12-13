@@ -6223,6 +6223,16 @@ a.odash-kpi:hover {
   font-weight: 700;
 }
 
+.odash-venue-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.odash-venue-editor > .button {
+  align-self: flex-start;
+}
+
 .odash-add-circle {
   display: grid;
   width: 52px;

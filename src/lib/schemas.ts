@@ -180,6 +180,45 @@ export const createEstablishmentSchema = z.object({
 export type CreateEstablishmentValues = z.infer<typeof createEstablishmentSchema>;
 
 /**
+ * Datos de contacto de una sede ya creada (checklist de primer acceso).
+ *
+ * Mismos límites que `UpdateEstablishmentDto` del API: dirección 300, ciudad
+ * 120 y teléfono 40. Viajan sueltos en `PATCH /establishments/:id`, así que
+ * guardarlos no toca nombre, zona horaria ni el resto del perfil.
+ */
+export const venueContactSchema = z.object({
+  address: z
+    .string()
+    .trim()
+    .min(1, 'La dirección es obligatoria.')
+    .max(300, 'La dirección es demasiado larga.'),
+  city: z
+    .string()
+    .trim()
+    .min(1, 'La ciudad es obligatoria.')
+    .max(120, 'La ciudad es demasiado larga.'),
+  contactPhone: z
+    .string()
+    .trim()
+    .min(1, 'El teléfono de contacto es obligatorio.')
+    .max(40, 'El teléfono es demasiado largo.'),
+});
+
+export type VenueContactValues = z.infer<typeof venueContactSchema>;
+
+/**
+ * Llave de transferencias en `PUT /establishments/:id/transfer-key`: vacía la
+ * limpia y, si se escribe, el API exige entre 4 y 120 caracteres.
+ */
+export const transferKeyUpdateSchema = z
+  .string()
+  .trim()
+  .max(120, 'La llave no puede superar 120 caracteres.')
+  .refine((value) => value === '' || value.length >= 4, {
+    message: 'La llave debe tener entre 4 y 120 caracteres.',
+  });
+
+/**
  * Paso 1 del alta de sede del portal: lo mínimo que exige la API para crear
  * una sede con dueño activo. La llave de transferencias es obligatoria porque
  * la sede nace operativa.

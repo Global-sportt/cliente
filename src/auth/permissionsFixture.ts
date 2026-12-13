@@ -11,6 +11,7 @@ const FIXTURE_SCOPES: Record<string, PermissionScope> = {
   'establishment:read': 'establishment',
   'establishment:create': 'platform',
   'establishment:update': 'establishment',
+  'establishment:transfer-key': 'establishment',
   'establishment:suspend': 'platform',
   'membership:read': 'establishment',
   'membership:manage': 'establishment',

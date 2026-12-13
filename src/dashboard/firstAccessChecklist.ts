@@ -1,4 +1,5 @@
 import type { EstablishmentDetail, SpaceSummary } from '../api/establishments';
+import { venueEditorHref } from './venueEditor';
 
 /**
  * Checklist de primer acceso del dueño.
@@ -60,6 +61,9 @@ export function buildFirstAccessChecklist({
   transfersEnabled = true,
 }: FirstAccessInput): FirstAccessStep[] {
   const base = `/panel/${establishmentId}`;
+  // Los dos datos de la sede que se editan aquí viven en su perfil: el paso
+  // abre el editor de esta sede concreta, no el listado genérico.
+  const profileHref = venueEditorHref(establishmentId);
   const activeSpaces = spaces.filter((space) => space.status === 'active');
   const venueDone =
     filled(establishment?.address) &&
@@ -71,7 +75,7 @@ export function buildFirstAccessChecklist({
       id: 'venue',
       label: 'Completa los datos de tu sede',
       hint: 'Dirección, ciudad y teléfono de contacto.',
-      href: '/panel/establecimientos',
+      href: profileHref,
       done: venueDone,
       optional: false,
     },
@@ -103,7 +107,7 @@ export function buildFirstAccessChecklist({
       id: 'transferKey',
       label: 'Agrega la llave de transferencia',
       hint: 'Solo si cobras por transferencia: se muestra al jugador al reservar.',
-      href: '/panel/establecimientos',
+      href: profileHref,
       done: filled(establishment?.transferKey),
       optional: !transfersEnabled,
     },
