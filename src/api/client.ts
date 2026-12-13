@@ -108,6 +108,21 @@ export function currentSessionVersion(): number {
   return sessionVersion;
 }
 
+/**
+ * Marca de un flujo que abre sesión por su cuenta (el alta de dueño y sede).
+ *
+ * La respuesta del login solo se convierte en la sesión de la pestaña si el
+ * flujo sigue vivo (`isActive`) y la sesión es la misma que había cuando
+ * empezó (`sessionVersion`). Así el alta abandonada no deja una sesión
+ * instalada ni pisa el perfil de la cuenta que ahora usa la pestaña.
+ */
+export interface LoginGuard {
+  /** Versión de sesión capturada al iniciar el flujo. */
+  sessionVersion: number;
+  /** `false` cuando el flujo ya se abandonó (página desmontada). */
+  isActive?: () => boolean;
+}
+
 function applySession(session: AuthSession): void {
   if (userId !== session.user.id) sessionVersion++;
   userId = session.user.id;
@@ -193,17 +208,31 @@ export const http = axios.create({
   headers: { Accept: "application/json" },
 });
 
+function sessionChangedError(): ApiError {
+  return new ApiError(401, {
+    status: 401,
+    code: "SESSION_CHANGED",
+    message: "La sesión cambió durante la solicitud.",
+  });
+}
+
 function assertSameSession(config: AxiosRequestConfig): void {
   if (
     config.sessionVersion !== undefined &&
     config.sessionVersion !== sessionVersion
   ) {
-    throw new ApiError(401, {
-      status: 401,
-      code: "SESSION_CHANGED",
-      message: "La sesión cambió durante la solicitud.",
-    });
+    throw sessionChangedError();
   }
+}
+
+/**
+ * Comprueba el flujo automático justo antes de instalar la sesión: ni la página
+ * se abandonó, ni la versión de sesión es otra (otra cuenta entró o se salió).
+ */
+function assertStillCurrent(guard?: LoginGuard): void {
+  if (!guard) return;
+  if (guard.isActive && !guard.isActive()) throw sessionChangedError();
+  if (guard.sessionVersion !== sessionVersion) throw sessionChangedError();
 }
 
 http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
@@ -428,11 +457,17 @@ export async function restoreSession(): Promise<AuthSession | null> {
 export async function login(
   email: string,
   password: string,
+  guard?: LoginGuard,
 ): Promise<AuthSession> {
+  // Un flujo abandonado no gasta ni la petición ni una sesión a medias.
+  assertStillCurrent(guard);
   const session = await request<AuthSession>("/auth/login", {
     method: "POST",
     data: { email, password },
   });
+  // Tras el `await`: si se salió del alta o entró otra cuenta mientras el login
+  // viajaba, instalar esta sesión pisaría el perfil de quien usa la pestaña.
+  assertStillCurrent(guard);
   applySession(session);
   return session;
 }

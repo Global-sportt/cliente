@@ -3,7 +3,12 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ApiError, currentSessionVersion, login as apiLogin } from '../api/client';
+import {
+  ApiError,
+  currentSessionVersion,
+  login as apiLogin,
+  type LoginGuard,
+} from '../api/client';
 import {
   establishmentKeys,
   type MyEstablishment,
@@ -373,13 +378,20 @@ function NewOwnerWizard() {
 
       // La API puede exigir verificar el correo antes de abrir sesión. Cuando
       // el login funciona, el usuario entra directo al panel con su sede.
-      if (await tryLogin(values.email, values.password)) {
-        if (!alive.current) return;
+      const outcome = await tryLogin(values.email, values.password, {
+        sessionVersion: sessionAtSubmit,
+        isActive: () => alive.current,
+      });
+      // La respuesta del login llegó tarde: la sesión de este alta no se
+      // instala y aquí no se navega ni se pinta un alta que ya no es la de la
+      // pestaña.
+      if (outcome === 'abandoned') return;
+      if (!alive.current) return;
+      if (outcome === 'adopted') {
         selectEstablishment(result.establishment.id);
         await navigate('/panel', { replace: true });
         return;
       }
-      if (!alive.current) return;
       setCreated({ result, email: values.email });
     } catch (failure) {
       if (!alive.current) return;
@@ -822,12 +834,28 @@ function OnboardingCreated({
   );
 }
 
-async function tryLogin(email: string, password: string): Promise<boolean> {
+type LoginOutcome = 'adopted' | 'rejected' | 'abandoned';
+
+/**
+ * Inicia sesión con la cuenta que se acaba de crear.
+ *
+ * `abandoned` significa que la respuesta ya no sirve a esta pestaña: se salió
+ * del alta o la sesión cambió mientras el login viajaba, así que no se instala
+ * ni se anuncia nada. `rejected` es un login que la API negó (por ejemplo,
+ * correo sin verificar) y mantiene el aviso de revisar el correo.
+ */
+async function tryLogin(
+  email: string,
+  password: string,
+  guard: LoginGuard,
+): Promise<LoginOutcome> {
   try {
-    await apiLogin(email, password);
-    return true;
-  } catch {
-    return false;
+    await apiLogin(email, password, guard);
+    return 'adopted';
+  } catch (failure) {
+    // `SESSION_CHANGED` es el guardia del cliente: se salió del alta o entró
+    // otra cuenta mientras el login viajaba.
+    return isSessionChanged(failure) ? 'abandoned' : 'rejected';
   }
 }
 

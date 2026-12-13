@@ -12,7 +12,13 @@ const auth = vi.hoisted(() => ({
 const sessionClock = vi.hoisted(() => ({ version: 0 }));
 vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>();
-  return { ...actual, currentSessionVersion: () => sessionClock.version };
+  return {
+    ...actual,
+    // La versión que ve la página es la real más el desplazamiento que mueve
+    // cada prueba; así el guardia del cliente y la página hablan del mismo
+    // número y solo un cambio real durante el login los separa.
+    currentSessionVersion: () => actual.currentSessionVersion() + sessionClock.version,
+  };
 });
 const membershipsState = vi.hoisted(() => ({
   current: {
@@ -37,6 +43,7 @@ vi.mock('../auth/useMemberships', () => ({
 }));
 
 import type { AuthSession } from '../api/types';
+import { logout } from '../api/client';
 import { establishmentIdempotencyKey } from '../api/portal';
 import type { TransportReply } from '../api/testTransport';
 import { useActiveEstablishmentId } from '../dashboard/activeVenue';
@@ -851,6 +858,40 @@ describe('CreateEstablishmentPage · alta anónima abandonada', () => {
     expect(JSON.stringify(window.sessionStorage)).not.toMatch(
       /frase-segura|1012345678|camila@example/,
     );
+  });
+
+  it('no navega ni anuncia el alta si otra cuenta entró durante el login automático', async () => {
+    const pendingLogin = deferredReply();
+    transport.setHandler((request) => {
+      if (request.url === '/portal/owner-onboarding') {
+        return { status: 201, data: CREATED };
+      }
+      if (request.url === '/auth/login') return pendingLogin.promise;
+      if (request.url === '/auth/logout') return { status: 204 };
+      return { status: 500 };
+    });
+    renderWizard();
+    await goToAccount();
+    fillAccount();
+
+    submitAccount();
+    await waitFor(() => expect(portalPosts()).toHaveLength(1));
+    await waitFor(() =>
+      expect(transport.requests.some((request) => request.url === '/auth/login')).toBe(true),
+    );
+
+    // Otra cuenta entra en la pestaña con la respuesta del login en vuelo: la
+    // sesión del alta ya no puede instalarse.
+    await logout();
+    pendingLogin.resolve({ status: 200, data: SESSION });
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Crear sede y cuenta' })).toBeTruthy(),
+    );
+    expect(screen.queryByText('panel general')).toBeNull();
+    expect(
+      screen.queryByRole('heading', { name: 'Revisa el correo del propietario' }),
+    ).toBeNull();
   });
 
   it('bloquea editar la sede mientras se crea la cuenta', async () => {
