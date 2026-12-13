@@ -168,6 +168,45 @@ describe('CalendarPage', () => {
     expect(screen.getAllByLabelText('Tiene eventos')).toHaveLength(2);
   });
 
+  it('muestra el rango completo de una reserva de varias horas', async () => {
+    api.fetchAgenda.mockImplementation((_id: string, day: string) =>
+      Promise.resolve({
+        ...agendaForDay(day),
+        spaces: [
+          {
+            id: 'space-1',
+            name: 'Cancha Norte',
+            slug: 'norte',
+            bookings: [
+              {
+                id: 'bk-2',
+                publicCode: 'R-2',
+                startsAt: `${day}T15:00:00.000Z`,
+                endsAt: `${day}T17:00:00.000Z`,
+                status: 'confirmed',
+                totalMinor: '9000000',
+                currency: 'COP',
+                player: {
+                  id: 'player-1',
+                  displayName: 'Ana Pérez',
+                  email: 'ana@mock.test',
+                },
+                space: { id: 'space-1', name: 'Cancha Norte', slug: 'norte' },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    renderPage();
+
+    // El calendario real pinta el rango guardado, no una franja de una hora.
+    expect(
+      await screen.findByText(/10:00 a\. m\. – 12:00 p\. m\./),
+    ).toBeTruthy();
+  });
+
   it('crea un evento válido y lo pinta junto a las reservas', async () => {
     renderPage();
     await screen.findByText('Ana Pérez');

@@ -161,7 +161,52 @@ describe('CourtForm: permisos y foto', () => {
       'est-1',
       expect.objectContaining({ name: 'Cancha Sur' }),
     );
-    expect(api.replaceOperatingHours).toHaveBeenCalled();
+    // El alta guarda la grilla semanal completa en la cancha recién creada:
+    // lunes a sábado 08:00–22:00 y el domingo apagado por defecto.
+    expect(api.replaceOperatingHours).toHaveBeenCalledWith('est-1', 'space-new', [
+      { dayOfWeek: 1, opensAtMinutes: 480, closesAtMinutes: 1320 },
+      { dayOfWeek: 2, opensAtMinutes: 480, closesAtMinutes: 1320 },
+      { dayOfWeek: 3, opensAtMinutes: 480, closesAtMinutes: 1320 },
+      { dayOfWeek: 4, opensAtMinutes: 480, closesAtMinutes: 1320 },
+      { dayOfWeek: 5, opensAtMinutes: 480, closesAtMinutes: 1320 },
+      { dayOfWeek: 6, opensAtMinutes: 480, closesAtMinutes: 1320 },
+    ]);
+  });
+
+  it('guarda los días y las horas elegidos al crear la cancha', async () => {
+    granted.add('space:create');
+    granted.add('schedule:manage');
+    const { onSaved } = renderForm(null);
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Sur' },
+    });
+    fireEvent.change(screen.getByLabelText('Deporte'), {
+      target: { value: 'futbol5' },
+    });
+    // Martes apagado y lunes de 09:00 a 18:00: la grilla sigue al formulario.
+    fireEvent.click(screen.getByLabelText('Abrir martes'));
+    fireEvent.change(screen.getByLabelText('Apertura lunes'), {
+      target: { value: '09:00' },
+    });
+    fireEvent.change(screen.getByLabelText('Cierre lunes'), {
+      target: { value: '18:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    const hours = api.replaceOperatingHours.mock.calls[0]![2] as Array<{
+      dayOfWeek: number;
+      opensAtMinutes: number;
+      closesAtMinutes: number;
+    }>;
+    expect(hours).toEqual([
+      { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 1080 },
+      { dayOfWeek: 3, opensAtMinutes: 480, closesAtMinutes: 1320 },
+      { dayOfWeek: 4, opensAtMinutes: 480, closesAtMinutes: 1320 },
+      { dayOfWeek: 5, opensAtMinutes: 480, closesAtMinutes: 1320 },
+      { dayOfWeek: 6, opensAtMinutes: 480, closesAtMinutes: 1320 },
+    ]);
   });
 
   it('sube la foto con la firma del servicio de gestión y guarda la URL pública', async () => {
