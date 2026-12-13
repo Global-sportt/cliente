@@ -43,6 +43,11 @@ import { paginate } from '../../dashboard/pagination';
 import { formatCount, formatMinor, type ChartRange, type ChartPoint } from '../../dashboard/model';
 import { promoCodeUrlForClient } from '../../dashboard/promoCodeNavigation';
 import { useVenueData } from '../../dashboard/useVenueData';
+import {
+  OPEN_SHIFTS_CONFLICT_COPY,
+  canOverrideOpenShifts,
+  isOpenShiftsConflict,
+} from '../../lib/dayClose';
 
 const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
 
@@ -216,6 +221,29 @@ export function ReportsPage() {
     },
   });
 
+  /**
+   * Override explícito del dueño: el cierre normal nunca manda
+   * `overrideOpenShifts`, así que la API responde 409 si hay turnos abiertos y
+   * es el dueño quien decide cerrar igual.
+   */
+  const overrideClose = useMutation({
+    mutationFn: () => {
+      if (!data.establishmentId || !data.today) throw new Error('No hay una sede activa.');
+      return closeDay(data.establishmentId, data.today, { overrideOpenShifts: true });
+    },
+    onSuccess: async () => {
+      if (!data.establishmentId) return;
+      await queryClient.invalidateQueries({ queryKey: ['day-closes', data.establishmentId] });
+    },
+  });
+
+  const openShiftsConflict = isOpenShiftsConflict(dayAction.error);
+  const mayOverride = canOverrideOpenShifts({
+    hasUpdatePermission: permissions.requirePermission('establishment:update', {
+      scope: 'tenant',
+    }),
+  });
+
   return (
     <section className="dash-page">
       <header className="dash-page-head">
@@ -322,7 +350,33 @@ export function ReportsPage() {
         />
         {data.dayCloses.isPending && data.establishmentId && <p className="dash-empty">Cargando cierres…</p>}
         {data.dayCloses.isError && <p className="dash-empty">{apiMessage(data.dayCloses.error)}</p>}
-        {dayAction.isError && <p className="dash-form-error">{apiMessage(dayAction.error)}</p>}
+        {dayAction.isError && (
+          <p className="dash-form-error">{apiMessage(dayAction.error)}</p>
+        )}
+        {openShiftsConflict && (
+          <div className="dash-close-override" role="status">
+            <p>{OPEN_SHIFTS_CONFLICT_COPY}</p>
+            {mayOverride ? (
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={overrideClose.isPending}
+                onClick={() => overrideClose.mutate()}
+              >
+                {overrideClose.isPending
+                  ? 'Cerrando el día…'
+                  : 'Cerrar el día con turnos abiertos'}
+              </button>
+            ) : (
+              <p className="dash-empty">
+                Solo el dueño de la sede puede cerrar el día con turnos abiertos.
+              </p>
+            )}
+          </div>
+        )}
+        {overrideClose.isError && (
+          <p className="dash-form-error">{apiMessage(overrideClose.error)}</p>
+        )}
         {data.dayCloses.isSuccess && closes.length === 0 && (
           <p className="dash-empty">Este mes todavía no tiene días cerrados.</p>
         )}

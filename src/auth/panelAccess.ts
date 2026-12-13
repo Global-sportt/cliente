@@ -1,0 +1,127 @@
+import type { CapabilityCode } from '../api/capabilities';
+import type { PermissionScopeRequirement } from './permissionScope';
+
+/**
+ * Declaración única de acceso para las rutas privadas del panel y su menú.
+ *
+ * Cada sección declara la clave de permiso de la API y, si aplica, la
+ * capacidad de plan. Ni las rutas ni el menú comparan grupos, roles o nombres
+ * de plan: ambos leen esta tabla, así que no pueden divergir.
+ */
+export interface PanelSection {
+  path: string;
+  label: string;
+  icon: string;
+  end?: boolean;
+  permission: string;
+  scope?: PermissionScopeRequirement;
+  capability?: CapabilityCode;
+}
+
+const PANEL_SECTION_DEFS = [
+  {
+    path: '/panel',
+    label: 'Dashboard',
+    icon: 'home',
+    end: true,
+    permission: 'establishment:read',
+  },
+  {
+    path: '/panel/establecimientos',
+    label: 'Mis Establecimientos',
+    icon: 'store',
+    permission: 'establishment:read',
+  },
+  {
+    path: '/panel/canchas',
+    label: 'Mis Canchas',
+    icon: 'courts',
+    permission: 'space:read',
+  },
+  {
+    path: '/panel/reservas',
+    label: 'Reservas',
+    icon: 'calendar',
+    permission: 'booking:read',
+  },
+  {
+    path: '/panel/operacion',
+    label: 'Operación del día',
+    icon: 'shift',
+    permission: 'shift:read',
+  },
+  {
+    path: '/panel/equipo',
+    label: 'Equipo',
+    icon: 'team',
+    permission: 'membership:read',
+  },
+  {
+    path: '/panel/notificaciones',
+    label: 'Notificaciones',
+    icon: 'bell',
+    permission: 'booking:read',
+  },
+  {
+    path: '/panel/noticias',
+    label: 'Noticias',
+    icon: 'news',
+    permission: 'establishment:read',
+    capability: 'noticias.crear',
+  },
+  {
+    path: '/panel/promociones',
+    label: 'Promociones',
+    icon: 'tag',
+    permission: 'price:read',
+  },
+  {
+    path: '/panel/codigos',
+    label: 'Códigos Promocionales',
+    icon: 'ticket',
+    permission: 'price:manage',
+  },
+  {
+    path: '/panel/creditos',
+    label: 'Créditos',
+    icon: 'credits',
+    permission: 'payment:read',
+  },
+  {
+    path: '/panel/calendario',
+    label: 'Calendario',
+    icon: 'calendar',
+    permission: 'booking:read',
+  },
+  {
+    path: '/panel/reportes',
+    label: 'Reportes',
+    icon: 'chart',
+    permission: 'report:read',
+  },
+  {
+    path: '/panel/planes',
+    label: 'Mi plan',
+    icon: 'plan',
+    permission: 'establishment:read',
+  },
+  {
+    path: '/panel/configuracion',
+    label: 'Configuración',
+    icon: 'settings',
+    permission: 'establishment:update',
+  },
+] as const satisfies readonly PanelSection[];
+
+export type PanelSectionPath = (typeof PANEL_SECTION_DEFS)[number]['path'];
+
+/** Lista ancha (`PanelSection`) para rutas y menú; conserva las claves literales. */
+export const PANEL_SECTIONS: readonly PanelSection[] = PANEL_SECTION_DEFS;
+
+export const PANEL_ACCESS = Object.fromEntries(
+  PANEL_SECTION_DEFS.map((section) => [section.path, section]),
+) as Record<PanelSectionPath, PanelSection>;
+
+export function panelSection(path: PanelSectionPath): PanelSection {
+  return PANEL_ACCESS[path];
+}

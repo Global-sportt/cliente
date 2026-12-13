@@ -24,7 +24,7 @@ const api = vi.hoisted(() => ({
   },
 }));
 
-const perms = vi.hoisted(() => ({ canViewRecaudo: false }));
+const perms = vi.hoisted(() => ({ canViewRecaudo: false, canOverrideDay: false }));
 
 vi.mock('../../dashboard/useVenueContext', () => ({
   useVenueContext: () => ({ venues: [], establishmentId: api.venue.establishmentId }),
@@ -76,7 +76,10 @@ vi.mock('../../dashboard/useVenueData', async () => {
   };
 });
 vi.mock('../../auth/usePermissions', () => ({
-  usePermissions: () => ({ requirePermission: () => perms.canViewRecaudo }),
+  usePermissions: () => ({
+    requirePermission: (code: string) =>
+      code === 'establishment:update' ? perms.canOverrideDay : perms.canViewRecaudo,
+  }),
 }));
 
 import { ReportsPage } from './ReportsPage';
@@ -239,6 +242,7 @@ describe('ReportsPage', () => {
     venue.live = false;
     venue.closes = dayCloses;
     perms.canViewRecaudo = false;
+    perms.canOverrideDay = false;
     api.fetchLedger.mockResolvedValue([]);
     api.downloadMovementsXlsx.mockResolvedValue(undefined);
     api.closeDay.mockResolvedValue({});
@@ -484,6 +488,55 @@ describe('ReportsPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reintentar' }));
 
     expect(await within(dialog).findByText('Cancha Ledger')).toBeTruthy();
+  });
+
+  it('pide el override explícito del dueño cuando el día tiene turnos abiertos', async () => {
+    perms.canOverrideDay = true;
+    api.closeDay.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'DAY_HAS_OPEN_SHIFTS',
+        message: 'El día tiene turnos abiertos.',
+      }),
+    );
+    renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno de hoy' }));
+
+    expect(await screen.findByText(/todavía tiene turnos abiertos/)).toBeTruthy();
+    // El primer intento no manda el override.
+    expect(api.closeDay).toHaveBeenNthCalledWith(1, 'est-1', '2026-12-05');
+
+    api.closeDay.mockReset();
+    api.closeDay.mockResolvedValue({ ...dayCloses[0]!, id: 'close-hoy', date: '2026-12-05' });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Cerrar el día con turnos abiertos' }),
+    );
+
+    await waitFor(() =>
+      expect(api.closeDay).toHaveBeenCalledWith('est-1', '2026-12-05', {
+        overrideOpenShifts: true,
+      }),
+    );
+  });
+
+  it('no ofrece el override a quien no es dueño de la sede', async () => {
+    perms.canOverrideDay = false;
+    api.closeDay.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'DAY_HAS_OPEN_SHIFTS',
+        message: 'El día tiene turnos abiertos.',
+      }),
+    );
+    renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno de hoy' }));
+
+    expect(await screen.findByText(/Solo el dueño de la sede/)).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'Cerrar el día con turnos abiertos' }),
+    ).toBeNull();
   });
 
   it('refresca el cierre del día sin remontar la página', async () => {

@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   bookingNoticeKeys,
   fetchBookingNotices,
+  markBookingNoticeRead,
   type BookingNotice,
 } from '../../api/bookingNotices';
 import { shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import { BookingNoticeDialog } from '../../components/dashboard/BookingNoticeDialog';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
+import { useToast } from '../../components/ToastProvider';
 import {
   PAYMENT_METHOD_LABEL,
   STATUS_LABEL,
@@ -19,7 +21,10 @@ import { formatSchedule } from '../../dashboard/venueTime';
 
 export function NotificationsPage() {
   const data = useVenueData();
+  const queryClient = useQueryClient();
+  const toast = useToast();
   const [selected, setSelected] = useState<BookingNotice | null>(null);
+  const listKey = bookingNoticeKeys.list(data.establishmentId ?? 'none');
 
   // Un aviso pertenece a una sede: al cambiarla, el diálogo anterior deja de
   // ser válido aunque el componente siga montado.
@@ -27,8 +32,56 @@ export function NotificationsPage() {
     setSelected(null);
   }, [data.establishmentId]);
 
+  /**
+   * El leído se persiste en la API al abrir (`recipient.readAt`). Se actualiza
+   * la lista en memoria antes de la respuesta para que el indicador cambie sin
+   * esperar; el servidor sigue siendo la fuente definitiva al recargar.
+   */
+  const markRead = useMutation({
+    mutationFn: (notice: BookingNotice) =>
+      markBookingNoticeRead(data.establishmentId!, notice.id),
+    onSuccess: (receipt, notice) => {
+      queryClient.setQueryData<BookingNotice[]>(listKey, (current) =>
+        current?.map((item) =>
+          item.id === notice.id
+            ? {
+                ...item,
+                recipient: { ...item.recipient, readAt: receipt.readAt },
+              }
+            : item,
+        ),
+      );
+    },
+    onError: (error) => {
+      toast.error(apiMessage(error));
+      void queryClient.invalidateQueries({ queryKey: listKey });
+    },
+  });
+
+  const openNotice = (notice: BookingNotice) => {
+    // Se marca al abrir, no al recibir: el historial no se borra y el aviso
+    // sigue visible aunque la sede apague la notificación al Dueño.
+    if (!notice.recipient.readAt) {
+      queryClient.setQueryData<BookingNotice[]>(listKey, (current) =>
+        current?.map((item) =>
+          item.id === notice.id
+            ? {
+                ...item,
+                recipient: {
+                  ...item.recipient,
+                  readAt: new Date().toISOString(),
+                },
+              }
+            : item,
+        ),
+      );
+      markRead.mutate(notice);
+    }
+    setSelected(notice);
+  };
+
   const notices = useQuery({
-    queryKey: bookingNoticeKeys.list(data.establishmentId ?? 'none'),
+    queryKey: listKey,
     queryFn: () => fetchBookingNotices(data.establishmentId!),
     enabled: Boolean(data.establishmentId),
     retry: shouldRetry,
@@ -113,8 +166,18 @@ export function NotificationsPage() {
 
       {canRenderList && notices.isSuccess && notices.data.length > 0 ? (
         <ul className="dash-notice-list">
+          {/* El listado es el historial que devuelve la API: no se filtra por
+              el estado actual de la reserva ni por la opción de notificar al
+              Dueño. Un aviso de una reserva ya cancelada o de una sede que
+              apagó la opción sigue visible. */}
           {notices.data.map((notice) => {
             const status = statusByBooking.get(notice.bookingId);
+            const kind = notice.kind;
+            const title =
+              kind === 'cancelled' ? 'Reserva cancelada' : 'Reserva nueva';
+            // `recipient.readAt` es la fuente definitiva: lo persiste la API al
+            // abrir el aviso y no cambia al repetir la marca.
+            const unread = !notice.recipient.readAt;
             const schedule = formatSchedule(
               notice.startsAt,
               notice.endsAt,
@@ -125,14 +188,17 @@ export function NotificationsPage() {
               <li key={notice.id}>
                 <button
                   type="button"
-                  className="dash-notice"
-                  onClick={() => setSelected(notice)}
+                  className={`dash-notice${unread ? ' is-unread' : ''}`}
+                  aria-label={`${unread ? 'Aviso sin leer: ' : ''}${title} · ${notice.space.name}`}
+                  onClick={() => openNotice(notice)}
                 >
                   <span className="dash-notice-icon" aria-hidden="true">
                     <BellGlyph />
                   </span>
                   <span className="dash-notice-body">
-                    <strong>Reserva nueva · {notice.space.name}</strong>
+                    <strong>
+                      {title} · {notice.space.name}
+                    </strong>
                     <span>{schedule.schedule}</span>
                     <span>
                       {notice.client.displayName?.trim() || 'Jugador'} ·{' '}
@@ -141,6 +207,9 @@ export function NotificationsPage() {
                     </span>
                   </span>
                   <span className="dash-notice-side">
+                    {unread ? (
+                      <span className="dash-pill dash-pill-ok">Nuevo</span>
+                    ) : null}
                     {status ? (
                       <span
                         className={

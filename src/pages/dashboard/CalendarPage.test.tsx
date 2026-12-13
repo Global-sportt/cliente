@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
     today: '2026-12-05' as string | null,
   },
 }));
+const caps = vi.hoisted(() => ({ allowed: true }));
 
 vi.mock('../../api/venue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/venue')>();
@@ -23,6 +24,10 @@ vi.mock('../../api/venue', async (importOriginal) => {
     updateBookingStatus: api.updateBookingStatus,
   };
 });
+
+vi.mock('../../auth/useCapabilities', () => ({
+  useCapabilities: () => ({ hasCapability: (code: string) => code === 'eventos.gestionar' && caps.allowed, isLoading: false }),
+}));
 
 vi.mock('../../dashboard/useVenueContext', () => ({
   useVenueContext: () => ({ venues: [], establishmentId: api.venue.establishmentId }),
@@ -132,6 +137,7 @@ describe('CalendarPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetOwnerEvents();
+    caps.allowed = true;
     api.venue.establishmentId = 'est-1';
     api.venue.today = '2026-12-05';
     api.fetchAgenda.mockImplementation((_id: string, day: string) =>
@@ -328,5 +334,18 @@ describe('CalendarPage', () => {
       true,
     );
     expect(api.fetchAgenda).not.toHaveBeenCalled();
+  });
+
+  it('oculta la gestión de eventos sin la capacidad eventos.gestionar', async () => {
+    caps.allowed = false;
+
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: 'Calendario' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Nuevo evento/ })).toBeNull();
+    expect(screen.queryByLabelText('Eliminar Clase de prueba')).toBeNull();
+    expect(
+      screen.getByText('Tu plan no incluye la gestión de eventos.'),
+    ).toBeTruthy();
   });
 });

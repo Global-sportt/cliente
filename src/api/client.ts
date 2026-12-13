@@ -510,8 +510,20 @@ export async function logoutAll(): Promise<MessageResult> {
   }
 }
 
-export function startGoogleOAuth(): void {
-  const returnTo = encodeURIComponent("/auth/callback");
+function oauthReturnTo(from?: string | null): string {
+  // Solo rutas internas: una URL absoluta abriría un redirect fuera del portal
+  // y la API también la descartaría.
+  const safe =
+    from && from.startsWith("/") && !from.startsWith("//") && from.length <= 512
+      ? from
+      : null;
+  return safe
+    ? `/auth/callback?${new URLSearchParams({ from: safe }).toString()}`
+    : "/auth/callback";
+}
+
+export function startGoogleOAuth(from?: string | null): void {
+  const returnTo = encodeURIComponent(oauthReturnTo(from));
   window.location.assign(
     `${API_BASE}/auth/oauth/google/start?return_to=${returnTo}`,
   );
