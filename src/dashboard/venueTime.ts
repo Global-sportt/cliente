@@ -84,6 +84,11 @@ export function dayKeyFromInstant(instant: string, timeZone: string): string {
   return dateInTimeZone(timeZone, new Date(instant));
 }
 
+/** Mes calendario local (`YYYY-MM`) de una fecha de la sede. */
+export function currentMonth(today: string): string {
+  return today.slice(0, 7);
+}
+
 export function formatClock(instant: string, timeZone: string): string {
   return new Intl.DateTimeFormat('es-CO', {
     hour: 'numeric',

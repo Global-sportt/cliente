@@ -20,7 +20,17 @@ export interface EstablishmentDetail {
   timezone: string;
   currency: string;
   status: EstablishmentStatus;
+  address?: string | null;
+  city?: string | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
+  cancellationPolicy?: string | null;
+  usagePolicy?: string | null;
+  rules?: string | null;
+  /** Solo con `establishment:read`; nunca en el perfil público. */
+  transferKey?: string | null;
   paymentReminderMessageTemplate?: string | null;
+  notifyOwnerOnBooking?: boolean;
   createdAt: string;
 }
 
@@ -85,6 +95,7 @@ export interface SpaceAvailability {
 
 export const establishmentKeys = {
   mine: ['me', 'establishments'] as const,
+  adminList: ['admin', 'establishments'] as const,
   detail: (establishmentId: string) =>
     ['establishment', establishmentId] as const,
   spaces: (establishmentId: string) => ['spaces', establishmentId] as const,
@@ -96,6 +107,15 @@ export function fetchMyEstablishments(): Promise<MyEstablishment[]> {
   return requestForCurrentSession<MyEstablishment[]>('/me/establishments', {
     clearSessionOnStatus: [401],
   });
+}
+
+/**
+ * Listado de plataforma (`GET /admin/establishments`). Solo responde al
+ * administrador maestro; se usa para que pueda elegir cualquier sede en el
+ * resumen sin depender de una membresía.
+ */
+export function fetchAdminEstablishments(): Promise<EstablishmentDetail[]> {
+  return request<EstablishmentDetail[]>('/admin/establishments');
 }
 
 export interface CreatedEstablishmentDefaultSpace {

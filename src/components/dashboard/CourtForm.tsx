@@ -359,8 +359,8 @@ export function CourtForm({
 
   if (!canWrite) {
     return (
-      <div className="panel space-form">
-        <div className="panel-heading">
+      <div className="dash-card space-form">
+        <div className="dash-card-head">
           <h2>{space ? 'Editar cancha' : 'Nueva cancha'}</h2>
           <button
             className="button button-ghost button-compact"
@@ -379,8 +379,8 @@ export function CourtForm({
   }
 
   return (
-    <form className="panel space-form" onSubmit={handleSubmit} noValidate>
-      <div className="panel-heading">
+    <form className="dash-card space-form" onSubmit={handleSubmit} noValidate>
+      <div className="dash-card-head">
         <h2>{space ? 'Editar cancha' : 'Nueva cancha'}</h2>
         <button
           className="button button-ghost button-compact"

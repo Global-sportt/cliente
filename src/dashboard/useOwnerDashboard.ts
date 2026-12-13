@@ -275,6 +275,8 @@ export function useOwnerDashboard() {
     activity,
     activityState,
     content,
+    /** Rol del usuario en la plataforma; el checklist de inicio es del dueño. */
+    role: { owner: owner.owner, staff: owner.staff },
     hasVenues: venues.length > 0,
     pending: owner.pendingEstablishments,
     error: owner.establishmentsError,
