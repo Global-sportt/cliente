@@ -51,6 +51,12 @@ import {
 
 const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
 
+/** Sede y fecha que viajan a `closeDay` / `reopenDay`. */
+interface DayCloseTarget {
+  establishmentId: string;
+  date: string;
+}
+
 export function ReportsPage() {
   const data = useVenueData();
   const permissions = usePermissions(data.establishmentId ?? undefined);
@@ -208,16 +214,20 @@ export function ReportsPage() {
     await exportRows(movements, suffix);
   }
 
+  /**
+   * Sede y fecha del cierre. La mutación las recibe como variables para que el
+   * aviso de conflicto y el override se refieran siempre a la sede y la fecha
+   * que produjeron el 409, no a las que la pantalla muestra después.
+   */
   const dayAction = useMutation({
-    mutationFn: () => {
-      if (!data.establishmentId || !data.today) throw new Error('No hay una sede activa.');
-      return closed
-        ? reopenDay(data.establishmentId, data.today)
-        : closeDay(data.establishmentId, data.today);
-    },
-    onSuccess: async () => {
-      if (!data.establishmentId) return;
-      await queryClient.invalidateQueries({ queryKey: ['day-closes', data.establishmentId] });
+    mutationFn: (target: DayCloseTarget) =>
+      closed
+        ? reopenDay(target.establishmentId, target.date)
+        : closeDay(target.establishmentId, target.date),
+    onSuccess: async (_result, target) => {
+      await queryClient.invalidateQueries({
+        queryKey: ['day-closes', target.establishmentId],
+      });
     },
   });
 
@@ -227,17 +237,31 @@ export function ReportsPage() {
    * es el dueño quien decide cerrar igual.
    */
   const overrideClose = useMutation({
-    mutationFn: () => {
-      if (!data.establishmentId || !data.today) throw new Error('No hay una sede activa.');
-      return closeDay(data.establishmentId, data.today, { overrideOpenShifts: true });
-    },
-    onSuccess: async () => {
-      if (!data.establishmentId) return;
-      await queryClient.invalidateQueries({ queryKey: ['day-closes', data.establishmentId] });
+    mutationFn: (target: DayCloseTarget) =>
+      closeDay(target.establishmentId, target.date, { overrideOpenShifts: true }),
+    onSuccess: async (_result, target) => {
+      await queryClient.invalidateQueries({
+        queryKey: ['day-closes', target.establishmentId],
+      });
     },
   });
 
-  const openShiftsConflict = isOpenShiftsConflict(dayAction.error);
+  const currentTarget: DayCloseTarget | null =
+    data.establishmentId && data.today
+      ? { establishmentId: data.establishmentId, date: data.today }
+      : null;
+  /**
+   * El conflicto pertenece a la petición que falló. Si el dueño cambió de sede
+   * o de día, el aviso deja de mostrarse en vez de cerrar otra jornada.
+   */
+  const conflictTarget = isOpenShiftsConflict(dayAction.error)
+    ? (dayAction.variables ?? null)
+    : null;
+  const openShiftsConflict =
+    conflictTarget !== null &&
+    currentTarget !== null &&
+    conflictTarget.establishmentId === currentTarget.establishmentId &&
+    conflictTarget.date === currentTarget.date;
   const mayOverride = canOverrideOpenShifts({
     hasUpdatePermission: permissions.requirePermission('establishment:update', {
       scope: 'tenant',
@@ -346,7 +370,9 @@ export function ReportsPage() {
           closed={closed}
           pending={dayAction.isPending}
           disabled={!data.today || !data.establishmentId || data.dayCloses.isError}
-          onToggle={() => dayAction.mutate()}
+          onToggle={() => {
+            if (currentTarget) dayAction.mutate(currentTarget);
+          }}
         />
         {data.dayCloses.isPending && data.establishmentId && <p className="dash-empty">Cargando cierres…</p>}
         {data.dayCloses.isError && <p className="dash-empty">{apiMessage(data.dayCloses.error)}</p>}
@@ -361,7 +387,9 @@ export function ReportsPage() {
                 type="button"
                 className="button button-primary"
                 disabled={overrideClose.isPending}
-                onClick={() => overrideClose.mutate()}
+                onClick={() => {
+                  if (conflictTarget) overrideClose.mutate(conflictTarget);
+                }}
               >
                 {overrideClose.isPending
                   ? 'Cerrando el día…'
