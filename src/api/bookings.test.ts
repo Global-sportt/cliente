@@ -11,7 +11,9 @@ vi.mock('./client', () => ({
 import {
   fetchAllEstablishmentBookings,
   fetchEstablishmentBookings,
+  fetchMyBookings,
   findEstablishmentBookingInList,
+  myBookingKeys,
   normalizePaginatedBookings,
   updateBookingStatus,
 } from './bookings';
@@ -96,5 +98,41 @@ describe('bookings API', () => {
         data: { status: 'cancelled' },
       }),
     );
+  });
+});
+describe('reservas propias del jugador', () => {
+  beforeEach(() => {
+    request.mockReset();
+  });
+
+  it('consulta /me/bookings con el filtro y el cursor', async () => {
+    request.mockResolvedValue({ items: [{ id: 'b1' }], nextCursor: 'n2', hasMore: true });
+
+    const page = await fetchMyBookings({ status: 'confirmed', limit: 5, cursor: 'c1' });
+
+    expect(request).toHaveBeenCalledWith('/me/bookings', {
+      params: { status: 'confirmed', limit: 5, cursor: 'c1' },
+    });
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toBe('n2');
+  });
+
+  it('normaliza el array legacy de /me/bookings', async () => {
+    request.mockResolvedValue([{ id: 'b1' }]);
+
+    await expect(fetchMyBookings()).resolves.toEqual({
+      items: [{ id: 'b1' }],
+      nextCursor: null,
+      hasMore: false,
+    });
+  });
+
+  it('la clave de caché de mis reservas incluye la consulta', () => {
+    expect(myBookingKeys.list({ status: 'pending' })).toEqual([
+      'me',
+      'bookings',
+      'list',
+      { status: 'pending' },
+    ]);
   });
 });

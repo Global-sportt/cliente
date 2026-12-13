@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError } from './client';
 import {
   callErrorMessage,
+  callKeys,
   createCall,
+  fetchCall,
   fetchCalls,
   joinCall,
   normalizeCall,
@@ -44,6 +46,10 @@ const detail = {
   createdAt: '2026-12-10T10:00:00.000Z',
   participants: [{ userId: 'player-2', joinedAt: '2026-12-10T11:00:00.000Z' }],
 };
+
+function failure(status: number, code: string): ApiError {
+  return new ApiError(status, { status, code, message: 'x' });
+}
 
 describe('convocatorias: contrato', () => {
   it('normaliza el listado sin datos personales', () => {
@@ -184,6 +190,72 @@ describe('convocatorias: copy de errores', () => {
 
   it('usa una frase propia para fallos desconocidos', () => {
     expect(callErrorMessage(new Error('x'), 'create')).toBe(
+      'No pudimos completar la solicitud. Intenta de nuevo.',
+    );
+  });
+});
+
+describe('convocatorias: detalle y claves de caché', () => {
+  it('consulta el detalle con el id codificado', async () => {
+    transport = installTransport(() => ({ status: 200, data: detail }));
+
+    const call = await fetchCall('call/1');
+
+    expect(transport.requests[0].url).toBe('/calls/call%2F1');
+    expect(call.id).toBe('call-1');
+  });
+
+  it('rechaza un detalle sin los campos mínimos', async () => {
+    transport = installTransport(() => ({ status: 200, data: { id: 'call-1' } }));
+
+    await expect(fetchCall('call-1')).rejects.toMatchObject({
+      status: 502,
+      problem: { code: 'CALL_CONTRACT_INVALID' },
+    });
+  });
+
+  it('la clave por reserva incluye la reserva', () => {
+    expect(callKeys.byBooking('booking-1')).toEqual(['calls', 'booking', 'booking-1']);
+    expect(callKeys.list()).toEqual(['calls', 'list']);
+    expect(callKeys.detail('call-1')).toEqual(['calls', 'detail', 'call-1']);
+  });
+
+  it('traduce cada código de negocio del API', () => {
+    const cases: Array<[string, string]> = [
+      ['CAPABILITY_DENIED', 'plan'],
+      ['CALL_ALREADY_EXISTS', 'ya tiene una convocatoria'],
+      ['CALL_BOOKING_NOT_CONFIRMED', 'reserva confirmada'],
+      ['BOOKING_NOT_FOUND', 'no está entre las tuyas'],
+      ['CALL_ALREADY_JOINED', 'Ya estás anotado'],
+      ['CALL_FULL', 'no quedan cupos'],
+      ['CALL_NOT_OPEN', 'ya cerró'],
+      ['CALL_ORGANIZER_CANNOT_JOIN', 'la lanzaste tú'],
+      ['CALL_NOT_FOUND', 'ya no existe'],
+      ['VALIDATION_ERROR', 'descripción y los cupos'],
+    ];
+    for (const [code, expected] of cases) {
+      expect(callErrorMessage(failure(409, code), 'join')).toContain(expected);
+    }
+  });
+
+  it('separa el 403 del listado y de las acciones', () => {
+    expect(callErrorMessage(failure(403, 'PERMISSION_DENIED'), 'list')).toContain(
+      'ver las convocatorias',
+    );
+    expect(callErrorMessage(failure(403, 'PERMISSION_DENIED'), 'join')).toContain(
+      'esta acción',
+    );
+  });
+
+  it('sin conexión, 401 y 5xx tienen frases propias', () => {
+    expect(callErrorMessage(failure(0, 'NETWORK'), 'list')).toContain('conectar');
+    expect(callErrorMessage(failure(401, 'UNAUTHORIZED'), 'list')).toContain(
+      'sesión expiró',
+    );
+    expect(callErrorMessage(failure(502, 'BAD_GATEWAY'), 'create')).toContain(
+      'servidor',
+    );
+    expect(callErrorMessage(failure(418, 'TEAPOT'), 'create')).toBe(
       'No pudimos completar la solicitud. Intenta de nuevo.',
     );
   });

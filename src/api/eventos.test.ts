@@ -3,17 +3,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './client';
 import {
   createCompetition,
+  createMatch,
   createScheduleBlock,
+  createTeam,
   deleteScheduleBlock,
   fetchCalendar,
+  fetchCompetition,
   fetchCompetitions,
+  fetchMatches,
+  fetchMyRegistrations,
+  fetchPlayerCompetition,
   fetchPlayerCompetitions,
+  fetchPlayerTeams,
   fetchRegistrations,
+  fetchSports,
   fetchStandings,
+  fetchTeamJoinRequests,
+  joinTeam,
   payRegistration,
+  registerIndividual,
   registerMatchResult,
+  resolveTeamJoinRequest,
   scheduleConflict,
+  startRegistrationCardPayment,
+  updateCompetition,
   updateRegistrationStatus,
+  updateScheduleBlock,
 } from './eventos';
 import { installTransport } from './testTransport';
 
@@ -231,5 +246,113 @@ describe('eventos API del jugador', () => {
       establishmentId: 'est-1',
       sportCode: 'padel',
     });
+  });
+
+  it('sin deporte no envía el filtro sportCode', async () => {
+    transport.setHandler(() => ({ status: 200, data: [] }));
+
+    await fetchPlayerCompetitions('est-1');
+
+    expect(transport.requests[0].params).toEqual({ establishmentId: 'est-1' });
+  });
+
+  it('consulta detalle, equipos y solicitudes de ingreso', async () => {
+    transport.setHandler(() => ({ status: 200, data: {} }));
+
+    await fetchPlayerCompetition('comp/1');
+    await fetchPlayerTeams('comp/1');
+    await fetchTeamJoinRequests('team/1');
+    await fetchTeamJoinRequests('team/1', 'approved');
+
+    expect(transport.requests.map((r) => [r.method, r.url])).toEqual([
+      ['get', '/eventos/competencias/comp%2F1'],
+      ['get', '/eventos/competencias/comp%2F1/equipos'],
+      ['get', '/eventos/equipos/team%2F1/solicitudes'],
+      ['get', '/eventos/equipos/team%2F1/solicitudes'],
+    ]);
+    expect(transport.requests[2].params).toEqual({ status: 'pending' });
+    expect(transport.requests[3].params).toEqual({ status: 'approved' });
+  });
+
+  it('crea equipo, se une y resuelve solicitudes con su cuerpo', async () => {
+    transport.setHandler(() => ({ status: 201, data: {} }));
+
+    await createTeam('comp-1', { name: 'Los Tigres', visibility: 'private' });
+    await joinTeam('team-1');
+    await resolveTeamJoinRequest('team-1', 'req-1', 'rejected');
+
+    expect(JSON.parse(transport.requests[0].data)).toEqual({
+      name: 'Los Tigres',
+      visibility: 'private',
+    });
+    expect(transport.requests[1].method).toBe('post');
+    expect(transport.requests[1].data).toBeUndefined();
+    expect(transport.requests[2].method).toBe('patch');
+    expect(JSON.parse(transport.requests[2].data)).toEqual({ status: 'rejected' });
+  });
+
+  it('inscribe individualmente, inicia el pago y lista mis inscripciones', async () => {
+    transport.setHandler(() => ({ status: 201, data: {} }));
+
+    await registerIndividual('comp-1');
+    await startRegistrationCardPayment('reg-1');
+    await fetchMyRegistrations();
+
+    expect(JSON.parse(transport.requests[0].data)).toEqual({});
+    expect(transport.requests[1].url).toBe('/eventos/inscripciones/reg-1/pago-davipay');
+    expect(transport.requests[2].url).toBe('/me/eventos/inscripciones');
+  });
+});
+
+describe('eventos API de la sede (lecturas y ediciones)', () => {
+  it('lista los deportes de la sede', async () => {
+    transport.setHandler(() => ({ status: 200, data: [] }));
+
+    await fetchSports('est-1');
+
+    expect(transport.requests[0].url).toBe('/establishments/est-1/eventos/deportes');
+  });
+
+  it('consulta y edita una competencia por id codificado', async () => {
+    transport.setHandler(() => ({ status: 200, data: {} }));
+
+    await fetchCompetition('est-1', 'c/1');
+    await updateCompetition('est-1', 'c/1', { status: 'published' });
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/eventos/competencias/c%2F1',
+    );
+    expect(transport.requests[1].method).toBe('patch');
+    expect(JSON.parse(transport.requests[1].data)).toEqual({ status: 'published' });
+  });
+
+  it('lista y crea partidos con filtros y cuerpo', async () => {
+    transport.setHandler(() => ({ status: 201, data: {} }));
+
+    await fetchMatches('est-1', 'c1', { groupId: 'g1', status: 'scheduled' });
+    await createMatch('est-1', 'c1', {
+      homeRegistrationId: 'r1',
+      awayRegistrationId: 'r2',
+      scheduledAt: '2026-12-20T15:00:00.000Z',
+    });
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/eventos/competencias/c1/partidos',
+    );
+    expect(transport.requests[0].params).toEqual({ groupId: 'g1', status: 'scheduled' });
+    expect(transport.requests[1].method).toBe('post');
+  });
+
+  it('reprograma un bloque del calendario con PATCH', async () => {
+    transport.setHandler(() => ({ status: 200, data: {} }));
+
+    await updateScheduleBlock('est-1', 'c1', 'b/1', {
+      startsAt: '2026-12-20T15:00:00.000Z',
+    });
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/eventos/competencias/c1/calendario/b%2F1',
+    );
+    expect(transport.requests[0].method).toBe('patch');
   });
 });
