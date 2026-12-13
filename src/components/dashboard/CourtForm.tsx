@@ -11,6 +11,11 @@ import {
   type SpaceSummary,
 } from '../../api/establishments';
 import {
+  SPACE_IMAGE_ACCEPT,
+  uploadSpaceImage,
+  validateImageFile,
+} from '../../api/uploads';
+import {
   buildOperatingHours,
   defaultCourtWeek,
   hoursSignature,
@@ -21,6 +26,7 @@ import {
   type CourtDayDraft,
 } from '../../dashboard/courtSchedule';
 import { courtPhotoSrc } from '../../dashboard/model';
+import { usePermissions } from '../../auth/usePermissions';
 import { Alert } from '../Alert';
 import { Field } from '../Field';
 
@@ -185,6 +191,16 @@ export function CourtForm({
   onSaved,
 }: CourtFormProps) {
   const queryClient = useQueryClient();
+  const { requirePermission } = usePermissions(establishmentId);
+  // La API exige space:create/space:update para la cancha y schedule:manage
+  // para la grilla. Sin el permiso no se pinta el control: no se ofrece una
+  // acción que terminaría en 403.
+  const canWrite = space
+    ? requirePermission('space:update')
+    : requirePermission('space:create');
+  const canSchedule = requirePermission('schedule:manage');
+  const canUpload = requirePermission('establishment:update');
+
   const [values, setValues] = useState<SpaceFormValues>(() =>
     initialValues(space),
   );
@@ -192,6 +208,11 @@ export function CourtForm({
     space ? weekFromHours(space.operatingHours) : defaultCourtWeek(),
   );
   const [errors, setErrors] = useState<SpaceFormErrors>({});
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  // El error del archivo es independiente del campo URL: sobrevive al envío
+  // para que el dueño vea por qué su imagen no se subió.
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const createdRef = useRef<SpaceSummary | null>(null);
 
   const mutation = useMutation({
@@ -199,6 +220,7 @@ export function CourtForm({
       values: SpaceFormValues;
       hours: CourtDayDraft[];
       imageUrl: string;
+      file: File | null;
     }) => {
       const built = buildSpaceInput(input.values);
       if (!built.input) throw new Error('Datos incompletos.');
@@ -214,9 +236,20 @@ export function CourtForm({
         saved = await updateSpace(establishmentId, saved.id, built.input);
       }
 
-      // The image is update-only in the API: a new court receives it through a
-      // PATCH right after the create so a failed PATCH can be retried alone.
-      if (image.choice.kind === 'custom') {
+      // La imagen es update-only en la API: una cancha nueva la recibe con un
+      // PATCH inmediato para que un fallo de imagen se pueda reintentar solo.
+      if (input.file) {
+        // La carga la firma el servicio de gestión y el objeto queda en la
+        // ruta de la sede; guardamos la URL pública que devuelve el ticket.
+        const publicUrl = await uploadSpaceImage(
+          establishmentId,
+          saved.id,
+          input.file,
+        );
+        saved = await updateSpace(establishmentId, saved.id, {
+          presentationImageUrl: publicUrl,
+        });
+      } else if (image.choice.kind === 'custom') {
         if (saved.presentationImageUrl !== image.choice.url) {
           saved = await updateSpace(establishmentId, saved.id, {
             presentationImageUrl: image.choice.url,
@@ -229,7 +262,10 @@ export function CourtForm({
       }
 
       const currentHours = space?.operatingHours ?? [];
-      if (!space || weekSignature(input.hours) !== hoursSignature(currentHours)) {
+      if (
+        canSchedule &&
+        (!space || weekSignature(input.hours) !== hoursSignature(currentHours))
+      ) {
         await replaceOperatingHours(establishmentId, saved.id, hours);
       }
 
@@ -272,13 +308,15 @@ export function CourtForm({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!canWrite) return;
     const result = buildSpaceInput(values);
-    const image = parseImageChoice(values.imageUrl);
+    const image = parseImageChoice(photoFile ? '' : values.imageUrl);
     // An existing court whose grid the owner did not touch keeps its windows:
     // a court without hours must still be editable (name, price, status).
+    // Sin schedule:manage la grilla no se toca ni se valida.
     const gridChanged =
-      !space ||
-      weekSignature(week) !== hoursSignature(space.operatingHours ?? []);
+      canSchedule &&
+      (!space || weekSignature(week) !== hoursSignature(space.operatingHours ?? []));
     const grid = gridChanged
       ? buildOperatingHours(week)
       : { errors: {}, hours: [] };
@@ -291,13 +329,54 @@ export function CourtForm({
     if (!result.input || image.error || Object.keys(grid.errors).length > 0) {
       return;
     }
-    mutation.mutate({ values, hours: week, imageUrl: values.imageUrl });
+    mutation.mutate({ values, hours: week, imageUrl: values.imageUrl, file: photoFile });
   };
 
-  const preview = values.imageUrl.trim() || courtPhotoSrc();
+  const choosePhoto = (file: File | null) => {
+    setPhotoFile(null);
+    setPhotoPreview(null);
+    setPhotoError(null);
+    if (!file) return;
+
+    const validation = validateImageFile(file);
+    if (!validation.ok) {
+      setPhotoError(validation.error);
+      return;
+    }
+    setPhotoFile(file);
+    // Vista previa local del archivo elegido; el navegador puede no soportar
+    // object URLs (jsdom), en cuyo caso se conserva la imagen actual.
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      setPhotoPreview(URL.createObjectURL(file));
+    }
+  };
+
+  const preview = photoPreview ?? (values.imageUrl.trim() || courtPhotoSrc());
+  const photoFieldError = photoError ?? fieldError('imageUrl');
   const retry = () => {
     if (mutation.variables) mutation.mutate(mutation.variables);
   };
+
+  if (!canWrite) {
+    return (
+      <div className="panel space-form">
+        <div className="panel-heading">
+          <h2>{space ? 'Editar cancha' : 'Nueva cancha'}</h2>
+          <button
+            className="button button-ghost button-compact"
+            type="button"
+            onClick={onClose}
+          >
+            Cerrar
+          </button>
+        </div>
+        <p className="field-hint" role="status">
+          Tu membresía no tiene permiso para {space ? 'editar' : 'crear'}{' '}
+          canchas en esta sede. Pide a un dueño que revise tu acceso.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <form className="panel space-form" onSubmit={handleSubmit} noValidate>
@@ -407,25 +486,53 @@ export function CourtForm({
           </span>
         </div>
         <div className="field field-span">
-          <label htmlFor="space-image-url">Foto de la cancha (URL)</label>
+          <label htmlFor="space-image-url">Foto de la cancha</label>
           <div className="court-image-field">
             <img className="court-image-preview" src={preview} alt="" />
             <div>
+              {canUpload ? (
+                <input
+                  id="space-image-file"
+                  name="space-image-file"
+                  type="file"
+                  accept={SPACE_IMAGE_ACCEPT}
+                  aria-label="Subir foto de la cancha"
+                  aria-invalid={Boolean(photoFieldError) || undefined}
+                  aria-describedby={
+                    photoFieldError ? 'space-image-error' : undefined
+                  }
+                  onChange={(event) => choosePhoto(event.target.files?.[0] ?? null)}
+                />
+              ) : (
+                <span className="field-hint">
+                  Necesitas establishment:update para subir la foto.
+                </span>
+              )}
               <input
                 id="space-image-url"
                 name="space-image-url"
                 value={values.imageUrl}
-                onChange={(event) => update('imageUrl', event.target.value)}
-                aria-invalid={Boolean(fieldError('imageUrl')) || undefined}
+                onChange={(event) => {
+                  setPhotoFile(null);
+                  setPhotoPreview(null);
+                  setPhotoError(null);
+                  update('imageUrl', event.target.value);
+                }}
+                aria-invalid={Boolean(photoFieldError) || undefined}
+                aria-describedby={
+                  photoFieldError ? 'space-image-error' : undefined
+                }
                 placeholder="https://cdn.example.com/cancha.jpg"
                 maxLength={500}
               />
               <span className="field-hint">
-                Opcional. Si la dejas vacía usamos la imagen predeterminada.
+                {photoFile
+                  ? 'La imagen elegida se sube a la API al guardar y reemplaza la URL.'
+                  : 'Opcional: sube JPG, PNG o WebP de hasta 20 MB, o pega una URL. Si la dejas vacía usamos la imagen predeterminada.'}
               </span>
-              {fieldError('imageUrl') && (
-                <span className="field-error" role="alert">
-                  {fieldError('imageUrl')}
+              {photoFieldError && (
+                <span id="space-image-error" className="field-error" role="alert">
+                  {photoFieldError}
                 </span>
               )}
             </div>
@@ -433,11 +540,12 @@ export function CourtForm({
         </div>
       </div>
 
-      <fieldset className="court-week">
-        <legend>Grilla semanal</legend>
+      <fieldset className="court-week" disabled={!canSchedule}>
+        <legend>Grilla semanal{canSchedule ? '' : ' (solo lectura)'}</legend>
         <p className="field-hint">
-          Activa los días y define apertura y cierre. Se guarda la primera
-          franja de cada día; las excepciones por fecha se administran aparte.
+          {canSchedule
+            ? 'Activa los días y define apertura y cierre. Se guarda la primera franja de cada día; las excepciones por fecha se administran aparte.'
+            : 'Necesitas schedule:manage para editar la grilla. Puedes guardar el resto de la cancha sin tocarla.'}
         </p>
         {errors.week && (
           <span className="field-error" role="alert">
@@ -454,6 +562,7 @@ export function CourtForm({
                   <input
                     type="checkbox"
                     checked={day.enabled}
+                    disabled={!canSchedule}
                     aria-label={`Abrir ${name}`}
                     onChange={(event) =>
                       updateDay(day.dayOfWeek, { enabled: event.target.checked })
@@ -468,7 +577,7 @@ export function CourtForm({
                     step={900}
                     value={day.opensAt}
                     aria-label={`Apertura ${name}`}
-                    disabled={!day.enabled}
+                    disabled={!canSchedule || !day.enabled}
                     onChange={(event) =>
                       updateDay(day.dayOfWeek, { opensAt: event.target.value })
                     }
@@ -481,7 +590,7 @@ export function CourtForm({
                     step={900}
                     value={day.closesAt}
                     aria-label={`Cierre ${name}`}
-                    disabled={!day.enabled}
+                    disabled={!canSchedule || !day.enabled}
                     onChange={(event) =>
                       updateDay(day.dayOfWeek, { closesAt: event.target.value })
                     }
