@@ -5791,6 +5791,29 @@ h3 {
   list-style: none;
 }
 
+.dash-notice-item {
+  display: grid;
+  gap: 8px;
+}
+
+.dash-notice-retry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border: 1px solid #f0c9bd;
+  border-radius: 14px;
+  background: #fff7f4;
+}
+
+.dash-notice-retry p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #8a3a20;
+}
+
 .dash-notice {
   display: flex;
   width: 100%;
