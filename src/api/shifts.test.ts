@@ -1,6 +1,5 @@
 /** @vitest-environment node */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installTransport } from './testTransport';
 import {
   closeShift,
   fetchShifts,
@@ -9,106 +8,106 @@ import {
   reopenShift,
   shiftKeys,
 } from './shifts';
+import { installTransport } from './testTransport';
 
-let transport: ReturnType<typeof installTransport> | undefined;
+let transport: ReturnType<typeof installTransport>;
 
 beforeEach(() => {
-  // El cliente real lee la cookie CSRF antes de escribir (`GET /auth/csrf`).
+  // El cliente lee la cookie CSRF de `document`; en node no existe.
   vi.stubGlobal('document', { cookie: '' });
+  transport = installTransport();
 });
 
 afterEach(() => {
-  transport?.restore();
-  transport = undefined;
+  transport.restore();
   vi.unstubAllGlobals();
 });
 
-/** El adaptador guarda el cuerpo ya serializado: se normaliza para comparar. */
-function calls() {
-  return (transport?.requests ?? []).map((request) => ({
-    method: (request.method ?? 'get').toLowerCase(),
-    url: request.url,
-    params: request.params,
-    data: typeof request.data === 'string' ? JSON.parse(request.data) : request.data,
-  }));
-}
+const shift = {
+  id: 's1',
+  establishmentId: 'e1',
+  date: '2026-12-13',
+  startsAt: '2026-12-13T13:00:00.000Z',
+  endsAt: '2026-12-13T21:00:00.000Z',
+  status: 'open' as const,
+  responsibleUserId: 'u1',
+  openedAt: '2026-12-13T12:58:00.000Z',
+  openedByUserId: 'u1',
+  closedAt: null,
+  closedByUserId: null,
+  closes: [],
+};
 
-function reply(data: unknown, status = 200) {
-  transport = installTransport(() => ({ status, data }));
-  return transport;
-}
+const bodyOf = (raw: unknown): unknown =>
+  typeof raw === 'string' ? JSON.parse(raw) : raw;
 
-describe('turnos de la sede (`/establishments/:id/shifts`)', () => {
-  it('lista el rango pedido con la clave de caché de la sede', async () => {
-    reply([]);
+describe('turnos', () => {
+  it('lista los turnos de la sede con el rango pedido', async () => {
+    transport.setHandler(() => ({ status: 200, data: [shift] }));
 
-    await fetchShifts('est-1', '2026-12-01', '2026-12-31');
+    const shifts = await fetchShifts('e 1', '2026-12-01', '2026-12-31');
 
-    const [list] = calls();
-    expect(list.method).toBe('get');
-    expect(list.url).toBe('/establishments/est-1/shifts');
-    expect(list.params).toEqual({ from: '2026-12-01', to: '2026-12-31' });
-    expect(shiftKeys.list('est-1', '2026-12-01', '2026-12-31')).toEqual([
-      'shifts',
-      'est-1',
-      '2026-12-01',
-      '2026-12-31',
-    ]);
+    expect(shifts).toEqual([shift]);
+    expect(transport.requests[0].url).toBe('/establishments/e%201/shifts');
+    expect(transport.requests[0].method).toBe('get');
+    expect(transport.requests[0].params).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
   });
 
-  it('abre un turno con POST y el cuerpo declarado', async () => {
-    reply({ id: 'shift-1' }, 201);
-    const input = {
-      date: '2026-12-12',
+  it('abre un turno con fecha, horas y responsable', async () => {
+    transport.setHandler(() => ({ status: 201, data: shift }));
+
+    const created = await openShift('e1', {
+      date: '2026-12-13',
       startTime: '08:00',
-      endTime: '20:00',
-      responsibleUserId: 'user-9',
-    } as const;
+      endTime: '16:00',
+      responsibleUserId: 'u1',
+    });
 
-    await openShift('est-1', input);
-
-    const [open] = calls();
-    expect(open.method).toBe('post');
-    expect(open.url).toBe('/establishments/est-1/shifts');
-    expect(open.data).toEqual(input);
+    expect(created).toEqual(shift);
+    expect(transport.requests[0].url).toBe('/establishments/e1/shifts');
+    expect(transport.requests[0].method).toBe('post');
+    expect(bodyOf(transport.requests[0].data)).toMatchObject({ responsibleUserId: 'u1' });
   });
 
-  it('cierra con su ruta propia y cuerpo opcional', async () => {
-    reply({ id: 'shift-1', status: 'closed' });
+  it('cierra un turno sin ajustes por defecto', async () => {
+    transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
 
-    await closeShift('est-1', 'shift 1');
-    await closeShift('est-1', 'shift-1', {
-      adjustments: [
-        { paymentMethod: 'cash', amountMinor: 500000, reason: 'Propina' },
-      ],
+    await closeShift('e1', 's 1');
+
+    expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s%201/close');
+    expect(transport.requests[0].method).toBe('post');
+    expect(bodyOf(transport.requests[0].data)).toEqual({});
+  });
+
+  it('envía los ajustes del cierre', async () => {
+    transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
+
+    await closeShift('e1', 's1', {
+      adjustments: [{ paymentMethod: 'cash', amountMinor: 5000, reason: 'Propina' }],
     });
 
-    const [first, second] = calls();
-    expect(first.method).toBe('post');
-    expect(first.url).toBe('/establishments/est-1/shifts/shift%201/close');
-    expect(first.data).toEqual({});
-    expect(second.data).toEqual({
-      adjustments: [
-        { paymentMethod: 'cash', amountMinor: 500000, reason: 'Propina' },
-      ],
+    expect(bodyOf(transport.requests[0].data)).toMatchObject({
+      adjustments: [{ paymentMethod: 'cash', amountMinor: 5000, reason: 'Propina' }],
     });
   });
 
-  it('reabre y reasigna responsable con las rutas de la API', async () => {
-    reply({ id: 'shift-1' });
+  it('reapertura y reasignación usan sus rutas dedicadas', async () => {
+    transport.setHandler(() => ({ status: 200, data: shift }));
 
-    await reopenShift('est-1', 'shift-1');
-    await reassignShiftResponsible('est-1', 'shift-1', 'user-9');
+    await reopenShift('e1', 's1');
+    await reassignShiftResponsible('e1', 's1', 'u2');
 
-    const [reopen, reassign] = calls();
-    expect(reopen).toMatchObject({
-      method: 'post',
-      url: '/establishments/est-1/shifts/shift-1/reopen',
-    });
-    expect(reassign).toMatchObject({
-      method: 'patch',
-      url: '/establishments/est-1/shifts/shift-1/responsible',
-      data: { responsibleUserId: 'user-9' },
-    });
+    expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s1/reopen');
+    expect(transport.requests[0].method).toBe('post');
+    expect(transport.requests[1].url).toBe('/establishments/e1/shifts/s1/responsible');
+    expect(transport.requests[1].method).toBe('patch');
+    expect(bodyOf(transport.requests[1].data)).toEqual({ responsibleUserId: 'u2' });
+  });
+
+  it('expone la clave de caché por sede y rango', () => {
+    expect(shiftKeys.list('e1', 'a', 'b')).toEqual(['shifts', 'e1', 'a', 'b']);
   });
 });

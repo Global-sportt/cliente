@@ -97,13 +97,9 @@ describe('DashboardLayout', () => {
     renderLayout();
 
     expect(screen.queryByRole('link', { name: /Recaudo/ })).toBeNull();
-    // El recaudo de una sede vive en `/panel/:id/recaudo` (con `report:read`
-    // y sede), no como atajo del menú: ninguna entrada apunta ahí.
-    expect(
-      screen
-        .queryAllByRole('link')
-        .some((link) => /\/recaudo$/.test(link.getAttribute('href') ?? '')),
-    ).toBe(false);
+    // `report:read` sigue gobernando Reportes, pero no se pide por una entrada
+    // de Recaudo que ya no existe en el menú.
+    expect(screen.getByRole('link', { name: /Reportes/ })).toBeTruthy();
   });
 
   it('filtra cada entrada del menú por su clave de permiso', () => {

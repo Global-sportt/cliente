@@ -160,4 +160,24 @@ describe('contrato de promociones y códigos', () => {
         'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.',
     });
   });
+
+  it('ignora detalles inválidos y usa el mensaje por defecto del campo', async () => {
+    const { ApiError } = await import('./client');
+    const error = new ApiError(400, {
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Datos inválidos',
+      details: [
+        null,
+        { field: 42 },
+        { field: 'desconocido', constraints: ['x'] },
+        { field: 'description' },
+      ],
+    });
+
+    expect(promotionFormErrors(error)).toEqual({
+      fields: { description: 'Revisa este campo con los datos de la sede.' },
+      formError: null,
+    });
+  });
 });

@@ -1,77 +1,76 @@
 /** @vitest-environment node */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installTransport } from './testTransport';
 import {
   ASSIGNABLE_GROUP_LABEL,
   addMembership,
   removeMembership,
   updateMembership,
 } from './memberships';
+import { installTransport } from './testTransport';
 
-let transport: ReturnType<typeof installTransport> | undefined;
+let transport: ReturnType<typeof installTransport>;
 
 beforeEach(() => {
+  // El cliente lee la cookie CSRF de `document`; en node no existe.
   vi.stubGlobal('document', { cookie: '' });
+  transport = installTransport();
 });
 
 afterEach(() => {
-  transport?.restore();
-  transport = undefined;
+  transport.restore();
   vi.unstubAllGlobals();
 });
 
-function calls() {
-  return (transport?.requests ?? []).map((request) => ({
-    method: (request.method ?? 'get').toLowerCase(),
-    url: request.url,
-    data: typeof request.data === 'string' ? JSON.parse(request.data) : request.data,
-  }));
-}
+const membership = {
+  id: 'm1',
+  establishmentId: 'e1',
+  userId: 'u2',
+  email: 'ana@mock.test',
+  displayName: 'Ana',
+  groupSlug: 'staff',
+  status: 'active',
+  createdAt: '2026-12-01T10:00:00.000Z',
+};
 
-function reply(data: unknown, status = 200) {
-  transport = installTransport(() => ({ status, data }));
-  return transport;
-}
+const bodyOf = (raw: unknown): unknown =>
+  typeof raw === 'string' ? JSON.parse(raw) : raw;
 
-describe('miembros de la sede (`/establishments/:id/memberships`)', () => {
-  it('etiqueta los grupos asignables con los nombres del portal', () => {
-    expect(ASSIGNABLE_GROUP_LABEL).toEqual({
-      staff: 'Administrador',
-      owner: 'Dueño',
+describe('membresías', () => {
+  it('etiqueta los grupos asignables', () => {
+    expect(ASSIGNABLE_GROUP_LABEL).toEqual({ owner: 'Dueño', staff: 'Administrador' });
+  });
+
+  it('agrega una membresía a la sede', async () => {
+    transport.setHandler(() => ({ status: 201, data: membership }));
+
+    const created = await addMembership('e 1', { userId: 'u2', groupSlug: 'staff' });
+
+    expect(created).toEqual(membership);
+    expect(transport.requests[0].url).toBe('/establishments/e%201/memberships');
+    expect(transport.requests[0].method).toBe('post');
+    expect(bodyOf(transport.requests[0].data)).toEqual({
+      userId: 'u2',
+      groupSlug: 'staff',
     });
   });
 
-  it('invita con POST y el usuario declarado', async () => {
-    reply({ id: 'm-1', status: 'invited' }, 201);
-    const input = { userId: 'user-9', groupSlug: 'staff' } as const;
+  it('actualiza estado o grupo por PATCH', async () => {
+    transport.setHandler(() => ({ status: 200, data: membership }));
 
-    await addMembership('est-1', input);
+    await updateMembership('e1', 'm 1', { status: 'suspended' });
 
-    const [invite] = calls();
-    expect(invite.method).toBe('post');
-    expect(invite.url).toBe('/establishments/est-1/memberships');
-    expect(invite.data).toEqual(input);
+    expect(transport.requests[0].url).toBe('/establishments/e1/memberships/m%201');
+    expect(transport.requests[0].method).toBe('patch');
+    expect(bodyOf(transport.requests[0].data)).toEqual({ status: 'suspended' });
   });
 
-  it('actualiza el grupo y el estado con PATCH', async () => {
-    reply({ id: 'm-1' });
-    const input = { groupSlug: 'owner', status: 'active' } as const;
+  it('da de baja con DELETE', async () => {
+    transport.setHandler(() => ({ status: 200, data: { ...membership, status: 'removed' } }));
 
-    await updateMembership('est-1', 'm 1', input);
+    const removed = await removeMembership('e1', 'm1');
 
-    const [patch] = calls();
-    expect(patch.method).toBe('patch');
-    expect(patch.url).toBe('/establishments/est-1/memberships/m%201');
-    expect(patch.data).toEqual(input);
-  });
-
-  it('da de baja con DELETE (soft delete → removed)', async () => {
-    reply({ id: 'm-1', status: 'removed' });
-
-    await removeMembership('est-1', 'm-1');
-
-    const [remove] = calls();
-    expect(remove.method).toBe('delete');
-    expect(remove.url).toBe('/establishments/est-1/memberships/m-1');
+    expect(removed.status).toBe('removed');
+    expect(transport.requests[0].url).toBe('/establishments/e1/memberships/m1');
+    expect(transport.requests[0].method).toBe('delete');
   });
 });

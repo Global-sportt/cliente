@@ -185,6 +185,45 @@ describe('fetchPlanCatalog', () => {
 
     await expect(fetchPlanCatalog()).rejects.toMatchObject({ status: 502 });
   });
+
+  it('tolera precios incompletos y periodicidades no publicadas', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        plans: [
+          {
+            id: 'basic',
+            name: 'Básico',
+            tier: 1,
+            prices: { monthly: '49900', quarterly: '' },
+            limits: { spaces: 3, monthlyBookings: 500 },
+          },
+        ],
+        periodicities: 'mensual',
+        currency: 42,
+      },
+    }));
+
+    const catalog = await fetchPlanCatalog();
+
+    expect(catalog.currency).toBe('COP');
+    expect(catalog.periodicities).toEqual(['monthly', 'quarterly', 'yearly']);
+    // Un precio incompleto no se completa a mano: el plan queda sin precios.
+    expect(catalog.plans[0].prices).toBeNull();
+  });
+
+  it('descarta límites con valores no numéricos', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        plans: [
+          { id: 'roto', name: 'Roto', tier: 1, prices: null, limits: { spaces: 'x', monthlyBookings: 1 } },
+        ],
+      },
+    }));
+
+    await expect(fetchPlanCatalog()).rejects.toMatchObject({ status: 502 });
+  });
 });
 
 describe('fetchPublicPlanCatalog', () => {
@@ -256,6 +295,52 @@ describe('fetchPublicPlanCatalog', () => {
 
   it('falla con 502 si falta la lista de planes', async () => {
     transport.setHandler(() => ({ status: 200, data: { currency: 'COP' } }));
+
+    await expect(fetchPublicPlanCatalog()).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('tolera entradas y campos inválidos sin inventar la oferta', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        plans: [
+          'basura',
+          { id: '', name: 'Sin id', prices: null, benefits: [] },
+          { id: 'raro', name: 'Raro', prices: { monthly: 'x' }, benefits: 'no' },
+          {
+            id: 'parcial',
+            name: 'Parcial',
+            prices: { monthly: '100', quarterly: '250', yearly: '900' },
+            benefits: [null, { capability: 'x' }, { label: 'sin capacidad' }],
+          },
+        ],
+        periodicities: ['monthly', 'semanal'],
+      },
+    }));
+
+    const catalog = await fetchPublicPlanCatalog();
+
+    expect(catalog.currency).toBe('COP');
+    expect(catalog.plans.map((plan) => plan.id)).toEqual(['raro', 'parcial']);
+    expect(catalog.plans[0].prices).toBeNull();
+    expect(catalog.plans[0].benefits).toEqual([]);
+    expect(catalog.plans[1].benefits).toEqual([]);
+    expect(catalog.periodicities).toEqual(['monthly']);
+  });
+
+  it('sin periodicidades publicadas usa las tres soportadas', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: { currency: 'COP', plans: [{ id: 'free', name: 'Gratuito', prices: null }] },
+    }));
+
+    const catalog = await fetchPublicPlanCatalog();
+
+    expect(catalog.periodicities).toEqual(['monthly', 'quarterly', 'yearly']);
+  });
+
+  it('falla con 502 si la respuesta no es un objeto', async () => {
+    transport.setHandler(() => ({ status: 200, data: ['planes'] }));
 
     await expect(fetchPublicPlanCatalog()).rejects.toMatchObject({ status: 502 });
   });

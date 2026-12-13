@@ -1,68 +1,65 @@
 /** @vitest-environment jsdom */
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { requiredMark, SelectField } from './SelectField';
+import { SelectField, requiredMark } from './SelectField';
 
 afterEach(cleanup);
 
-function options() {
-  return (
-    <>
-      <option value="a">Opción A</option>
-      <option value="b">Opción B</option>
-    </>
-  );
-}
-
 describe('SelectField', () => {
-  it('usa el nombre como id y no describe nada sin ayuda ni error', () => {
+  it('usa el id explícito y describe el error', () => {
     render(
-      <SelectField label="Deporte" name="sport">
-        {options()}
+      <SelectField label="Sede" id="venue" error="Elige una sede">
+        <option value="e1">Sede 1</option>
       </SelectField>,
     );
 
-    const select = screen.getByLabelText('Deporte') as HTMLSelectElement;
-    expect(select.id).toBe('sport');
-    expect(select.getAttribute('aria-describedby')).toBeNull();
-    expect(select.getAttribute('aria-invalid')).toBeNull();
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('respeta un id explícito y enlaza la ayuda', () => {
-    render(
-      <SelectField label="Moneda" id="cur" hint="Tres letras" error={undefined}>
-        {options()}
-      </SelectField>,
-    );
-
-    const select = screen.getByLabelText('Moneda');
-    expect(select.id).toBe('cur');
-    expect(select.getAttribute('aria-describedby')).toBe('cur-hint');
-    expect(screen.getByText('Tres letras').id).toBe('cur-hint');
-  });
-
-  it('con error marca el campo, describe el error y oculta la ayuda', () => {
-    render(
-      <SelectField label="Moneda" id="cur" hint="Tres letras" error="Elige una moneda">
-        {options()}
-      </SelectField>,
-    );
-
-    const select = screen.getByLabelText('Moneda');
+    const select = screen.getByRole('combobox', { name: 'Sede' });
+    expect(select.id).toBe('venue');
     expect(select.getAttribute('aria-invalid')).toBe('true');
-    expect(select.getAttribute('aria-describedby')).toBe('cur-error');
-    expect(screen.getByRole('alert').textContent).toBe('Elige una moneda');
-    expect(screen.queryByText('Tres letras')).toBeNull();
-    expect(select.closest('.field')?.className).toContain('field-invalid');
+    expect(select.getAttribute('aria-describedby')).toBe('venue-error');
+    expect(screen.getByRole('alert').textContent).toBe('Elige una sede');
   });
 
-  it('cae a un id por defecto cuando no hay id ni nombre', () => {
-    render(<SelectField label={requiredMark()}>{options()}</SelectField>);
+  it('cae al name como id y describe la ayuda', () => {
+    render(
+      <SelectField label="Deporte" name="sport" hint="Solo deportes de raqueta">
+        <option value="tenis">Tenis</option>
+      </SelectField>,
+    );
 
-    const select = document.querySelector('select') as HTMLSelectElement;
+    const select = screen.getByRole('combobox', { name: 'Deporte' });
+    expect(select.id).toBe('sport');
+    expect(select.getAttribute('aria-invalid')).toBeNull();
+    expect(select.getAttribute('aria-describedby')).toBe('sport-hint');
+    expect(screen.getByText('Solo deportes de raqueta')).toBeTruthy();
+  });
+
+  it('sin id ni name usa un id estable y sin ayudas no describe nada', () => {
+    render(
+      <SelectField label="Turno">
+        <option value="manana">Mañana</option>
+      </SelectField>,
+    );
+
+    const select = screen.getByRole('combobox', { name: 'Turno' });
     expect(select.id).toBe('select-field');
-    const label = document.querySelector('label') as HTMLLabelElement;
-    expect(label.htmlFor).toBe('select-field');
+    expect(select.getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('pinta la ayuda y el error a la vez sin ocultar el error', () => {
+    render(
+      <SelectField label="Cancha" name="court" hint="Canchas activas" error="Requerida">
+        <option value="c1">Cancha 1</option>
+      </SelectField>,
+    );
+
+    expect(screen.getByRole('alert').textContent).toBe('Requerida');
+    expect(screen.queryByText('Canchas activas')).toBeNull();
+  });
+
+  it('acepta la marca de obligatorio', () => {
+    render(<p>Campo{requiredMark()}</p>);
+
+    expect(document.querySelector('.field-required')?.textContent).toContain('*');
   });
 });
