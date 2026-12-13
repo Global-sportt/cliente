@@ -18,6 +18,7 @@ const NAV = [
   { to: '/panel/promociones', label: 'Promociones', icon: 'tag' },
   { to: '/panel/codigos', label: 'Códigos Promocionales', icon: 'ticket' },
   { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
+  { to: '/panel/cartera', label: 'Cartera', icon: 'wallet' },
   { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
   { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
   { to: '/panel/configuracion', label: 'Configuración', icon: 'settings' },
@@ -268,6 +269,15 @@ function NavIcon({ name }: { name: string }) {
         <rect x="3" y="6" width="18" height="14" rx="2" />
         <path d="M3 10h18" />
         <path d="M7 15h4" />
+      </svg>
+    );
+  }
+  if (name === 'wallet') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="6.5" width="18" height="12.5" rx="2.5" />
+        <path d="M3 10.5h18" />
+        <circle cx="16.5" cy="14.5" r="1.2" />
       </svg>
     );
   }
