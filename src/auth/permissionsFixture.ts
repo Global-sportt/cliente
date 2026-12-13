@@ -29,6 +29,12 @@ const FIXTURE_SCOPES: Record<string, PermissionScope> = {
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
+  // Publicaciones: claves reales de Cerbos en api-cu-planes (news/call).
+  'news:read': 'establishment',
+  'news:create': 'establishment',
+  'call:create': 'own',
+  'call:read': 'own',
+  'call:join': 'own',
 };
 
 /** Instantánea con la forma exacta del endpoint, atada a la sede pedida. */
