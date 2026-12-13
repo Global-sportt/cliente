@@ -5706,6 +5706,70 @@ h3 {
   text-decoration: none;
 }
 
+/* Cierres de día dentro de la bandeja */
+
+.dash-dayclose {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 26px;
+}
+
+.dash-dayclose h3 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 17px;
+}
+
+.dash-dayclose-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.dash-dayclose-summary {
+  margin: 0;
+  color: #6d829b;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dash-dayclose-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 6px 18px rgba(8, 43, 85, 0.05);
+}
+
+.dash-dayclose-body {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dash-dayclose-body strong {
+  color: var(--blue-deep);
+  font-size: 15px;
+}
+
+.dash-dayclose-date {
+  color: #6d829b;
+  font-size: 13px;
+}
+
+.dash-dayclose-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+
 .dash-notice-head-actions {
   display: flex;
   flex-wrap: wrap;

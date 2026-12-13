@@ -7,10 +7,13 @@ import {
   type BookingNotice,
 } from '../../api/bookingNotices';
 import { shouldRetry } from '../../api/client';
+import { dayCloseNoticeKeys } from '../../api/dayCloseNotices';
 import { apiMessage } from '../../api/establishments';
 import { BookingNoticeDialog } from '../../components/dashboard/BookingNoticeDialog';
+import { DayCloseNotices } from '../../components/dashboard/DayCloseNotices';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { useToast } from '../../components/ToastProvider';
+import { usePermissions } from '../../auth/usePermissions';
 import {
   PAYMENT_METHOD_LABEL,
   STATUS_LABEL,
@@ -87,6 +90,13 @@ export function NotificationsPage() {
     retry: shouldRetry,
   });
 
+  // Los cierres son un bloque aparte: su permiso (`shift:read`) y sus fallos
+  // no tocan la lectura de reservas de esta bandeja.
+  const permissions = usePermissions(data.establishmentId ?? undefined);
+  const canReadDayCloses = permissions.requirePermission('shift:read', {
+    scope: 'tenant',
+  });
+
   const statusByBooking = new Map(
     (data.bookings.data ?? []).map((booking) => [booking.id, booking.status]),
   );
@@ -97,6 +107,11 @@ export function NotificationsPage() {
   const refresh = () => {
     void notices.refetch();
     void data.bookings.refetch();
+    if (data.establishmentId) {
+      void queryClient.invalidateQueries({
+        queryKey: dayCloseNoticeKeys.list(data.establishmentId),
+      });
+    }
   };
 
   return (
@@ -105,8 +120,8 @@ export function NotificationsPage() {
         <div>
           <h2>Notificaciones</h2>
           <p>
-            Avisos internos de reservas de tu sede. Ábrelos para revisar la
-            reserva y aprobarla o denegarla.
+            Avisos internos de tu sede: cierres de caja y reservas por revisar.
+            Abre un aviso para ver el cierre del día o la reserva.
           </p>
         </div>
         <div className="dash-notice-head-actions">
@@ -137,6 +152,12 @@ export function NotificationsPage() {
       {data.detail.isError ? (
         <p className="dash-empty">{apiMessage(data.detail.error)}</p>
       ) : null}
+
+      <DayCloseNotices
+        establishmentId={data.establishmentId}
+        timeZone={data.timeZone}
+        canReadDayCloses={canReadDayCloses}
+      />
 
       {canRenderList && notices.isPending ? (
         <p className="dash-empty">Cargando avisos…</p>

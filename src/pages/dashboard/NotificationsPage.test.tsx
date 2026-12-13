@@ -17,6 +17,8 @@ const venue = vi.hoisted(() => ({
 
 const refetchBookings = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
+const canReadShifts = vi.hoisted(() => ({ shiftRead: true }));
+
 vi.mock('../../dashboard/useVenueContext', () => ({
   useVenueContext: () => ({
     venues: [],
@@ -41,7 +43,10 @@ vi.mock('../../dashboard/useVenueData', () => ({
 }));
 
 vi.mock('../../auth/usePermissions', () => ({
-  usePermissions: () => ({ requirePermission: () => true }),
+  usePermissions: () => ({
+    requirePermission: (code: string) =>
+      code === 'shift:read' ? canReadShifts.shiftRead : true,
+  }),
 }));
 
 vi.mock('../../auth/AuthProvider', () => ({
@@ -69,6 +74,16 @@ const notice: BookingNotice = {
   paymentMethod: 'cash',
   recipient: { role: 'staff', status: 'delivered', readAt: null },
   createdAt: '2026-12-04T19:00:00.000Z',
+};
+
+const dayCloseNotice = {
+  id: 'close-1',
+  date: '2026-12-12',
+  establishmentId: 'est-1',
+  title: 'Cierre del 2026-12-12',
+  body: '12 reservas · 1 no-show · 0 canceladas · $ 450.000',
+  url: '/establecimientos/est-1/cierres/2026-12-12',
+  createdAt: '2026-12-13T04:05:00.000Z',
 };
 
 const booking = {
@@ -122,11 +137,15 @@ describe('NotificationsPage', () => {
     venue.pendingEstablishments = false;
     venue.timeZone = 'America/Bogota';
     venue.bookings = [{ id: 'bk-1', status: 'pending_payment' }];
+    canReadShifts.shiftRead = true;
     refetchBookings.mockClear();
     window.localStorage.clear();
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
     document.cookie = 'reservas_csrf=csrf-1';
     transport = installTransport((config) => {
+      if (config.url?.endsWith('/day-close-notices')) {
+        return { status: 200, data: { items: [dayCloseNotice] } };
+      }
       if (config.url?.endsWith('/read')) {
         return {
           status: 200,
@@ -270,15 +289,23 @@ describe('NotificationsPage', () => {
   });
 
   it('muestra el error de la API y permite reintentar', async () => {
-    transport.setHandler(() => ({
-      status: 400,
-      data: { status: 400, code: 'BAD_REQUEST', message: 'No disponible' },
-    }));
+    transport.setHandler((config) =>
+      config.url?.endsWith('/day-close-notices')
+        ? { status: 200, data: { items: [] } }
+        : {
+            status: 400,
+            data: { status: 400, code: 'BAD_REQUEST', message: 'No disponible' },
+          },
+    );
     renderPage();
 
     expect(await screen.findByText('No disponible')).toBeTruthy();
 
-    transport.setHandler(() => ({ status: 200, data: [notice] }));
+    transport.setHandler((config) =>
+      config.url?.endsWith('/day-close-notices')
+        ? { status: 200, data: { items: [] } }
+        : { status: 200, data: [notice] },
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
 
     expect(await screen.findByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
@@ -329,5 +356,87 @@ describe('NotificationsPage', () => {
         request.url?.includes('/booking-notices'),
       ),
     ).toBe(false);
+  });
+
+  it('muestra el cierre de la sede y abre el detalle del día', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Cierre del 2026-12-12')).toBeTruthy();
+    expect(
+      screen.getByText('12 reservas · 1 no-show · 0 canceladas · $ 450.000'),
+    ).toBeTruthy();
+    expect(screen.getByTestId('day-close-summary').textContent).toBe(
+      '1 cierre recibido',
+    );
+    // La lectura de reservas sigue intacta junto al bloque de cierres.
+    expect(await screen.findByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('link', { name: /Ver el cierre del 12 de dic/ }),
+    );
+
+    expect((await screen.findByTestId('location')).textContent).toBe(
+      '/establecimientos/est-1/cierres/2026-12-12',
+    );
+  });
+
+  it('conserva los avisos de reservas cuando fallan los cierres', async () => {
+    transport.setHandler((config) => {
+      if (config.url?.endsWith('/day-close-notices')) {
+        return {
+          status: 400,
+          data: {
+            status: 400,
+            code: 'BAD_REQUEST',
+            message: 'Los cierres no están disponibles',
+          },
+        };
+      }
+      if (config.url?.endsWith('/booking-notices')) {
+        return { status: 200, data: [notice] };
+      }
+      return { status: 200, data: booking };
+    });
+    renderPage();
+
+    expect(
+      await screen.findByText('Los cierres no están disponibles'),
+    ).toBeTruthy();
+    expect(await screen.findByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Reintentar cierres' }),
+    ).toBeTruthy();
+  });
+
+  it('no consulta los cierres sin permiso de lectura de turnos', async () => {
+    canReadShifts.shiftRead = false;
+    renderPage();
+
+    expect(await screen.findByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
+    expect(screen.queryByText('Cierres del día')).toBeNull();
+    expect(
+      transport.requests.some((request) =>
+        request.url?.includes('/day-close-notices'),
+      ),
+    ).toBe(false);
+  });
+
+  it('actualiza también los cierres con el botón', async () => {
+    renderPage();
+
+    await screen.findByText('Cierre del 2026-12-12');
+    const before = transport.requests.filter((request) =>
+      request.url?.includes('/day-close-notices'),
+    ).length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+
+    await waitFor(() =>
+      expect(
+        transport.requests.filter((request) =>
+          request.url?.includes('/day-close-notices'),
+        ).length,
+      ).toBeGreaterThan(before),
+    );
   });
 });
