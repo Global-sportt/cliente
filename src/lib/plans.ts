@@ -7,6 +7,7 @@ import type {
   SubscriptionStatus,
   VenueSubscription,
 } from '../api/subscriptions';
+import { ApiError } from '../api/client';
 import { formatMinor } from '../dashboard/model';
 
 /**
@@ -70,6 +71,20 @@ export function periodicityLabel(periodicity: BillingPeriodicity): string {
 
 export function periodicityName(periodicity: BillingPeriodicity): string {
   return periodicity === 'yearly' ? 'Anual' : 'Mensual';
+}
+
+/**
+ * Clasifica el fallo de los endpoints provisionales de planes.
+ *
+ * `missing`: la API todavía no publica el endpoint (404/501) y la vista lo dice
+ * sin inventar catálogo. `server`: respondió con un error técnico, así que
+ * tampoco hay datos que mostrar y nunca se pinta el texto crudo del servidor.
+ */
+export function planEndpointFailure(error: unknown): 'missing' | 'server' | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.status === 404 || error.status === 501) return 'missing';
+  if (error.status >= 500) return 'server';
+  return null;
 }
 
 /** `0` es gratis; el resto se muestra con el formato de moneda del portal. */

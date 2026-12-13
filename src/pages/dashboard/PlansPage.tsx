@@ -18,6 +18,7 @@ import {
   formatBillingDate,
   historyLines,
   maskedPaymentMethodLabel,
+  planEndpointFailure,
   subscriptionAmountLabel,
   subscriptionCanPause,
   subscriptionCanResume,
@@ -27,8 +28,11 @@ import {
 const NO_CATALOG_MESSAGE =
   'La API todavía no publica el catálogo de planes. No mostramos precios inventados: vuelve a intentarlo cuando el endpoint esté disponible.';
 
-const isMissingEndpoint = (error: unknown): boolean =>
-  error instanceof ApiError && (error.status === 404 || error.status === 501);
+const CATALOG_SERVER_ERROR =
+  'La API respondió con un error al leer los planes. No mostramos precios inventados; inténtalo de nuevo en unos segundos.';
+
+const SUBSCRIPTION_SERVER_ERROR =
+  'No pudimos leer el detalle de la suscripción. Te mostramos solo el plan activo.';
 
 function planNameResolver(plans: readonly PlanOffer[]) {
   const byId = new Map(plans.map((plan) => [plan.id, plan.name]));
@@ -46,7 +50,7 @@ export function PlansPage() {
     queryKey: subscriptionKeys.catalog(),
     queryFn: fetchPlanCatalog,
     retry: (failureCount, error) =>
-      isMissingEndpoint(error) ? false : shouldRetry(failureCount, error),
+      planEndpointFailure(error) ? false : shouldRetry(failureCount, error),
     staleTime: 5 * 60_000,
   });
 
@@ -55,7 +59,7 @@ export function PlansPage() {
     queryFn: () => fetchVenueSubscription(establishmentId!),
     enabled: Boolean(establishmentId),
     retry: (failureCount, error) =>
-      isMissingEndpoint(error) || (error instanceof ApiError && error.status === 403)
+      planEndpointFailure(error) || (error instanceof ApiError && error.status === 403)
         ? false
         : shouldRetry(failureCount, error),
   });
@@ -144,14 +148,18 @@ export function PlansPage() {
             <p className="dash-empty">Consultando la suscripción…</p>
           )}
 
-          {subscriptionError && isMissingEndpoint(subscriptionError) && (
+          {subscriptionError && planEndpointFailure(subscriptionError) === 'missing' && (
             <p className="dash-empty">
               La API todavía no publica el detalle de la suscripción (importe,
               fechas e historial). Te mostramos solo el plan activo.
             </p>
           )}
 
-          {subscriptionError && !isMissingEndpoint(subscriptionError) && (
+          {subscriptionError && planEndpointFailure(subscriptionError) === 'server' && (
+            <p className="dash-empty">{SUBSCRIPTION_SERVER_ERROR}</p>
+          )}
+
+          {subscriptionError && !planEndpointFailure(subscriptionError) && (
             <p className="dash-form-error">{apiMessage(subscriptionError)}</p>
           )}
 
@@ -239,9 +247,13 @@ export function PlansPage() {
 
         {catalog.isPending && <p className="dash-empty">Cargando planes…</p>}
 
-        {catalog.error && isMissingEndpoint(catalog.error) && (
+        {catalog.error && planEndpointFailure(catalog.error) && (
           <div className="plan-inline-error">
-            <p className="dash-empty">{NO_CATALOG_MESSAGE}</p>
+            <p className="dash-empty">
+              {planEndpointFailure(catalog.error) === 'missing'
+                ? NO_CATALOG_MESSAGE
+                : CATALOG_SERVER_ERROR}
+            </p>
             <button
               type="button"
               className="dash-payment-secondary"
@@ -252,7 +264,7 @@ export function PlansPage() {
           </div>
         )}
 
-        {catalog.error && !isMissingEndpoint(catalog.error) && (
+        {catalog.error && !planEndpointFailure(catalog.error) && (
           <p className="dash-form-error">{apiMessage(catalog.error)}</p>
         )}
 

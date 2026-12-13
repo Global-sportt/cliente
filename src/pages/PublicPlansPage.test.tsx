@@ -83,12 +83,15 @@ describe('PublicPlansPage', () => {
     expect(screen.queryByRole('list', { name: 'Catálogo público de planes' })).toBeNull();
   });
 
-  it('muestra el error de la API cuando no es un endpoint ausente', async () => {
+  it('explica un error técnico de la API sin mostrar el texto del servidor', async () => {
     api.fetchPlanCatalog.mockRejectedValue(
-      new ApiError(500, { status: 500, code: 'INTERNAL', message: 'servidor caído' }),
+      new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
     );
     renderPage();
 
-    expect(await screen.findByRole('alert', {}, { timeout: 4000 })).toBeTruthy();
+    expect(
+      await screen.findByText(/respondió con un error al leer los planes/),
+    ).toBeTruthy();
+    expect(screen.queryByText('Internal Server Error')).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ApiError, shouldRetry } from '../api/client';
+import { shouldRetry } from '../api/client';
 import { apiMessage } from '../api/establishments';
 import {
   fetchPlanCatalog,
@@ -8,9 +8,13 @@ import {
 } from '../api/subscriptions';
 import logo from '../assets/logo.png';
 import { PlanComparison } from '../components/plans/PlanComparison';
+import { planEndpointFailure } from '../lib/plans';
 
-const isMissingEndpoint = (error: unknown): boolean =>
-  error instanceof ApiError && (error.status === 404 || error.status === 501);
+const MISSING_CATALOG_MESSAGE =
+  'La API todavía no publica el catálogo de planes. No mostramos precios inventados; vuelve a intentarlo más tarde.';
+
+const SERVER_CATALOG_MESSAGE =
+  'La API respondió con un error al leer los planes. No mostramos precios inventados; inténtalo de nuevo en unos segundos.';
 
 /** Comparador público: sin sesión, con el catálogo que publica la API. */
 export function PublicPlansPage() {
@@ -18,7 +22,7 @@ export function PublicPlansPage() {
     queryKey: subscriptionKeys.catalog(),
     queryFn: fetchPlanCatalog,
     retry: (failureCount, error) =>
-      isMissingEndpoint(error) ? false : shouldRetry(failureCount, error),
+      planEndpointFailure(error) ? false : shouldRetry(failureCount, error),
     staleTime: 5 * 60_000,
   });
 
@@ -53,14 +57,19 @@ export function PublicPlansPage() {
 
           {catalog.isPending && <p className="dash-empty">Cargando planes…</p>}
 
-          {catalog.error && isMissingEndpoint(catalog.error) && (
+          {catalog.error && planEndpointFailure(catalog.error) === 'missing' && (
             <p className="dash-empty" role="status">
-              La API todavía no publica el catálogo de planes. No mostramos
-              precios inventados; vuelve a intentarlo más tarde.
+              {MISSING_CATALOG_MESSAGE}
             </p>
           )}
 
-          {catalog.error && !isMissingEndpoint(catalog.error) && (
+          {catalog.error && planEndpointFailure(catalog.error) === 'server' && (
+            <p className="dash-empty" role="status">
+              {SERVER_CATALOG_MESSAGE}
+            </p>
+          )}
+
+          {catalog.error && !planEndpointFailure(catalog.error) && (
             <p className="dash-form-error" role="alert">
               {apiMessage(catalog.error)}
             </p>

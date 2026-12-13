@@ -151,6 +151,20 @@ describe('PlansPage', () => {
     expect(await screen.findByText(/volvió a estar activa/)).toBeTruthy();
   });
 
+  it('no muestra texto técnico del servidor si el catálogo falla con 5xx', async () => {
+    api.fetchPlanCatalog.mockRejectedValue(
+      new ApiError(500, {
+        status: 500,
+        code: 'INTERNAL',
+        message: 'Internal Server Error',
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText(/respondió con un error al leer los planes/)).toBeTruthy();
+    expect(screen.queryByText('Internal Server Error')).toBeNull();
+  });
+
   it('no inventa precios si la API todavía no publica el catálogo', async () => {
     api.fetchPlanCatalog.mockRejectedValue(
       new ApiError(404, { status: 404, code: 'NOT_FOUND', message: 'sin catálogo' }),

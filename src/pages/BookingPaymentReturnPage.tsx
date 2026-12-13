@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { bookingKeys } from '../api/bookings';
-import { shouldRetry } from '../api/client';
+import { ApiError, shouldRetry } from '../api/client';
 import { apiMessage } from '../api/establishments';
 import { resolveBookingForPayment } from '../api/resolveBooking';
 import { STATUS_LABEL } from '../dashboard/bookingView';
@@ -36,6 +36,12 @@ export function BookingPaymentReturnPage() {
   const state = booking ? paymentReturnState(booking) : null;
   const copy = state ? paymentReturnCopy(state) : null;
   const paymentPath = retryPaymentPath(booking?.id ?? bookingId);
+  // Un 5xx del gateway no debe llegar al cliente como "Internal Server Error".
+  const lookupError = bookingQuery.error;
+  const lookupServerError = lookupError instanceof ApiError && lookupError.status >= 500;
+  const lookupMessage = lookupServerError
+    ? 'No pudimos comprobar el estado de tu reserva. Inténtalo de nuevo en unos segundos.'
+    : apiMessage(lookupError);
 
   return (
     <div className="app-shell">
@@ -53,8 +59,8 @@ export function BookingPaymentReturnPage() {
 
           {validId && bookingQuery.isError && (
             <>
-              <p className="dash-form-error">{apiMessage(bookingQuery.error)}</p>
-              <p>No encontramos esa reserva.</p>
+              <p className="dash-form-error">{lookupMessage}</p>
+              {!lookupServerError && <p>No encontramos esa reserva.</p>}
             </>
           )}
 

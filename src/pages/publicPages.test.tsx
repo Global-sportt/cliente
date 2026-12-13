@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import type { Booking } from '../api/venue';
+import { ApiError } from '../api/client';
 
 const auth = vi.hoisted(() => ({ status: 'anonymous' as 'anonymous' | 'authenticated' | 'loading' }));
 const api = vi.hoisted(() => ({
@@ -197,6 +198,23 @@ describe('BookingPaymentReturnPage', () => {
       await screen.findByRole('heading', { name: 'Estado de tu reserva' }),
     ).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Gestionar pago' })).toBeNull();
+  });
+
+  it('no filtra el error técnico del gateway al comprobar la reserva', async () => {
+    api.resolveBookingForPayment.mockRejectedValue(
+      new ApiError(500, {
+        status: 500,
+        code: 'INTERNAL',
+        message: 'Internal Server Error',
+      }),
+    );
+
+    renderPublic(<BookingPaymentReturnPage />);
+
+    expect(
+      await screen.findByText(/No pudimos comprobar el estado de tu reserva/, {}, { timeout: 4000 }),
+    ).toBeTruthy();
+    expect(screen.queryByText('Internal Server Error')).toBeNull();
   });
 
   it('informa cuando no encuentra la reserva', async () => {
