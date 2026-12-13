@@ -14,7 +14,8 @@ npm run smoke:booking-payment
 ```
 
 - Requisitos: Node y las dependencias de desarrollo ya declaradas (`playwright`
-  es una de ellas; no se añaden paquetes de producción).
+  es una de ellas; no se añaden paquetes de producción). Si el navegador no está
+  descargado en la máquina: `npx playwright install chromium`.
 - Servidor: HTTP efímero en `127.0.0.1:<puerto aleatorio>` que sirve `dist/` y
   resuelve las rutas del SPA con `index.html`.
 - Red: Playwright intercepta `**/api/v1/**`; no se llama a la API real, a
