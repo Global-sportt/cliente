@@ -1,22 +1,40 @@
-import type { NewsItem, NewsScope } from '../mocks/ownerContent';
+import type { NewsItem } from '../api/news';
 
-export type { NewsScope } from '../mocks/ownerContent';
+export type { NewsItem } from '../api/news';
 
 /**
  * Contrato público de noticias para el portal y para la landing.
  *
  * La landing de otro repositorio consume `NewsSpotlight` y este resumen; no
- * necesita conocer el store ni la API. Los campos son los que la API deberá
- * devolver en `GET /news` (ver docs/publicaciones.md).
+ * necesita conocer el cliente HTTP. El alcance no es un campo del API: se
+ * deriva de `establishmentId` (`null` = noticia general).
  */
 export const PUBLIC_NEWS_ROOT = '/noticias';
+
+/** Alcance de una noticia: una sede concreta o todo el portal. */
+export type NewsScope = 'venue' | 'general';
+
+export type NewsScopeFilter = NewsScope | 'all';
 
 export function newsHref(newsId: string): string {
   return `${PUBLIC_NEWS_ROOT}/${encodeURIComponent(newsId)}`;
 }
 
+export function newsScopeOf(item: Pick<NewsItem, 'establishmentId'>): NewsScope {
+  return item.establishmentId ? 'venue' : 'general';
+}
+
 export function newsScopeLabel(scope: NewsScope): string {
   return scope === 'general' ? 'General' : 'Sede';
+}
+
+/** Filtra por alcance sin inventar noticias ni reordenar la página del API. */
+export function filterNewsByScope(
+  items: readonly NewsItem[],
+  scope: NewsScopeFilter,
+): NewsItem[] {
+  if (scope === 'all') return [...items];
+  return items.filter((item) => newsScopeOf(item) === scope);
 }
 
 /** Fecha larga en español para tarjetas y detalle. */
@@ -47,44 +65,12 @@ export function newsSummary(body: string, limit = SUMMARY_LIMIT): string {
   return `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
-export function isPublicNews(item: NewsItem, today: string): boolean {
-  return !item.demo && item.status === 'active' && item.endsAt >= today;
-}
-
-export interface PublicNewsFilter {
-  scope?: NewsScope | 'all';
-  establishmentId?: string | null;
-  today: string;
-  limit?: number;
-}
-
-/** Misma regla que la API: generales para todos, de sede solo la suya. */
-export function selectPublicNews(
-  items: readonly NewsItem[],
-  filter: PublicNewsFilter,
-): NewsItem[] {
-  const scope = filter.scope ?? 'all';
-  return items
-    .filter((item) => isPublicNews(item, filter.today))
-    .filter((item) => scope === 'all' || item.scope === scope)
-    .filter(
-      (item) =>
-        item.scope === 'general' ||
-        !filter.establishmentId ||
-        item.establishmentId === filter.establishmentId,
-    )
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-    .slice(0, filter.limit ?? undefined);
-}
-
 export interface NewsSummary {
   id: string;
   title: string;
   summary: string;
-  category: string;
   scope: NewsScope;
   publishedAt: string;
-  imageUrl: string | null;
   href: string;
 }
 
@@ -94,10 +80,42 @@ export function toNewsSummary(item: NewsItem): NewsSummary {
     id: item.id,
     title: item.title,
     summary: newsSummary(item.body),
-    category: item.category,
-    scope: item.scope,
-    publishedAt: item.createdAt,
-    imageUrl: item.imageUrl,
+    scope: newsScopeOf(item),
+    publishedAt: item.publishedAt,
     href: newsHref(item.id),
   };
+}
+
+/** Límites de `CreateNewsDto` en el API. */
+export const NEWS_TITLE_MIN = 3;
+export const NEWS_TITLE_MAX = 160;
+export const NEWS_BODY_MAX = 5000;
+
+export interface NewsDraft {
+  title: string;
+  body: string;
+}
+
+/**
+ * Validación del formulario, con los mismos límites que el API. No exige
+ * categoría, imagen ni vigencia: esos campos no existen en el contrato.
+ */
+export function validateNewsDraft(draft: NewsDraft): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const title = draft.title.trim();
+  const body = draft.body.trim();
+
+  if (title.length < NEWS_TITLE_MIN) {
+    errors.title = `Escribe un título de al menos ${NEWS_TITLE_MIN} caracteres.`;
+  } else if (title.length > NEWS_TITLE_MAX) {
+    errors.title = `El título no puede superar ${NEWS_TITLE_MAX} caracteres.`;
+  }
+
+  if (body.length < 1) {
+    errors.body = 'Escribe el contenido de la noticia.';
+  } else if (body.length > NEWS_BODY_MAX) {
+    errors.body = `El contenido no puede superar ${NEWS_BODY_MAX} caracteres.`;
+  }
+
+  return errors;
 }

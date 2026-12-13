@@ -1,15 +1,13 @@
 import { dateInTimeZone } from '../dashboard/venueTime';
 
 /**
- * Contenido del dueño (noticias, promociones y códigos) con datos locales.
+ * Contenido del dueño (promociones y códigos) con datos locales.
  *
  * La API todavía no expone estos módulos: este archivo define el contrato que
  * se le pedirá y las reglas que deben vivir en el servidor. La persistencia
- * vive en `ownerContentStore.ts` (localStorage) y es solo para demo.
+ * vive en `ownerContentStore.ts` (localStorage) y es solo para demo. Las
+ * noticias ya salen de `src/api/news.ts`.
  */
-
-export const NEWS_CATEGORIES = ['Promociones', 'Eventos', 'Avisos'] as const;
-export type NewsCategory = (typeof NEWS_CATEGORIES)[number];
 
 export const PROMOTION_CATEGORIES = [
   'Descuentos',
@@ -20,8 +18,6 @@ export type PromotionCategory = (typeof PROMOTION_CATEGORIES)[number];
 
 export type DiscountType = 'percent' | 'fixed';
 export type ContentStatus = 'active' | 'inactive';
-/** Alcance de una noticia: una sede concreta o todo el portal. */
-export type NewsScope = 'venue' | 'general';
 export type ContentState = 'active' | 'inactive' | 'expired';
 export type PromoCodeState = 'active' | 'inactive' | 'expired' | 'exhausted';
 export type ContentFilter = 'all' | 'active' | 'inactive';
@@ -29,26 +25,6 @@ export type CodeAssociation = 'promotion' | 'client' | 'none';
 
 /** Ciudad de demostración: la API aún no expone `establishment.city`. */
 export const MOCK_CITY = 'Barranquilla';
-
-export interface NewsItem {
-  id: string;
-  /** `null` en noticias generales: no pertenecen a una sede. */
-  establishmentId: string | null;
-  scope: NewsScope;
-  title: string;
-  category: NewsCategory;
-  body: string;
-  imageUrl: string | null;
-  endsAt: string;
-  status: ContentStatus;
-  /**
-   * Contenido de demostración del panel. Nunca se publica en el portal: el
-   * listado público solo muestra lo que el dueño creó.
-   */
-  demo: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
 
 export interface Promotion {
   id: string;
@@ -82,15 +58,6 @@ export interface PromoCode {
   redeemedBy: string[];
   deliveredAt: string | null;
   createdAt: string;
-}
-
-export interface NewsDraft {
-  title: string;
-  category: NewsCategory | '';
-  body: string;
-  imageUrl: string | null;
-  endsAt: string;
-  scope: NewsScope;
 }
 
 export interface PromotionDraft {
@@ -229,28 +196,6 @@ export function generatePromoCode(
     code += CODE_ALPHABET[Math.floor(pick() * CODE_ALPHABET.length)];
   }
   return code;
-}
-
-export function validateNewsDraft(
-  draft: NewsDraft,
-  today: string,
-): FieldErrors {
-  const errors: FieldErrors = {};
-  const title = draft.title.trim();
-
-  if (title.length < 3) errors.title = 'Escribe un título de al menos 3 caracteres.';
-  else if (title.length > 160) errors.title = 'El título no puede superar 160 caracteres.';
-
-  if (!draft.category) errors.category = 'Selecciona una categoría.';
-  if (!draft.body.trim()) errors.body = 'Escribe el contenido de la noticia.';
-  if (draft.scope !== 'venue' && draft.scope !== 'general') {
-    errors.scope = 'Selecciona el alcance de la noticia.';
-  }
-
-  if (!draft.endsAt) errors.endsAt = 'Selecciona la fecha de vigencia.';
-  else if (draft.endsAt < today) errors.endsAt = 'La vigencia no puede quedar en el pasado.';
-
-  return errors;
 }
 
 export function validatePromotionDraft(

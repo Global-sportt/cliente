@@ -1,12 +1,23 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NewsItem } from '../../api/news';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const authz = vi.hoisted(() => ({ canPublish: true, canGeneral: true }));
+const newsState = vi.hoisted(() => ({
+  venue: [] as NewsItem[],
+  general: [] as NewsItem[],
+}));
+const newsApi = vi.hoisted(() => ({
+  fetchVenueNews: vi.fn(),
+  fetchGeneralNews: vi.fn(),
+  publishVenueNews: vi.fn(),
+  publishGeneralNews: vi.fn(),
+}));
 
 vi.mock('../../components/dashboard/VenueSwitch', () => ({
   VenueSwitch: () => null,
@@ -43,17 +54,37 @@ vi.mock('../../dashboard/useVenueContext', () => ({
     today: '2026-12-05',
   }),
 }));
-import { installTransport } from '../../api/testTransport';
-import {
-  listPromoCodes,
-  listPublicNews,
-  resetOwnerContent,
-} from '../../mocks/ownerContentStore';
+vi.mock('../../api/news', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/news')>();
+  return {
+    ...actual,
+    fetchVenueNews: newsApi.fetchVenueNews,
+    fetchGeneralNews: newsApi.fetchGeneralNews,
+    publishVenueNews: newsApi.publishVenueNews,
+    publishGeneralNews: newsApi.publishGeneralNews,
+  };
+});
 
-let transport: ReturnType<typeof installTransport>;
+import { installTransport } from '../../api/testTransport';
+import { listPromoCodes, resetOwnerContent } from '../../mocks/ownerContentStore';
 import { CodigosPage } from './CodigosPage';
 import { NoticiasPage } from './NoticiasPage';
 import { PromocionesPage } from './PromocionesPage';
+
+let transport: ReturnType<typeof installTransport>;
+
+function news(overrides: Partial<NewsItem> = {}): NewsItem {
+  return {
+    id: 'news-1',
+    establishmentId: 'est-1',
+    authorId: 'user-1',
+    title: 'Torneo de fin de semana',
+    body: 'Inscripciones abiertas en la sede.',
+    publishedAt: '2026-12-10T10:00:00.000Z',
+    endsAt: null,
+    ...overrides,
+  };
+}
 
 function renderWithRouter(
   ui: ReactElement,
@@ -77,8 +108,48 @@ describe('pantallas de contenido del dueño', () => {
     resetOwnerContent();
     authz.canPublish = true;
     authz.canGeneral = true;
+    newsState.venue = [news()];
+    newsState.general = [];
     toast.success.mockReset();
     toast.error.mockReset();
+    newsApi.fetchVenueNews.mockReset();
+    newsApi.fetchGeneralNews.mockReset();
+    newsApi.publishVenueNews.mockReset();
+    newsApi.publishGeneralNews.mockReset();
+    newsApi.fetchVenueNews.mockImplementation(async () => ({
+      items: newsState.venue,
+      nextCursor: null,
+      hasMore: false,
+    }));
+    newsApi.fetchGeneralNews.mockImplementation(async () => ({
+      items: newsState.general,
+      nextCursor: null,
+      hasMore: false,
+    }));
+    newsApi.publishVenueNews.mockImplementation(
+      async (establishmentId: string, input: { title: string; body: string }) => {
+        const created = news({
+          id: 'news-created',
+          establishmentId,
+          title: input.title,
+          body: input.body,
+        });
+        newsState.venue = [created, ...newsState.venue];
+        return created;
+      },
+    );
+    newsApi.publishGeneralNews.mockImplementation(
+      async (input: { title: string; body: string }) => {
+        const created = news({
+          id: 'news-general',
+          establishmentId: null,
+          title: input.title,
+          body: input.body,
+        });
+        newsState.general = [created, ...newsState.general];
+        return created;
+      },
+    );
     transport = installTransport((config) => {
       if (config.url?.includes('/customers')) {
         return { status: 200, data: [] };
@@ -87,16 +158,19 @@ describe('pantallas de contenido del dueño', () => {
     });
   });
 
-  it('noticias lista la siembra y publica una nueva', async () => {
+  it('noticias lista lo que sirve el API', async () => {
     renderWithRouter(<NoticiasPage />);
 
-    expect(await screen.findByText('¡Nuevas canchas disponibles!')).toBeTruthy();
+    expect(await screen.findByText('Torneo de fin de semana')).toBeTruthy();
+    expect(newsApi.fetchVenueNews).toHaveBeenCalledWith('est-1', { limit: 50 });
+  });
+
+  it('publica una noticia de sede contra el API', async () => {
+    renderWithRouter(<NoticiasPage />);
+    await screen.findByText('Torneo de fin de semana');
 
     fireEvent.change(screen.getByLabelText(/Título/), {
       target: { value: 'Noticia de prueba' },
-    });
-    fireEvent.change(screen.getByLabelText(/Categoría/), {
-      target: { value: 'Eventos' },
     });
     fireEvent.change(screen.getByLabelText(/Contenido/), {
       target: { value: 'Cuerpo de la noticia' },
@@ -104,14 +178,63 @@ describe('pantallas de contenido del dueño', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
 
     expect(await screen.findByText('Noticia de prueba')).toBeTruthy();
-    expect(toast.success).toHaveBeenCalled();
+    expect(newsApi.publishVenueNews).toHaveBeenCalledWith('est-1', {
+      title: 'Noticia de prueba',
+      body: 'Cuerpo de la noticia',
+    });
+    expect(newsApi.publishGeneralNews).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Noticia publicada' }),
+    );
   });
 
-  it('noticias oculta el formulario cuando falta la capacidad del plan', async () => {
+  it('envía la vigencia opcional como instante ISO', async () => {
+    renderWithRouter(<NoticiasPage />);
+    await screen.findByText('Torneo de fin de semana');
+
+    fireEvent.change(screen.getByLabelText(/Título/), {
+      target: { value: 'Con vigencia' },
+    });
+    fireEvent.change(screen.getByLabelText(/Contenido/), {
+      target: { value: 'Cuerpo' },
+    });
+    fireEvent.change(screen.getByLabelText(/Fecha de fin/), {
+      target: { value: '2030-01-05' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
+
+    await waitFor(() => expect(newsApi.publishVenueNews).toHaveBeenCalled());
+    const [, input] = newsApi.publishVenueNews.mock.calls[0];
+    expect(input.endsAt).toMatch(/^2030-01-0[56]T.*Z$/);
+  });
+
+  it('rechaza una vigencia en el pasado sin llamar al API', async () => {
+    renderWithRouter(<NoticiasPage />);
+    await screen.findByText('Torneo de fin de semana');
+
+    fireEvent.change(screen.getByLabelText(/Título/), {
+      target: { value: 'Vencida' },
+    });
+    fireEvent.change(screen.getByLabelText(/Contenido/), {
+      target: { value: 'Cuerpo' },
+    });
+    fireEvent.change(screen.getByLabelText(/Fecha de fin/), {
+      target: { value: '2026-01-01' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
+
+    expect(
+      screen.getByText('La vigencia no puede quedar en el pasado.'),
+    ).toBeTruthy();
+    expect(newsApi.publishVenueNews).not.toHaveBeenCalled();
+  });
+
+  it('oculta el formulario cuando no hay permiso ni capacidad', async () => {
     authz.canPublish = false;
+    authz.canGeneral = false;
     renderWithRouter(<NoticiasPage />);
 
-    expect(await screen.findByText('¡Nuevas canchas disponibles!')).toBeTruthy();
+    expect(await screen.findByText('Torneo de fin de semana')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: /Crear noticia/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Publicar noticia' })).toBeNull();
     expect(
@@ -121,13 +244,10 @@ describe('pantallas de contenido del dueño', () => {
 
   it('publica una noticia general cuando el permiso es de plataforma', async () => {
     renderWithRouter(<NoticiasPage />);
-    await screen.findByText('¡Nuevas canchas disponibles!');
+    await screen.findByText('Torneo de fin de semana');
 
     fireEvent.change(screen.getByLabelText(/Título/), {
       target: { value: 'Aviso general del portal' },
-    });
-    fireEvent.change(screen.getByLabelText(/Categoría/), {
-      target: { value: 'Avisos' },
     });
     fireEvent.change(screen.getByLabelText(/Contenido/), {
       target: { value: 'Contenido para todas las sedes' },
@@ -137,93 +257,28 @@ describe('pantallas de contenido del dueño', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
 
-    await waitFor(() => {
-      const general = listPublicNews().find(
-        (item) => item.title === 'Aviso general del portal',
-      );
-      expect(general?.scope).toBe('general');
-      expect(general?.establishmentId).toBeNull();
-    });
-    expect(toast.success).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Noticia publicada' }),
+    await waitFor(() =>
+      expect(newsApi.publishGeneralNews).toHaveBeenCalledWith({
+        title: 'Aviso general del portal',
+        body: 'Contenido para todas las sedes',
+      }),
     );
+    expect(newsApi.publishVenueNews).not.toHaveBeenCalled();
+    expect(await screen.findByText('Aviso general del portal')).toBeTruthy();
   });
 
   it('noticias valida antes de publicar', async () => {
     renderWithRouter(<NoticiasPage />);
-    await screen.findByText('¡Nuevas canchas disponibles!');
+    await screen.findByText('Torneo de fin de semana');
 
     fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
 
-    expect(screen.getByText('Escribe un título de al menos 3 caracteres.')).toBeTruthy();
-    expect(screen.getByText('Selecciona una categoría.')).toBeTruthy();
-    expect(toast.success).not.toHaveBeenCalled();
-  });
-
-  it('noticias edita una noticia existente y conserva los cambios', async () => {
-    renderWithRouter(<NoticiasPage />);
-    await screen.findByText('¡Nuevas canchas disponibles!');
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Editar ¡Nuevas canchas disponibles!' }),
-    );
-
-    expect(screen.getByRole('heading', { name: /Editar noticia/ })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Título/), {
-      target: { value: 'Noticia editada en el panel' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
-
-    expect(await screen.findByText('Noticia editada en el panel')).toBeTruthy();
-    expect(toast.success).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Noticia actualizada' }),
-    );
-  });
-
-  it('noticias muestra el detalle, valida la vigencia y actualiza la fecha', async () => {
-    renderWithRouter(<NoticiasPage />);
-    await screen.findByText('¡Nuevas canchas disponibles!');
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Ver ¡Nuevas canchas disponibles!' }),
-    );
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('Detalle de noticia')).toBeTruthy();
-
-    const validity = within(dialog).getByLabelText('Actualizar vigencia');
-    fireEvent.change(validity, { target: { value: '' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar vigencia' }));
-    expect(within(dialog).getByRole('alert').textContent).toBe(
-      'Selecciona una fecha de vigencia.',
-    );
-
-    fireEvent.change(validity, { target: { value: '2026-12-01' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar vigencia' }));
-    expect(within(dialog).getByRole('alert').textContent).toBe(
-      'La vigencia no puede quedar en el pasado.',
-    );
-
-    fireEvent.change(validity, { target: { value: '2026-12-20' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar vigencia' }));
-    expect(toast.success).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Vigencia actualizada' }),
-    );
-
-    // La fecha debe quedar guardada en la noticia, no solo en el aviso.
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar detalle' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Ver ¡Nuevas canchas disponibles!' }),
-    );
-    const reopened = screen.getByRole('dialog');
     expect(
-      within(reopened).getByText(/Vigencia: hasta el 20\/12\/2026/),
+      screen.getByText('Escribe un título de al menos 3 caracteres.'),
     ).toBeTruthy();
-
-    fireEvent.click(within(reopened).getByRole('button', { name: 'Editar noticia' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('heading', { name: /Editar noticia/ })).toBeTruthy();
+    expect(screen.getByText('Escribe el contenido de la noticia.')).toBeTruthy();
+    expect(newsApi.publishVenueNews).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it('promociones pinta el listado', async () => {

@@ -1,23 +1,27 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Booking } from '../api/bookings';
-import {
-  joinConvocatoria,
-  launchConvocatoria,
-  resetConvocatorias,
-} from '../mocks/convocatoriasStore';
+import type { Call } from '../api/calls';
 import { PublicConvocatoriasPage } from './PublicConvocatoriasPage';
 
 const state = vi.hoisted(() => ({
   auth: 'authenticated' as 'authenticated' | 'anonymous',
   canLaunch: true,
   canCreate: true,
+  planKnown: true,
+  calls: [] as Call[],
 }));
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+
+const api = vi.hoisted(() => ({
+  fetchCalls: vi.fn(),
+  createCall: vi.fn(),
+  joinCall: vi.fn(),
+}));
 
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => ({
@@ -27,9 +31,18 @@ vi.mock('../auth/AuthProvider', () => ({
 }));
 vi.mock('../auth/useCapabilities', () => ({
   useCapabilities: () => ({
-    requireCapability: (code: string) => state.canLaunch && code === 'convocatorias.lanzar',
+    context: state.planKnown
+      ? {
+          establishmentId: 'est-1',
+          plan: { id: 'premium', name: 'Premium' },
+          permissions: {},
+          capabilities: state.canLaunch ? ['convocatorias.lanzar'] : [],
+        }
+      : null,
+    requireCapability: (code: string) =>
+      state.canLaunch && code === 'convocatorias.lanzar',
     isLoading: false,
-    error: null,
+    error: state.planKnown ? null : new Error('403'),
   }),
 }));
 vi.mock('../auth/usePermissions', () => ({
@@ -53,6 +66,15 @@ vi.mock('../api/bookings', async (importOriginal) => {
     })),
   };
 });
+vi.mock('../api/calls', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/calls')>();
+  return {
+    ...actual,
+    fetchCalls: api.fetchCalls,
+    createCall: api.createCall,
+    joinCall: api.joinCall,
+  };
+});
 
 const booking: Booking = {
   id: 'booking-1',
@@ -72,6 +94,22 @@ const booking: Booking = {
   updatedAt: '2026-12-01T12:00:00.000Z',
 };
 
+function call(overrides: Partial<Call> = {}): Call {
+  return {
+    id: 'call-1',
+    establishmentId: 'est-1',
+    description: 'Convocatoria de otra persona',
+    slots: 2,
+    status: 'open',
+    joinedCount: 0,
+    remainingSlots: 2,
+    createdAt: '2026-12-10T10:00:00.000Z',
+    joinedByMe: false,
+    organizedByMe: false,
+    ...overrides,
+  };
+}
+
 afterEach(() => {
   cleanup();
   toast.success.mockReset();
@@ -79,10 +117,19 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-  resetConvocatorias();
   state.auth = 'authenticated';
   state.canLaunch = true;
   state.canCreate = true;
+  state.planKnown = true;
+  state.calls = [];
+  api.fetchCalls.mockReset();
+  api.createCall.mockReset();
+  api.joinCall.mockReset();
+  api.fetchCalls.mockImplementation(async () => ({
+    items: state.calls,
+    nextCursor: null,
+    hasMore: false,
+  }));
 });
 
 function renderPage() {
@@ -97,18 +144,27 @@ function renderPage() {
 }
 
 describe('convocatorias públicas', () => {
-  it('muestra el vacío honesto sin inventar convocatorias', () => {
+  it('pide sesión y no consulta el listado sin usuario', () => {
     state.auth = 'anonymous';
     renderPage();
 
-    expect(screen.getByText('Todavía no hay convocatorias abiertas.')).toBeTruthy();
-    expect(screen.getByText(/No mostramos convocatorias de ejemplo/)).toBeTruthy();
     expect(
-      screen.getByText(/Inicia sesión para lanzar una convocatoria/),
+      screen.getByText(/Inicia sesión para ver las convocatorias/),
     ).toBeTruthy();
+    expect(api.fetchCalls).not.toHaveBeenCalled();
   });
 
-  it('no monta el formulario si el plan no incluye convocatorias', async () => {
+  it('muestra el vacío honesto sin inventar convocatorias', async () => {
+    renderPage();
+
+    expect(
+      await screen.findByText('Todavía no hay convocatorias abiertas.'),
+    ).toBeTruthy();
+    expect(screen.getByText(/No mostramos convocatorias de ejemplo/)).toBeTruthy();
+    expect(api.fetchCalls).toHaveBeenCalledWith({ limit: 50, cursor: undefined });
+  });
+
+  it('no monta el formulario si el plan de la sede no incluye convocatorias', async () => {
     state.canLaunch = false;
     renderPage();
 
@@ -123,7 +179,20 @@ describe('convocatorias públicas', () => {
     ).toBeTruthy();
   });
 
-  it('lanza una convocatoria desde una reserva propia', async () => {
+  it('lanza la convocatoria contra el API desde una reserva propia', async () => {
+    api.createCall.mockImplementation(async (bookingId: string, input) => {
+      const created = call({
+        id: 'call-new',
+        description: input.description,
+        slots: input.slots,
+        remainingSlots: input.slots,
+        organizedByMe: true,
+        bookingId,
+      });
+      state.calls = [...state.calls, created];
+      return created;
+    });
+
     renderPage();
 
     fireEvent.change(await screen.findByLabelText('Reserva'), {
@@ -135,50 +204,99 @@ describe('convocatorias públicas', () => {
     fireEvent.change(screen.getByLabelText('Cupos'), { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lanzar convocatoria' }));
 
-    expect(await screen.findByText('Busco dos jugadores para completar el equipo.')).toBeTruthy();
-    expect(screen.getByText('0/3 cupos · quedan 3')).toBeTruthy();
+    expect(await screen.findByText('0/3 cupos · quedan 3')).toBeTruthy();
+    expect(
+      screen.getByText('Busco dos jugadores para completar el equipo.'),
+    ).toBeTruthy();
+    expect(api.createCall).toHaveBeenCalledWith('booking-1', {
+      description: 'Busco dos jugadores para completar el equipo.',
+      slots: 3,
+    });
     expect(toast.success).toHaveBeenCalled();
   });
 
-  it('permite unirse hasta completar los cupos', () => {
-    launchConvocatoria({
-      establishmentId: 'est-1',
-      bookingId: 'booking-9',
-      spaceName: null,
-      startsAt: '2030-02-01T15:00:00.000Z',
-      description: 'Convocatoria de otra persona',
-      slots: 2,
-      createdByUserId: 'organizer',
+  it('valida antes de llamar al API', async () => {
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Reserva'), {
+      target: { value: booking.id },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lanzar convocatoria' }));
+
+    expect(
+      await screen.findByText(/Describe la convocatoria en al menos 10 caracteres/),
+    ).toBeTruthy();
+    expect(api.createCall).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('permite unirse y refresca el cupo que devolvió el servidor', async () => {
+    state.calls = [call()];
+    api.joinCall.mockImplementation(async (callId: string) => {
+      const updated = call({
+        id: callId,
+        joinedCount: 1,
+        remainingSlots: 1,
+        joinedByMe: true,
+      });
+      state.calls = [updated];
+      return updated;
     });
 
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Unirme' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Unirme' }));
 
-    expect(screen.getByText('Ya estás anotado.')).toBeTruthy();
+    expect(await screen.findByText('Ya estás anotado.')).toBeTruthy();
+    expect(api.joinCall).toHaveBeenCalledWith('call-1');
     expect(screen.getByText('1/2 cupos · quedan 1')).toBeTruthy();
     expect(toast.success).toHaveBeenCalled();
   });
 
-  it('cierra la acción cuando ya no quedan cupos', () => {
-    const created = launchConvocatoria({
-      establishmentId: 'est-1',
-      bookingId: 'booking-8',
-      spaceName: null,
-      startsAt: '2030-03-01T15:00:00.000Z',
-      description: 'Convocatoria llena',
-      slots: 2,
-      createdByUserId: 'organizer',
-    });
-    // Dos jugadores ya se unieron antes de abrir la página.
-    joinConvocatoria(created.id, 'player-2');
-    joinConvocatoria(created.id, 'player-3');
+  it('explica el 409 del servidor al unirse y no inventa el cupo', async () => {
+    state.calls = [call()];
+    const { ApiError } = await import('../api/client');
+    api.joinCall.mockRejectedValue(
+      new ApiError(409, { status: 409, code: 'CALL_FULL', message: 'x' }),
+    );
 
     renderPage();
 
-    const full = screen.getByRole('button', {
+    fireEvent.click(await screen.findByRole('button', { name: 'Unirme' }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith({ message: 'Ya no quedan cupos.' }),
+    );
+    expect(screen.getByText('0/2 cupos · quedan 2')).toBeTruthy();
+  });
+
+  it('cierra la acción cuando ya no quedan cupos', async () => {
+    state.calls = [
+      call({
+        id: 'call-full',
+        description: 'Convocatoria llena',
+        joinedCount: 2,
+        remainingSlots: 0,
+      }),
+    ];
+
+    renderPage();
+
+    const full = (await screen.findByRole('button', {
       name: 'Cupos completos',
-    }) as HTMLButtonElement;
+    })) as HTMLButtonElement;
     expect(full.disabled).toBe(true);
+  });
+
+  it('sigue ofreciendo el formulario si no pudo leer el plan y la API decide', async () => {
+    state.planKnown = false;
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Reserva'), {
+      target: { value: booking.id },
+    });
+
+    expect(await screen.findByLabelText('Descripción')).toBeTruthy();
+    expect(screen.getByText(/No pudimos leer el plan de esta sede/)).toBeTruthy();
   });
 });

@@ -1,72 +1,59 @@
 import { describe, expect, it } from 'vitest';
-import type { NewsItem } from '../mocks/ownerContent';
+import type { NewsItem } from '../api/news';
 import {
+  filterNewsByScope,
   formatNewsDate,
-  isPublicNews,
   newsHref,
   newsScopeLabel,
+  newsScopeOf,
   newsSummary,
-  selectPublicNews,
   toNewsSummary,
+  validateNewsDraft,
 } from './news';
 
 function news(overrides: Partial<NewsItem> = {}): NewsItem {
   return {
     id: 'news-1',
     establishmentId: 'est-1',
-    scope: 'venue',
+    authorId: 'user-1',
     title: 'Torneo de fin de semana',
-    category: 'Eventos',
     body: 'Inscripciones abiertas en la sede.',
-    imageUrl: null,
-    endsAt: '2026-12-20',
-    status: 'active',
-    demo: false,
-    createdAt: '2026-12-10T10:00:00.000Z',
-    updatedAt: '2026-12-10T10:00:00.000Z',
+    publishedAt: '2026-12-10T10:00:00.000Z',
+    endsAt: null,
     ...overrides,
   };
 }
 
 describe('noticias públicas', () => {
-  it('oculta demo, inactivas y vencidas', () => {
-    const today = '2026-12-15';
-
-    expect(isPublicNews(news(), today)).toBe(true);
-    expect(isPublicNews(news({ demo: true }), today)).toBe(false);
-    expect(isPublicNews(news({ status: 'inactive' }), today)).toBe(false);
-    expect(isPublicNews(news({ endsAt: '2026-12-14' }), today)).toBe(false);
+  it('deriva el alcance del establishmentId, que es lo único que envía el API', () => {
+    expect(newsScopeOf(news())).toBe('venue');
+    expect(newsScopeOf(news({ establishmentId: null }))).toBe('general');
+    expect(newsScopeLabel('general')).toBe('General');
+    expect(newsScopeLabel('venue')).toBe('Sede');
   });
 
-  it('incluye generales y filtra por sede sin inventar otras', () => {
-    const today = '2026-12-15';
+  it('filtra por alcance sin reordenar la página del servidor', () => {
     const items = [
-      news({ id: 'a', createdAt: '2026-12-01T00:00:00.000Z' }),
+      news({ id: 'a', publishedAt: '2026-12-01T00:00:00.000Z' }),
       news({
         id: 'b',
-        scope: 'general',
         establishmentId: null,
-        createdAt: '2026-12-12T00:00:00.000Z',
+        publishedAt: '2026-12-12T00:00:00.000Z',
       }),
-      news({ id: 'c', establishmentId: 'est-2' }),
-      news({ id: 'd', demo: true }),
+      news({ id: 'c', publishedAt: '2026-12-11T00:00:00.000Z' }),
     ];
 
-    expect(selectPublicNews(items, { today }).map((item) => item.id)).toEqual([
+    expect(filterNewsByScope(items, 'all').map((item) => item.id)).toEqual([
+      'a',
       'b',
       'c',
-      'a',
     ]);
-    expect(
-      selectPublicNews(items, { today, establishmentId: 'est-1' }).map(
-        (item) => item.id,
-      ),
-    ).toEqual(['b', 'a']);
-    expect(
-      selectPublicNews(items, { today, scope: 'general' }).map((item) => item.id),
-    ).toEqual(['b']);
-    expect(selectPublicNews(items, { today, limit: 1 }).map((item) => item.id)).toEqual([
+    expect(filterNewsByScope(items, 'general').map((item) => item.id)).toEqual([
       'b',
+    ]);
+    expect(filterNewsByScope(items, 'venue').map((item) => item.id)).toEqual([
+      'a',
+      'c',
     ]);
   });
 
@@ -79,15 +66,36 @@ describe('noticias públicas', () => {
     expect(summary.length).toBeLessThanOrEqual(41);
   });
 
-  it('construye enlaces, etiquetas y fechas', () => {
+  it('construye enlaces, fechas y el resumen que consume la landing', () => {
     expect(newsHref('news 1')).toBe('/noticias/news%201');
-    expect(newsScopeLabel('general')).toBe('General');
-    expect(newsScopeLabel('venue')).toBe('Sede');
     expect(formatNewsDate('no-es-fecha')).toBe('');
     expect(formatNewsDate('2026-12-10T10:00:00.000Z')).toMatch(/2026/);
 
     const summary = toNewsSummary(news());
     expect(summary.href).toBe('/noticias/news-1');
     expect(summary.summary).toBe('Inscripciones abiertas en la sede.');
+    expect(summary.scope).toBe('venue');
+    expect(summary.publishedAt).toBe('2026-12-10T10:00:00.000Z');
+    expect(summary).not.toHaveProperty('category');
+    expect(summary).not.toHaveProperty('imageUrl');
+  });
+});
+
+describe('validación del formulario de noticias', () => {
+  it('acepta un borrador con título y cuerpo, sin vigencia', () => {
+    expect(validateNewsDraft({ title: 'Torneo', body: 'Contenido' })).toEqual({});
+  });
+
+  it('exige los mismos mínimos y máximos que el API', () => {
+    expect(validateNewsDraft({ title: 'x', body: ' ' })).toEqual({
+      title: expect.stringContaining('al menos 3'),
+      body: expect.stringContaining('Escribe el contenido'),
+    });
+    expect(validateNewsDraft({ title: 'a'.repeat(161), body: 'ok' })).toEqual({
+      title: expect.stringContaining('160'),
+    });
+    expect(validateNewsDraft({ title: 'Torneo', body: 'a'.repeat(5001) })).toEqual({
+      body: expect.stringContaining('5000'),
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
-import type { NewsItem } from '../mocks/ownerContent';
-import { newsHref, newsSummary } from './news';
+import type { NewsItem } from '../api/news';
+import { newsHref, newsScopeOf, newsSummary } from './news';
 
 /**
  * SEO de las páginas públicas de noticias.
@@ -8,7 +8,8 @@ import { newsHref, newsSummary } from './news';
  * Es una SPA: estas etiquetas se aplican en el cliente. Sirven para
  * navegación, compartir y rastreadores que ejecutan JavaScript; para
  * indexación fiable hace falta prerender/SSR en el despliegue. No se agrega
- * ningún dato que la noticia no traiga.
+ * ningún dato que la noticia no traiga: el API solo publica `title`, `body` y
+ * `publishedAt`.
  */
 export type PageMetaType = 'website' | 'article';
 
@@ -62,25 +63,20 @@ export function newsMeta(item: NewsItem, options: NewsMetaOptions = {}): PageMet
     '@context': 'https://schema.org',
     '@type': 'NewsArticle',
     headline: item.title,
-    datePublished: item.createdAt,
-    dateModified: item.updatedAt,
-    articleSection: item.category,
+    datePublished: item.publishedAt,
+    articleSection: newsScopeOf(item) === 'general' ? 'General' : 'Sede',
     inLanguage: 'es-CO',
     url,
     publisher: { '@type': 'Organization', name: SITE_NAME },
   };
   if (description) jsonLd.description = description;
-  if (item.imageUrl) jsonLd.image = [item.imageUrl];
 
   return {
     title: `${item.title} | ${SITE_NAME}`,
     description,
     canonicalPath,
     type: 'article',
-    imageUrl: item.imageUrl,
-    publishedAt: item.createdAt,
-    modifiedAt: item.updatedAt,
-    section: item.category,
+    publishedAt: item.publishedAt,
     jsonLd,
   };
 }

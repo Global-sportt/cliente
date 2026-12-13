@@ -1,10 +1,16 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchMyBookings,
   myBookingKeys,
   type Booking,
 } from '../api/bookings';
+import {
+  callErrorMessage,
+  callKeys,
+  createCall,
+  joinCall,
+} from '../api/calls';
 import { shouldRetry } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
 import { useCapabilities } from '../auth/useCapabilities';
@@ -12,17 +18,14 @@ import { usePermissions } from '../auth/usePermissions';
 import { PublicShell } from '../components/public/PublicShell';
 import { useToast } from '../components/ToastProvider';
 import {
-  findConvocatoriaByBooking,
-  joinConvocatoria,
-  launchConvocatoria,
-} from '../mocks/convocatoriasStore';
-import {
   CONVOCATORIA_MAX_SLOTS,
   CONVOCATORIA_MIN_SLOTS,
+  canJoin,
   convocatoriaState,
   convocatoriaStateLabel,
   formatConvocatoriaDate,
-  joinReasonMessage,
+  hasJoined,
+  isOrganizer,
   slotsLeft,
   validateConvocatoriaDraft,
   type ConvocatoriaDraft,
@@ -38,21 +41,35 @@ function bookingLabel(booking: Booking): string {
   return `${booking.publicCode} · ${formatConvocatoriaDate(booking.startsAt)}`;
 }
 
-function eligibleBookings(bookings: readonly Booking[], now: number): Booking[] {
+/**
+ * Reservas propias donde todavía se puede convocar: confirmadas, futuras y que
+ * no se usaron en esta sesión. La lista de convocatorias no expone `bookingId`
+ * (no viaja dato personal), así que el servidor es quien confirma el 409
+ * `CALL_ALREADY_EXISTS` si la reserva ya tenía una.
+ */
+function eligibleBookings(
+  bookings: readonly Booking[],
+  launchedBookingIds: ReadonlySet<string>,
+  now: number,
+): Booking[] {
   return bookings.filter(
     (booking) =>
       booking.status === 'confirmed' &&
       new Date(booking.startsAt).getTime() > now &&
-      !findConvocatoriaByBooking(booking.id),
+      !launchedBookingIds.has(booking.id),
   );
 }
 
 function Launcher({ now }: { now: number }) {
   const { status, user } = useAuth();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const [bookingId, setBookingId] = useState('');
   const [draft, setDraft] = useState<ConvocatoriaDraft>(emptyDraft);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [launchedBookingIds, setLaunchedBookingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const bookingsQuery = useQuery({
     queryKey: myBookingKeys.list({ status: 'confirmed', limit: 50 }),
@@ -62,53 +79,72 @@ function Launcher({ now }: { now: number }) {
   });
 
   const bookings = useMemo(
-    () => eligibleBookings(bookingsQuery.data?.items ?? [], now),
-    [bookingsQuery.data, now],
+    () =>
+      eligibleBookings(bookingsQuery.data?.items ?? [], launchedBookingIds, now),
+    [bookingsQuery.data, launchedBookingIds, now],
   );
   const selected = bookings.find((booking) => booking.id === bookingId) ?? null;
 
   const capabilities = useCapabilities(selected?.establishmentId ?? null);
   const permissions = usePermissions(selected?.establishmentId ?? undefined);
 
-  const checking = Boolean(selected) && (capabilities.isLoading || permissions.isLoading);
-  const canLaunch =
-    Boolean(selected) &&
-    !checking &&
-    capabilities.requireCapability('convocatorias.lanzar') &&
-    permissions.requirePermission('call:create', { scope: 'own' });
-
+  // Un jugador no es miembro de la sede donde reservó, así que el endpoint de
+  // capacidades puede responder 403: en ese caso no se conoce el plan y la
+  // decisión queda en el servidor (`CAPABILITY_DENIED`). Si el contexto sí se
+  // pudo leer, se oculta el formulario para no ofrecer una acción imposible.
+  const capabilityKnown = Boolean(capabilities.context);
   const missingPlan =
-    Boolean(selected) && !checking && !capabilities.requireCapability('convocatorias.lanzar');
+    capabilityKnown && !capabilities.requireCapability('convocatorias.lanzar');
+  const unknownCapability = Boolean(capabilities.error);
+
+  const checking = Boolean(selected) && (capabilities.isLoading || permissions.isLoading);
   const missingPermission =
     Boolean(selected) &&
     !checking &&
-    capabilities.requireCapability('convocatorias.lanzar') &&
-    !permissions.requirePermission('convocatorias:create', { scope: 'own' });
+    !permissions.requirePermission('call:create', { scope: 'own' });
+  const canLaunch =
+    Boolean(selected) && !checking && !missingPlan && !missingPermission;
+
+  const create = useMutation({
+    mutationFn: (input: { bookingId: string; description: string; slots: number }) =>
+      createCall(input.bookingId, {
+        description: input.description,
+        slots: input.slots,
+      }),
+    onSuccess: (created) => {
+      toast.success({
+        title: 'Convocatoria lanzada',
+        message: 'Los demás jugadores ya pueden adherirse a tus cupos.',
+      });
+      setDraft(emptyDraft());
+      setErrors({});
+      setBookingId('');
+      if (created.bookingId) {
+        setLaunchedBookingIds((current) => new Set(current).add(created.bookingId!));
+      }
+      // El servidor devuelve la convocatoria creada; la lista se refresca para
+      // que otras pantallas y el cupo real coincidan.
+      queryClient.setQueryData(callKeys.detail(created.id), created);
+      void queryClient.invalidateQueries({ queryKey: callKeys.list() });
+    },
+    onError: (error) => {
+      toast.error({ message: callErrorMessage(error, 'create') });
+    },
+  });
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selected || !user || !canLaunch) return;
+    if (!selected || !user || !canLaunch || create.isPending) return;
 
     const nextErrors = validateConvocatoriaDraft(draft);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
-    launchConvocatoria({
-      establishmentId: selected.establishmentId,
+    create.mutate({
       bookingId: selected.id,
-      spaceName: null,
-      startsAt: selected.startsAt,
-      description: draft.description,
+      description: draft.description.trim(),
       slots: Number(draft.slots),
-      createdByUserId: user.id,
     });
-    toast.success({
-      title: 'Convocatoria lanzada',
-      message: `Ya pueden unirse a tu reserva ${selected.publicCode}.`,
-    });
-    setDraft(emptyDraft());
-    setErrors({});
-    setBookingId('');
   };
 
   return (
@@ -132,7 +168,7 @@ function Launcher({ now }: { now: number }) {
       ) : bookingsQuery.isError ? (
         <>
           <p className="dash-form-error">
-            No pudimos cargar tus reservas. Intenta de nuevo.
+            {callErrorMessage(bookingsQuery.error, 'list')}
           </p>
           <button
             type="button"
@@ -185,7 +221,14 @@ function Launcher({ now }: { now: number }) {
 
           {missingPermission ? (
             <p className="dash-empty">
-              Tu grupo no tiene permiso para lanzar convocatorias en esta sede.
+              Tu grupo no tiene permiso para lanzar convocatorias.
+            </p>
+          ) : null}
+
+          {unknownCapability && !missingPermission ? (
+            <p className="dash-empty">
+              No pudimos leer el plan de esta sede: si no incluye convocatorias,
+              la API lo dirá al lanzarla.
             </p>
           ) : null}
 
@@ -252,8 +295,12 @@ function Launcher({ now }: { now: number }) {
               </div>
 
               <div className="content-actions">
-                <button type="submit" className="button button-primary">
-                  Lanzar convocatoria
+                <button
+                  type="submit"
+                  className="button button-primary"
+                  disabled={create.isPending}
+                >
+                  {create.isPending ? 'Lanzando…' : 'Lanzar convocatoria'}
                 </button>
               </div>
             </form>
@@ -267,20 +314,34 @@ function Launcher({ now }: { now: number }) {
 export function PublicConvocatoriasPage() {
   const { status, user } = useAuth();
   const toast = useToast();
-  const { ready, items } = useConvocatorias();
+  const queryClient = useQueryClient();
+  const {
+    ready,
+    isError,
+    error,
+    items,
+    refetch,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useConvocatorias(status === 'authenticated');
   const now = useMemo(() => new Date(), []);
   const meta = useMemo(() => convocatoriasMeta(), []);
   usePageMeta(meta);
 
-  const join = (id: string) => {
-    if (!user) return;
-    const result = joinConvocatoria(id, user.id, now);
-    if (result.ok) {
+  const join = useMutation({
+    mutationFn: (callId: string) => joinCall(callId),
+    onSuccess: (updated) => {
       toast.success({ title: 'Estás dentro', message: 'Tu cupo quedó reservado.' });
-      return;
-    }
-    toast.error({ message: joinReasonMessage(result.reason) });
-  };
+      queryClient.setQueryData(callKeys.detail(updated.id), updated);
+      void queryClient.invalidateQueries({ queryKey: callKeys.list() });
+    },
+    onError: (joinError) => {
+      toast.error({ message: callErrorMessage(joinError, 'join') });
+      // El 409 puede dejar el cupo real distinto: se refresca la lista.
+      void queryClient.invalidateQueries({ queryKey: callKeys.list() });
+    },
+  });
 
   return (
     <PublicShell current="convocatorias">
@@ -301,7 +362,29 @@ export function PublicConvocatoriasPage() {
           <span className="pill pill-muted">{items.length}</span>
         </div>
 
-        {!ready ? (
+        {status !== 'authenticated' ? (
+          <div className="news-empty-block">
+            <p className="news-empty">
+              Inicia sesión para ver las convocatorias y unirte a una.
+            </p>
+            <p className="news-empty-hint">
+              Las convocatorias necesitan una cuenta: es la forma de saber quién
+              ocupa cada cupo.
+            </p>
+            <a className="button button-primary" href="/login">
+              Iniciar sesión
+            </a>
+          </div>
+        ) : isError ? (
+          <div className="news-empty-block">
+            <p className="news-empty" role="alert">
+              {callErrorMessage(error, 'list')}
+            </p>
+            <button type="button" className="button button-ghost" onClick={refetch}>
+              Reintentar
+            </button>
+          </div>
+        ) : !ready ? (
           <p className="dash-empty" role="status">
             Cargando convocatorias…
           </p>
@@ -314,50 +397,65 @@ export function PublicConvocatoriasPage() {
             </p>
           </div>
         ) : (
-          <ul className="convocatorias-grid">
-            {items.map((item) => {
-              const state = convocatoriaState(item, now);
-              const owner = user?.id === item.createdByUserId;
-              const joined = Boolean(user && item.participants.includes(user.id));
-              return (
-                <li key={item.id}>
-                  <article className="convocatoria-card">
-                    <div className="news-meta">
-                      <span className={`pill ${state === 'open' ? 'pill-ok' : 'pill-muted'}`}>
-                        {convocatoriaStateLabel(state)}
-                      </span>
-                      <time dateTime={item.startsAt}>
-                        {formatConvocatoriaDate(item.startsAt)}
-                      </time>
-                    </div>
-                    <h3>{item.description}</h3>
-                    <p className="convocatoria-slots">
-                      {item.participants.length}/{item.slots} cupos · quedan{' '}
-                      {slotsLeft(item)}
-                    </p>
-                    {status !== 'authenticated' ? (
-                      <a className="button button-primary" href="/login">
-                        Inicia sesión para unirte
-                      </a>
-                    ) : owner ? (
-                      <p className="dash-empty">La lanzaste tú.</p>
-                    ) : joined ? (
-                      <p className="dash-empty">Ya estás anotado.</p>
-                    ) : (
-                      <button
-                        type="button"
-                        className="button button-primary"
-                        disabled={state !== 'open'}
-                        onClick={() => join(item.id)}
-                      >
-                        {state === 'open' ? 'Unirme' : convocatoriaStateLabel(state)}
-                      </button>
-                    )}
-                  </article>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <ul className="convocatorias-grid">
+              {items.map((item) => {
+                const state = convocatoriaState(item);
+                const owner = isOrganizer(item, user?.id);
+                const joined = hasJoined(item, user?.id);
+                const check = canJoin(item, user?.id);
+                return (
+                  <li key={item.id}>
+                    <article className="convocatoria-card">
+                      <div className="news-meta">
+                        <span className={`pill ${state === 'open' ? 'pill-ok' : 'pill-muted'}`}>
+                          {convocatoriaStateLabel(state)}
+                        </span>
+                        <time dateTime={item.createdAt}>
+                          Publicada el {formatConvocatoriaDate(item.createdAt)}
+                        </time>
+                      </div>
+                      <h3>{item.description}</h3>
+                      <p className="convocatoria-slots">
+                        {item.joinedCount}/{item.slots} cupos · quedan{' '}
+                        {slotsLeft(item)}
+                      </p>
+                      {owner ? (
+                        <p className="dash-empty">La lanzaste tú.</p>
+                      ) : joined ? (
+                        <p className="dash-empty">Ya estás anotado.</p>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          disabled={!check.ok || (join.isPending && join.variables === item.id)}
+                          onClick={() => join.mutate(item.id)}
+                        >
+                          {check.ok
+                            ? join.isPending && join.variables === item.id
+                              ? 'Uniéndote…'
+                              : 'Unirme'
+                            : check.reason === 'FULL'
+                              ? 'Cupos completos'
+                              : convocatoriaStateLabel(state)}
+                        </button>
+                      )}
+                    </article>
+                  </li>
+                );
+              })}
+            </ul>
+            {hasNextPage ? (
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={fetchNextPage}
+                disabled={isFetchingNextPage}
+              >
+                {isFetchingNextPage ? 'Cargando…' : 'Cargar más convocatorias'}
+              </button>
+            ) : null}
+          </>
         )}
       </section>
     </PublicShell>

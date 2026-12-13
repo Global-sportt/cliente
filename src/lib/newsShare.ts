@@ -1,4 +1,4 @@
-import type { NewsItem } from '../mocks/ownerContent';
+import type { NewsItem } from '../api/news';
 import { newsHref, newsSummary } from '../public/news';
 
 /** Texto y URL de compartir de una noticia. No inventa datos: usa los reales. */

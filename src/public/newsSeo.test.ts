@@ -1,21 +1,15 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it } from 'vitest';
-import type { NewsItem } from '../mocks/ownerContent';
+import type { NewsItem } from '../api/news';
 import { applyPageMeta, newsListMeta, newsMeta } from './newsSeo';
 
 const item: NewsItem = {
   id: 'news-9',
   establishmentId: 'est-1',
-  scope: 'venue',
   title: 'Torneo de fin de semana',
-  category: 'Eventos',
   body: 'Inscripciones abiertas en la sede para el torneo de fútbol 5.',
-  imageUrl: null,
-  endsAt: '2026-12-20',
-  status: 'active',
-  demo: false,
-  createdAt: '2026-12-10T10:00:00.000Z',
-  updatedAt: '2026-12-11T10:00:00.000Z',
+  publishedAt: '2026-12-10T10:00:00.000Z',
+  endsAt: null,
 };
 
 function metaContent(selector: string): string | null {
@@ -39,10 +33,17 @@ describe('SEO de noticias', () => {
     const jsonLd = meta.jsonLd as Record<string, unknown>;
     expect(jsonLd['@type']).toBe('NewsArticle');
     expect(jsonLd.headline).toBe(item.title);
-    expect(jsonLd.datePublished).toBe(item.createdAt);
+    expect(jsonLd.datePublished).toBe(item.publishedAt);
+    expect(jsonLd.articleSection).toBe('Sede');
     expect(jsonLd.url).toBe('https://globalsport.co/noticias/news-9');
     expect(jsonLd.image).toBeUndefined();
     expect(jsonLd).not.toHaveProperty('author');
+  });
+
+  it('marca las generales como sección General', () => {
+    const meta = newsMeta({ ...item, establishmentId: null });
+    const jsonLd = meta.jsonLd as Record<string, unknown>;
+    expect(jsonLd.articleSection).toBe('General');
   });
 
   it('aplica las etiquetas y las restaura al desmontar', () => {
@@ -63,7 +64,7 @@ describe('SEO de noticias', () => {
     ).toBe('/noticias/news-9');
     expect(metaContent('meta[property="og:type"]')).toBe('article');
     expect(metaContent('meta[property="article:published_time"]')).toBe(
-      item.createdAt,
+      item.publishedAt,
     );
     expect(
       document.head.querySelector('script#page-jsonld')?.textContent,

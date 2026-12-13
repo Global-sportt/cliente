@@ -1,42 +1,30 @@
-import type { FieldErrors } from '../mocks/ownerContent';
+import type { Call } from '../api/calls';
 
 /**
- * Convocatorias: una reserva propia convoca jugadores hasta llenar sus cupos.
+ * Reglas de presentación de una convocatoria.
  *
- * Estas reglas son las que la API deberá imponer con una transacción; el
- * cliente las replica para la UX y para no mostrar acciones imposibles.
+ * El estado real lo decide el servidor: `status` es `open | closed |
+ * cancelled` y `remainingSlots` ya viene calculado. El cliente solo traduce
+ * eso a la UI y evita ofrecer acciones que la API rechazaría. Una reserva
+ * tiene a lo sumo una convocatoria y el organizador no ocupa cupo.
  */
 export const CONVOCATORIA_MIN_SLOTS = 1;
 export const CONVOCATORIA_MAX_SLOTS = 50;
 export const CONVOCATORIA_DESCRIPTION_MIN = 10;
 export const CONVOCATORIA_DESCRIPTION_MAX = 1000;
 
-export interface Convocatoria {
-  id: string;
-  establishmentId: string;
-  bookingId: string;
-  /** Nombre de la cancha si la reserva lo trae; null si no hay dato. */
-  spaceName: string | null;
-  startsAt: string;
-  description: string;
-  slots: number;
-  participants: string[];
-  createdByUserId: string;
-  createdAt: string;
-}
+export type Convocatoria = Call;
 
 export type ConvocatoriaState = 'open' | 'full' | 'closed';
 
 export function slotsLeft(convocatoria: Convocatoria): number {
-  return Math.max(0, convocatoria.slots - convocatoria.participants.length);
+  return Math.max(0, convocatoria.remainingSlots);
 }
 
 export function convocatoriaState(
   convocatoria: Convocatoria,
-  now: Date = new Date(),
 ): ConvocatoriaState {
-  const startsAt = new Date(convocatoria.startsAt).getTime();
-  if (!Number.isFinite(startsAt) || startsAt <= now.getTime()) return 'closed';
+  if (convocatoria.status !== 'open') return 'closed';
   if (slotsLeft(convocatoria) === 0) return 'full';
   return 'open';
 }
@@ -45,6 +33,34 @@ export function convocatoriaStateLabel(state: ConvocatoriaState): string {
   if (state === 'full') return 'Cupos completos';
   if (state === 'closed') return 'Cerrada';
   return 'Abierta';
+}
+
+/**
+ * El listado público no envía identidades: `organizedByMe`/`joinedByMe` ya
+ * vienen del servidor. En el detalle se compara con `createdByUserId` y con
+ * los `participants`, que sí viajan.
+ */
+export function isOrganizer(
+  convocatoria: Convocatoria,
+  userId: string | null | undefined,
+): boolean {
+  if (typeof convocatoria.organizedByMe === 'boolean') {
+    return convocatoria.organizedByMe;
+  }
+  return Boolean(userId) && convocatoria.createdByUserId === userId;
+}
+
+export function hasJoined(
+  convocatoria: Convocatoria,
+  userId: string | null | undefined,
+): boolean {
+  if (typeof convocatoria.joinedByMe === 'boolean') {
+    return convocatoria.joinedByMe;
+  }
+  if (!userId) return false;
+  return (convocatoria.participants ?? []).some(
+    (participant) => participant.userId === userId,
+  );
 }
 
 export type JoinReason =
@@ -71,19 +87,18 @@ export function joinReasonMessage(reason: JoinReason): string {
   }
 }
 
-/** Comprueba si un jugador puede unirse; el organizador no se cuenta. */
+/** Comprueba si un jugador puede unirse según el estado que sirvió la API. */
 export function canJoin(
   convocatoria: Convocatoria,
-  userId: string,
-  now: Date = new Date(),
+  userId: string | null | undefined,
 ): JoinResult {
-  if (convocatoria.createdByUserId === userId) {
+  if (isOrganizer(convocatoria, userId)) {
     return { ok: false, reason: 'OWNER' };
   }
-  if (convocatoria.participants.includes(userId)) {
+  if (hasJoined(convocatoria, userId)) {
     return { ok: false, reason: 'ALREADY_JOINED' };
   }
-  const state = convocatoriaState(convocatoria, now);
+  const state = convocatoriaState(convocatoria);
   if (state === 'closed') return { ok: false, reason: 'CLOSED' };
   if (state === 'full') return { ok: false, reason: 'FULL' };
   return { ok: true };
@@ -94,8 +109,10 @@ export interface ConvocatoriaDraft {
   slots: number | '';
 }
 
-export function validateConvocatoriaDraft(draft: ConvocatoriaDraft): FieldErrors {
-  const errors: FieldErrors = {};
+export function validateConvocatoriaDraft(
+  draft: ConvocatoriaDraft,
+): Record<string, string> {
+  const errors: Record<string, string> = {};
   const description = draft.description.trim();
 
   if (description.length < CONVOCATORIA_DESCRIPTION_MIN) {
@@ -114,14 +131,14 @@ export function validateConvocatoriaDraft(draft: ConvocatoriaDraft): FieldErrors
   return errors;
 }
 
+/** Fecha de publicación de la convocatoria, no la del partido (no existe). */
 export function formatConvocatoriaDate(
-  startsAt: string,
+  isoInstant: string,
   timeZone = 'America/Bogota',
 ): string {
-  const date = new Date(startsAt);
+  const date = new Date(isoInstant);
   if (Number.isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('es-CO', {
-    weekday: 'short',
     day: 'numeric',
     month: 'short',
     hour: 'numeric',

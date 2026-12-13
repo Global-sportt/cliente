@@ -1,21 +1,20 @@
 import { useMemo, useState } from 'react';
+import { newsErrorMessage } from '../api/news';
 import { PublicShell } from '../components/public/PublicShell';
-import { todayKey } from '../mocks/ownerContent';
 import {
+  filterNewsByScope,
   formatNewsDate,
   newsDateTime,
   newsHref,
   newsScopeLabel,
+  newsScopeOf,
   newsSummary,
-  selectPublicNews,
-  type NewsScope,
+  type NewsScopeFilter,
 } from '../public/news';
 import { newsListMeta, usePageMeta } from '../public/newsSeo';
 import { usePublicNews } from '../public/usePublicNews';
 
-type ScopeFilter = NewsScope | 'all';
-
-const FILTERS: Array<{ value: ScopeFilter; label: string }> = [
+const FILTERS: Array<{ value: NewsScopeFilter; label: string }> = [
   { value: 'all', label: 'Todas' },
   { value: 'venue', label: 'De sede' },
   { value: 'general', label: 'Generales' },
@@ -23,25 +22,26 @@ const FILTERS: Array<{ value: ScopeFilter; label: string }> = [
 
 /** Listado público de noticias publicadas por las sedes. */
 export function PublicNewsPage() {
-  const { ready, items } = usePublicNews();
-  const [scope, setScope] = useState<ScopeFilter>('all');
-  const today = todayKey();
+  const {
+    items,
+    ready,
+    isError,
+    error,
+    refetch,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = usePublicNews();
+  const [scope, setScope] = useState<NewsScopeFilter>('all');
   const meta = useMemo(() => newsListMeta(), []);
   usePageMeta(meta);
 
-  const published = useMemo(
-    () => selectPublicNews(items, { today }),
-    [items, today],
-  );
-  const visible = useMemo(
-    () => selectPublicNews(items, { today, scope }),
-    [items, today, scope],
-  );
+  const visible = useMemo(() => filterNewsByScope(items, scope), [items, scope]);
 
-  const counts: Record<ScopeFilter, number> = {
-    all: published.length,
-    venue: published.filter((item) => item.scope === 'venue').length,
-    general: published.filter((item) => item.scope === 'general').length,
+  const counts: Record<NewsScopeFilter, number> = {
+    all: items.length,
+    venue: items.filter((item) => newsScopeOf(item) === 'venue').length,
+    general: items.filter((item) => newsScopeOf(item) === 'general').length,
   };
 
   return (
@@ -68,7 +68,16 @@ export function PublicNewsPage() {
         ))}
       </div>
 
-      {!ready ? (
+      {isError ? (
+        <div className="news-empty-block">
+          <p className="news-empty" role="alert">
+            {newsErrorMessage(error, 'list')}
+          </p>
+          <button type="button" className="button button-ghost" onClick={refetch}>
+            Reintentar
+          </button>
+        </div>
+      ) : !ready ? (
         <p className="news-empty" role="status">
           Cargando noticias…
         </p>
@@ -84,31 +93,41 @@ export function PublicNewsPage() {
           </p>
         </div>
       ) : (
-        <ul className="news-grid" aria-label="Noticias publicadas">
-          {visible.map((item) => (
-            <li key={item.id}>
-              <article className="news-card">
-                {item.imageUrl ? (
-                  <img className="news-card-media" src={item.imageUrl} alt="" loading="lazy" />
-                ) : null}
-                <div className="news-meta">
-                  <span className="news-chip">{newsScopeLabel(item.scope)}</span>
-                  <span className="news-chip news-chip-muted">{item.category}</span>
-                  <time dateTime={newsDateTime(item.createdAt)}>
-                    {formatNewsDate(item.createdAt)}
-                  </time>
-                </div>
-                <h2>
-                  <a href={newsHref(item.id)}>{item.title}</a>
-                </h2>
-                <p>{newsSummary(item.body)}</p>
-                <a className="text-link" href={newsHref(item.id)}>
-                  Leer noticia
-                </a>
-              </article>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="news-grid" aria-label="Noticias publicadas">
+            {visible.map((item) => (
+              <li key={item.id}>
+                <article className="news-card">
+                  <div className="news-meta">
+                    <span className="news-chip">
+                      {newsScopeLabel(newsScopeOf(item))}
+                    </span>
+                    <time dateTime={newsDateTime(item.publishedAt)}>
+                      {formatNewsDate(item.publishedAt)}
+                    </time>
+                  </div>
+                  <h2>
+                    <a href={newsHref(item.id)}>{item.title}</a>
+                  </h2>
+                  <p>{newsSummary(item.body)}</p>
+                  <a className="text-link" href={newsHref(item.id)}>
+                    Leer noticia
+                  </a>
+                </article>
+              </li>
+            ))}
+          </ul>
+          {hasNextPage ? (
+            <button
+              type="button"
+              className="button button-ghost"
+              onClick={fetchNextPage}
+              disabled={isFetchingNextPage}
+            >
+              {isFetchingNextPage ? 'Cargando…' : 'Cargar más noticias'}
+            </button>
+          ) : null}
+        </>
       )}
     </PublicShell>
   );

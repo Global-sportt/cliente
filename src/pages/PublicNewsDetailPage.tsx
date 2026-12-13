@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { newsErrorMessage } from '../api/news';
 import { PublicShell } from '../components/public/PublicShell';
 import {
   absoluteNewsUrl,
@@ -10,6 +11,7 @@ import {
   formatNewsDate,
   newsDateTime,
   newsScopeLabel,
+  newsScopeOf,
 } from '../public/news';
 import { newsMeta, usePageMeta } from '../public/newsSeo';
 import { usePublicNewsItem } from '../public/usePublicNews';
@@ -67,10 +69,11 @@ function ShareRow({ newsId, title, text }: { newsId: string; title: string; text
   );
 }
 
-/** Detalle público de una noticia publicada. */
+/** Detalle público de una noticia publicada (`GET /public/news/:id`). */
 export function PublicNewsDetailPage() {
   const { newsId } = useParams<{ newsId: string }>();
-  const { item } = usePublicNewsItem(newsId);
+  const { item, isPending, isError, notFound, error, refetch } =
+    usePublicNewsItem(newsId);
   const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
 
   const meta = useMemo(
@@ -81,20 +84,41 @@ export function PublicNewsDetailPage() {
   );
   usePageMeta(meta);
 
+  if (isPending) {
+    return (
+      <PublicShell current="noticias">
+        <p className="news-empty" role="status">
+          Cargando noticia…
+        </p>
+      </PublicShell>
+    );
+  }
+
   if (!item) {
     return (
       <PublicShell current="noticias">
-        <section className="public-hero">
-          <p className="eyebrow eyebrow-dark">Noticias</p>
-          <h1>Esta noticia no está disponible</h1>
-          <p>
-            Puede que haya vencido o que ya no esté publicada. El listado solo
-            muestra noticias vigentes.
-          </p>
-          <a className="button button-primary" href="/noticias">
-            Ver noticias publicadas
-          </a>
-        </section>
+        {isError && !notFound ? (
+          <section className="public-hero">
+            <p className="eyebrow eyebrow-dark">Noticias</p>
+            <h1>No pudimos cargar la noticia</h1>
+            <p role="alert">{newsErrorMessage(error, 'list')}</p>
+            <button type="button" className="button button-ghost" onClick={refetch}>
+              Reintentar
+            </button>
+          </section>
+        ) : (
+          <section className="public-hero">
+            <p className="eyebrow eyebrow-dark">Noticias</p>
+            <h1>Esta noticia no está disponible</h1>
+            <p>
+              Puede que se haya retirado o que la dirección esté mal. El listado
+              solo muestra las noticias publicadas.
+            </p>
+            <a className="button button-primary" href="/noticias">
+              Ver noticias publicadas
+            </a>
+          </section>
+        )}
       </PublicShell>
     );
   }
@@ -103,20 +127,17 @@ export function PublicNewsDetailPage() {
     <PublicShell current="noticias">
       <article className="news-article">
         <header className="news-article-head">
-          <p className="eyebrow eyebrow-dark">{newsScopeLabel(item.scope)}</p>
+          <p className="eyebrow eyebrow-dark">{newsScopeLabel(newsScopeOf(item))}</p>
           <h1>{item.title}</h1>
           <div className="news-meta">
-            <span className="news-chip news-chip-muted">{item.category}</span>
-            <time dateTime={newsDateTime(item.createdAt)}>
-              {formatNewsDate(item.createdAt)}
+            <time dateTime={newsDateTime(item.publishedAt)}>
+              {formatNewsDate(item.publishedAt)}
             </time>
-            <span>Vigente hasta el {formatNewsDate(item.endsAt)}</span>
+            {item.endsAt ? (
+              <span>Vigente hasta el {formatNewsDate(item.endsAt)}</span>
+            ) : null}
           </div>
         </header>
-
-        {item.imageUrl ? (
-          <img className="news-article-media" src={item.imageUrl} alt="" />
-        ) : null}
 
         <div className="news-article-body">
           {paragraphs(item.body).map((paragraph, index) => (
