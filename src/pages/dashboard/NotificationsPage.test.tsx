@@ -52,6 +52,7 @@ afterEach(cleanup);
 
 const notice: BookingNotice = {
   id: 'notice-1',
+  kind: 'created',
   status: 'delivered',
   attempts: 1,
   failureReason: null,
@@ -66,7 +67,7 @@ const notice: BookingNotice = {
   totalMinor: '4500000',
   currency: 'COP',
   paymentMethod: 'cash',
-  recipient: { role: 'staff', status: 'delivered' },
+  recipient: { role: 'staff', status: 'delivered', readAt: null },
   createdAt: '2026-12-04T19:00:00.000Z',
 };
 
@@ -126,6 +127,12 @@ describe('NotificationsPage', () => {
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
     document.cookie = 'reservas_csrf=csrf-1';
     transport = installTransport((config) => {
+      if (config.url?.endsWith('/read')) {
+        return {
+          status: 200,
+          data: { noticeId: 'notice-1', readAt: '2026-12-13T10:05:00.000Z' },
+        };
+      }
       if (config.url?.endsWith('/booking-notices')) {
         return { status: 200, data: [notice] };
       }
@@ -151,7 +158,7 @@ describe('NotificationsPage', () => {
     expect(await screen.findByText('Aprobar reserva')).toBeTruthy();
   });
 
-  it('marca el aviso como leído al abrirlo sin borrarlo', async () => {
+  it('persiste el leído en la API al abrirlo y lo refleja sin borrar el aviso', async () => {
     renderPage();
 
     const row = await screen.findByRole('button', {
@@ -159,6 +166,16 @@ describe('NotificationsPage', () => {
     });
     fireEvent.click(row);
     expect(await screen.findByRole('dialog')).toBeTruthy();
+
+    await waitFor(() =>
+      expect(
+        transport.requests.some(
+          (request) =>
+            request.url?.endsWith('/booking-notices/notice-1/read') &&
+            request.method === 'post',
+        ),
+      ).toBe(true),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
 
     await waitFor(() =>
@@ -167,6 +184,42 @@ describe('NotificationsPage', () => {
       ).toBeNull(),
     );
     expect(screen.getByText(/Reserva nueva · Cancha 1/)).toBeTruthy();
+  });
+
+  it('no vuelve a marcar un aviso que ya trae readAt', async () => {
+    transport.setHandler((config) => {
+      if (config.url?.endsWith('/booking-notices')) {
+        return {
+          status: 200,
+          data: [
+            {
+              ...notice,
+              recipient: {
+                ...notice.recipient,
+                readAt: '2026-12-12T09:00:00.000Z',
+              },
+            },
+          ],
+        };
+      }
+      if (config.url?.endsWith('/read')) {
+        return {
+          status: 200,
+          data: { noticeId: 'notice-1', readAt: '2026-12-13T10:05:00.000Z' },
+        };
+      }
+      return { status: 200, data: booking };
+    });
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Reserva nueva · Cancha 1/ }),
+    );
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+
+    expect(
+      transport.requests.some((request) => request.url?.endsWith('/read')),
+    ).toBe(false);
   });
 
   it('navega a la reserva desde el aviso', async () => {

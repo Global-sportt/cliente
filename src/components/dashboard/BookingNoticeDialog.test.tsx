@@ -25,6 +25,7 @@ afterEach(cleanup);
 
 const notice: BookingNotice = {
   id: 'notice-1',
+  kind: 'created',
   status: 'delivered',
   attempts: 1,
   failureReason: null,
@@ -39,7 +40,7 @@ const notice: BookingNotice = {
   totalMinor: '4500000',
   currency: 'COP',
   paymentMethod: 'cash',
-  recipient: { role: 'staff', status: 'delivered' },
+  recipient: { role: 'staff', status: 'delivered', readAt: null },
   createdAt: '2026-12-04T19:00:00.000Z',
 };
 
