@@ -56,6 +56,17 @@ vi.mock('../../dashboard/useVenueData', () => ({
 
 const resolve = vi.hoisted(() => ({ resolveEstablishmentBooking: vi.fn() }));
 
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
+
+vi.mock('../../auth/AuthProvider', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../auth/AuthProvider')>();
+  return {
+    ...actual,
+    useOptionalAuth: () => (auth.user ? ({ user: auth.user } as never) : null),
+  };
+});
+
 vi.mock('../../api/resolveBooking', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/resolveBooking')>();
   return {
@@ -182,15 +193,22 @@ function baseData(overrides: Record<string, unknown> = {}) {
 
 function renderPage(path = '/panel/est-1/reservas') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const tree = () => (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <ToastProvider>
           <ReservationsPage />
         </ToastProvider>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree());
+  return {
+    client,
+    // Vuelve a pintar con la sesión vigente mientras una operación sigue en
+    // vuelo.
+    rerender: () => view.rerender(tree()),
+  };
 }
 
 function courtSelect() {
@@ -218,6 +236,7 @@ describe('ReservationsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
+    auth.user = { id: 'first-user' };
     api.data = baseData();
     api.fetchEstablishmentBookings.mockImplementation(
       (_id: string, query: { cursor?: string; playerId?: string } = {}) => {
@@ -534,6 +553,47 @@ describe('ReservationsPage', () => {
       ['2026-12-05T15:00:00.000Z', '2026-12-05T16:00:00.000Z'],
       ['2026-12-05T17:00:00.000Z', '2026-12-05T18:00:00.000Z'],
     ]);
+  });
+
+  it('no encadena la segunda reserva si la sesión cambió con la primera en vuelo', async () => {
+    api.fetchSpaceAvailability.mockResolvedValue({
+      date: '2026-12-05',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      spaceId: 'c1',
+      slots: [slots[0], { ...slots[1], available: false }, { ...slots[2], available: true }],
+    });
+    let finishFirst!: (value: Booking) => void;
+    api.createTenantBooking.mockImplementationOnce(
+      () =>
+        new Promise<Booking>((resolveFirst) => {
+          finishFirst = resolveFirst;
+        }),
+    );
+
+    const view = renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    pickSlot(0);
+    pickSlot(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
+
+    // Otra cuenta entra con la primera reserva todavía en vuelo: su respuesta
+    // no se da por buena y la segunda franja no se escribe.
+    auth.user = { id: 'second-user' };
+    view.rerender();
+    finishFirst(booking(99, 'confirmed'));
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(/Tu sesión expiró/).length,
+      ).toBeGreaterThan(0),
+    );
+    expect(api.createTenantBooking).toHaveBeenCalledTimes(1);
   });
 
   it('con un hueco el código de descuento sigue exigiendo una sola reserva', async () => {

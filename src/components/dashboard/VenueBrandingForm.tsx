@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   apiMessage,
@@ -7,11 +7,13 @@ import {
   type EstablishmentDetail,
   type EstablishmentPatch,
 } from '../../api/establishments';
+import { assertSessionOwner, sessionOwner, type SessionOwner } from '../../api/sessionScope';
 import {
   SPACE_IMAGE_ACCEPT,
   uploadEstablishmentImage,
   validateImageFile,
 } from '../../api/uploads';
+import { useOptionalAuth } from '../../auth/AuthProvider';
 
 /** Mismo patrón que la restricción de la API y de la base. */
 const BRAND_COLOR_PATTERN = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -24,6 +26,8 @@ interface BrandingDraft {
   bannerUrl: string | null;
   primaryColor: string;
   secondaryColor: string;
+  /** Sesión que inició el guardado; los pasos tardíos se atan a ella. */
+  startedBy: SessionOwner;
 }
 
 function currentBranding(detail: EstablishmentDetail) {
@@ -54,6 +58,11 @@ export function VenueBrandingForm({
   canEdit: boolean;
 }) {
   const queryClient = useQueryClient();
+  const auth = useOptionalAuth();
+  // Espejo en vivo de la sesión: la continuación de la mutación corre después
+  // de la subida, así que no puede leer la identidad del cierre del render.
+  const ownerRef = useRef<SessionOwner>(sessionOwner(auth?.user?.id));
+  ownerRef.current = sessionOwner(auth?.user?.id);
   const initial = currentBranding(detail);
   const [logoUrl, setLogoUrl] = useState(initial.logoUrl);
   const [bannerUrl, setBannerUrl] = useState(initial.bannerUrl);
@@ -79,6 +88,9 @@ export function VenueBrandingForm({
         );
       }
       if (draft.bannerFile) {
+        // La subida firmada no pasa por el cliente del portal: el cambio de
+        // sesión durante el PUT no lo detecta nadie más que este control.
+        assertSessionOwner(draft.startedBy, ownerRef.current);
         nextBanner = await uploadEstablishmentImage(
           establishmentId,
           draft.bannerFile,
@@ -94,6 +106,9 @@ export function VenueBrandingForm({
       if (primary !== initial.primaryColor) patch.primaryColor = primary;
       if (secondary !== initial.secondaryColor) patch.secondaryColor = secondary;
 
+      // La marca se guarda solo en la sesión que subió las imágenes: si el
+      // usuario cambió mientras viajaban, la URL pública no se escribe.
+      assertSessionOwner(draft.startedBy, ownerRef.current);
       return updateEstablishment(establishmentId, patch);
     },
     onSuccess: async (updated) => {
@@ -211,6 +226,7 @@ export function VenueBrandingForm({
       bannerUrl,
       primaryColor,
       secondaryColor,
+      startedBy: ownerRef.current,
     });
   }
 

@@ -8,7 +8,7 @@ import {
   reopenShift,
   shiftKeys,
 } from './shifts';
-import { installTransport } from './testTransport';
+import { installTransport, runLateSessionSwitch } from './testTransport';
 
 let transport: ReturnType<typeof installTransport>;
 
@@ -109,5 +109,18 @@ describe('turnos', () => {
 
   it('expone la clave de caché por sede y rango', () => {
     expect(shiftKeys.list('e1', 'a', 'b')).toEqual(['shifts', 'e1', 'a', 'b']);
+  });
+
+  it('no reenvía el cierre del turno bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () => closeShift('e1', 's1', {}),
+      { url: '/establishments/e1/shifts/s1/close', method: 'post' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(
+      urls.filter((url) => url === '/establishments/e1/shifts/s1/close'),
+    ).toHaveLength(1);
   });
 });

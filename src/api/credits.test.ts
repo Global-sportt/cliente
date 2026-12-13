@@ -12,7 +12,7 @@ import {
   registerCreditPayment,
 } from './credits';
 import type { ApiCreditDto } from './credits';
-import { installTransport } from './testTransport';
+import { installTransport, runLateSessionSwitch } from './testTransport';
 
 let transport: ReturnType<typeof installTransport>;
 
@@ -475,6 +475,43 @@ describe('créditos · mapeo tolerante', () => {
       displayName: null,
       nationalId: null,
     });
+  });
+});
+
+describe('créditos: sesión que inició el cobro', () => {
+  let sessionTransport: ReturnType<typeof installTransport>;
+
+  beforeEach(() => {
+    vi.stubGlobal('document', { cookie: '' });
+    // En vitest `import.meta.env.DEV` es true: apagamos el mock para ejercitar
+    // el cliente real sobre el transporte simulado.
+    vi.stubEnv('VITE_CREDITS_MOCK', '0');
+    sessionTransport = installTransport();
+  });
+
+  afterEach(() => {
+    sessionTransport.restore();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('no reenvía el pago del crédito bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      sessionTransport,
+      () =>
+        registerCreditPayment(
+          'est-1',
+          'cr-1',
+          { amountMinor: '1000', method: 'cash' },
+          'idem-1',
+        ),
+      { url: '/establishments/est-1/credits/cr-1/payments', method: 'post' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(
+      urls.filter((url) => url === '/establishments/est-1/credits/cr-1/payments'),
+    ).toHaveLength(1);
   });
 });
 

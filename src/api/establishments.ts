@@ -129,7 +129,7 @@ export function fetchMyEstablishments(): Promise<MyEstablishment[]> {
  * resumen sin depender de una membresía.
  */
 export function fetchAdminEstablishments(): Promise<EstablishmentDetail[]> {
-  return request<EstablishmentDetail[]>('/admin/establishments');
+  return requestForCurrentSession<EstablishmentDetail[]>('/admin/establishments');
 }
 
 export interface CreatedEstablishmentDefaultSpace {
@@ -194,7 +194,7 @@ export function fetchPublicEstablishment(
 export function fetchEstablishment(
   establishmentId: string,
 ): Promise<EstablishmentDetail> {
-  return request<EstablishmentDetail>(
+  return requestForCurrentSession<EstablishmentDetail>(
     `/establishments/${encodeURIComponent(establishmentId)}`,
   );
 }
@@ -203,7 +203,7 @@ export function updateEstablishment(
   establishmentId: string,
   patch: EstablishmentPatch,
 ): Promise<EstablishmentDetail> {
-  return request<EstablishmentDetail>(
+  return requestForCurrentSession<EstablishmentDetail>(
     `/establishments/${encodeURIComponent(establishmentId)}`,
     { method: 'PATCH', data: patch },
   );
@@ -227,7 +227,7 @@ export function rotateTransferKey(
 }
 
 export function fetchSpaces(establishmentId: string): Promise<SpaceSummary[]> {
-  return request<SpaceSummary[]>(
+  return requestForCurrentSession<SpaceSummary[]>(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces`,
   );
 }
@@ -236,7 +236,7 @@ export function createSpace(
   establishmentId: string,
   input: SpaceInput,
 ): Promise<SpaceSummary> {
-  return request<SpaceSummary>(
+  return requestForCurrentSession<SpaceSummary>(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces`,
     {
       method: 'POST',
@@ -250,7 +250,7 @@ export function updateSpace(
   spaceId: string,
   input: SpacePatch,
 ): Promise<SpaceSummary> {
-  return request<SpaceSummary>(
+  return requestForCurrentSession<SpaceSummary>(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}`,
     {
       method: 'PATCH',
@@ -264,7 +264,7 @@ export function fetchSpaceAvailability(
   spaceId: string,
   date: string,
 ): Promise<SpaceAvailability> {
-  return request<SpaceAvailability>(
+  return requestForCurrentSession<SpaceAvailability>(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/availability`,
     { params: { date } },
   );
@@ -274,7 +274,7 @@ export function fetchOperatingHours(
   establishmentId: string,
   spaceId: string,
 ): Promise<OperatingHour[]> {
-  return request<{ hours: OperatingHour[] }>(
+  return requestForCurrentSession<{ hours: OperatingHour[] }>(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/operating-hours`,
   ).then((response) => response.hours ?? []);
 }
@@ -288,7 +288,7 @@ export function replaceOperatingHours(
   spaceId: string,
   hours: OperatingHour[],
 ): Promise<OperatingHour[]> {
-  return request<{ hours: OperatingHour[] }>(
+  return requestForCurrentSession<{ hours: OperatingHour[] }>(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/operating-hours`,
     { method: 'PUT', data: { hours } },
   ).then((response) => response.hours ?? []);

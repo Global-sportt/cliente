@@ -1,4 +1,4 @@
-import { ApiError, request, requestForCurrentSession } from './client';
+import { ApiError, requestForCurrentSession } from './client';
 import {
   creditsMockEnabled,
   mockCreateCredit,
@@ -350,14 +350,14 @@ export function fetchCredits(
   query: CreditListQuery = {},
 ): Promise<CreditListPage> {
   if (import.meta.env.DEV && creditsMockEnabled()) return mockFetchCredits(establishmentId, query);
-  return request<ApiCreditListDto>(tenantPath(establishmentId, '/credits'), {
+  return requestForCurrentSession<ApiCreditListDto>(tenantPath(establishmentId, '/credits'), {
     params: creditParams(query),
   }).then(mapApiCreditPage);
 }
 
 export function fetchCredit(establishmentId: string, creditId: string): Promise<Credit> {
   if (import.meta.env.DEV && creditsMockEnabled()) return mockFetchCredit(establishmentId, creditId);
-  return request<ApiCreditDto>(
+  return requestForCurrentSession<ApiCreditDto>(
     tenantPath(establishmentId, `/credits/${encodeURIComponent(creditId)}`),
   ).then(mapApiCredit);
 }
@@ -372,7 +372,7 @@ export function createCreditFromBooking(
   idempotencyKey: string,
 ): Promise<Credit> {
   if (import.meta.env.DEV && creditsMockEnabled()) return mockCreateCredit(establishmentId, bookingId);
-  return request<ApiCreditDto>(tenantPath(establishmentId, '/credits'), {
+  return requestForCurrentSession<ApiCreditDto>(tenantPath(establishmentId, '/credits'), {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
     data: { bookingId },
@@ -388,7 +388,7 @@ export function registerCreditPayment(
   if (import.meta.env.DEV && creditsMockEnabled()) {
     return mockRegisterCreditPayment(establishmentId, creditId, input);
   }
-  return request<ApiCreditDto>(
+  return requestForCurrentSession<ApiCreditDto>(
     tenantPath(establishmentId, `/credits/${encodeURIComponent(creditId)}/payments`),
     {
       method: 'POST',
@@ -428,7 +428,7 @@ export async function fetchCustomerProfile(
   customerId: string,
 ): Promise<CustomerProfile> {
   if (import.meta.env.DEV && creditsMockEnabled()) return mockFetchCustomerProfile(establishmentId, customerId);
-  const customers = await request<ApiCustomerDto[]>(
+  const customers = await requestForCurrentSession<ApiCustomerDto[]>(
     tenantPath(establishmentId, '/customers'),
     { params: { limit: 100 } },
   );
