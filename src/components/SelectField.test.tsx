@@ -6,60 +6,64 @@ import { SelectField, requiredMark } from './SelectField';
 afterEach(cleanup);
 
 describe('SelectField', () => {
-  it('usa el id explícito y describe el error', () => {
+  it('usa el name como id y enlaza la etiqueta', () => {
     render(
-      <SelectField label="Sede" id="venue" error="Elige una sede">
-        <option value="e1">Sede 1</option>
+      <SelectField label="Deporte" name="sport" defaultValue="futbol">
+        <option value="futbol">Fútbol</option>
       </SelectField>,
     );
 
-    const select = screen.getByRole('combobox', { name: 'Sede' });
-    expect(select.id).toBe('venue');
-    expect(select.getAttribute('aria-invalid')).toBe('true');
-    expect(select.getAttribute('aria-describedby')).toBe('venue-error');
-    expect(screen.getByRole('alert').textContent).toBe('Elige una sede');
-  });
-
-  it('cae al name como id y describe la ayuda', () => {
-    render(
-      <SelectField label="Deporte" name="sport" hint="Solo deportes de raqueta">
-        <option value="tenis">Tenis</option>
-      </SelectField>,
-    );
-
-    const select = screen.getByRole('combobox', { name: 'Deporte' });
+    const select = screen.getByLabelText('Deporte');
     expect(select.id).toBe('sport');
     expect(select.getAttribute('aria-invalid')).toBeNull();
-    expect(select.getAttribute('aria-describedby')).toBe('sport-hint');
-    expect(screen.getByText('Solo deportes de raqueta')).toBeTruthy();
-  });
-
-  it('sin id ni name usa un id estable y sin ayudas no describe nada', () => {
-    render(
-      <SelectField label="Turno">
-        <option value="manana">Mañana</option>
-      </SelectField>,
-    );
-
-    const select = screen.getByRole('combobox', { name: 'Turno' });
-    expect(select.id).toBe('select-field');
     expect(select.getAttribute('aria-describedby')).toBeNull();
   });
 
-  it('pinta la ayuda y el error a la vez sin ocultar el error', () => {
+  it('prefiere el id explícito y describe la ayuda', () => {
     render(
-      <SelectField label="Cancha" name="court" hint="Canchas activas" error="Requerida">
-        <option value="c1">Cancha 1</option>
+      <SelectField label="Sede" id="venue" hint="Solo sedes activas" defaultValue="">
+        <option value="">Elige</option>
       </SelectField>,
     );
 
-    expect(screen.getByRole('alert').textContent).toBe('Requerida');
-    expect(screen.queryByText('Canchas activas')).toBeNull();
+    const select = screen.getByLabelText('Sede');
+    expect(select.id).toBe('venue');
+    expect(select.getAttribute('aria-describedby')).toBe('venue-hint');
+    expect(screen.getByText('Solo sedes activas')).toBeTruthy();
   });
 
-  it('acepta la marca de obligatorio', () => {
-    render(<p>Campo{requiredMark()}</p>);
+  it('un error reemplaza la ayuda y se anuncia', () => {
+    render(
+      <SelectField
+        label="Plan"
+        name="plan"
+        hint="Elige uno"
+        error="El plan es obligatorio"
+        defaultValue=""
+      >
+        <option value="">Elige</option>
+      </SelectField>,
+    );
 
-    expect(document.querySelector('.field-required')?.textContent).toContain('*');
+    const select = screen.getByLabelText('Plan');
+    expect(select.getAttribute('aria-invalid')).toBe('true');
+    expect(select.getAttribute('aria-describedby')).toBe('plan-error');
+    expect(screen.queryByText('Elige uno')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe('El plan es obligatorio');
+  });
+
+  it('sin id ni name cae a un id estable', () => {
+    render(
+      <SelectField label="Tipo" defaultValue="">
+        <option value="">Elige</option>
+      </SelectField>,
+    );
+
+    expect(screen.getByLabelText('Tipo').id).toBe('select-field');
+  });
+
+  it('requiredMark añade el asterisco decorativo', () => {
+    const { container } = render(<p>{requiredMark()}</p>);
+    expect(container.querySelector('.field-required')?.textContent).toContain('*');
   });
 });

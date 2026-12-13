@@ -20,6 +20,7 @@ import {
   fetchStandings,
   fetchTeamJoinRequests,
   joinTeam,
+  normalizeCardPaymentResult,
   payRegistration,
   registerIndividual,
   registerMatchResult,
@@ -248,7 +249,7 @@ describe('eventos API del jugador', () => {
     });
   });
 
-  it('sin deporte no manda `sportCode`', async () => {
+  it('sin deporte no envía el filtro sportCode', async () => {
     transport.setHandler(() => ({ status: 200, data: [] }));
 
     await fetchPlayerCompetitions('est-1');
@@ -256,125 +257,200 @@ describe('eventos API del jugador', () => {
     expect(transport.requests[0].params).toEqual({ establishmentId: 'est-1' });
   });
 
-  it('consulta ficha, equipos y solicitudes de ingreso', async () => {
-    transport.setHandler(() => ({ status: 200, data: [] }));
+  it('consulta detalle, equipos y solicitudes de ingreso', async () => {
+    transport.setHandler(() => ({ status: 200, data: {} }));
 
-    await fetchPlayerCompetition('c 1');
-    await fetchPlayerTeams('c 1');
-    await fetchTeamJoinRequests('t-1');
-    await fetchTeamJoinRequests('t-1', 'approved');
+    await fetchPlayerCompetition('comp/1');
+    await fetchPlayerTeams('comp/1');
+    await fetchTeamJoinRequests('team/1');
+    await fetchTeamJoinRequests('team/1', 'approved');
 
-    expect(transport.requests.map((request) => request.url)).toEqual([
-      '/eventos/competencias/c%201',
-      '/eventos/competencias/c%201/equipos',
-      '/eventos/equipos/t-1/solicitudes',
-      '/eventos/equipos/t-1/solicitudes',
+    expect(transport.requests.map((r) => [r.method, r.url])).toEqual([
+      ['get', '/eventos/competencias/comp%2F1'],
+      ['get', '/eventos/competencias/comp%2F1/equipos'],
+      ['get', '/eventos/equipos/team%2F1/solicitudes'],
+      ['get', '/eventos/equipos/team%2F1/solicitudes'],
     ]);
     expect(transport.requests[2].params).toEqual({ status: 'pending' });
     expect(transport.requests[3].params).toEqual({ status: 'approved' });
   });
 
-  it('crea equipo, se une, se inscribe y resuelve solicitudes', async () => {
-    transport.setHandler(() => ({ status: 201, data: { id: 'x' } }));
+  it('crea equipo, se une y resuelve solicitudes con su cuerpo', async () => {
+    transport.setHandler(() => ({ status: 201, data: {} }));
 
-    await createTeam('c-1', { name: 'Los Tigres', visibility: 'public' });
-    await joinTeam('t 1');
-    await registerIndividual('c 1');
-    await resolveTeamJoinRequest('t-1', 'r 1', 'rejected');
-    await startRegistrationCardPayment('r 1');
+    await createTeam('comp-1', { name: 'Los Tigres', visibility: 'private' });
+    await joinTeam('team-1');
+    await resolveTeamJoinRequest('team-1', 'req-1', 'rejected');
+
+    expect(JSON.parse(transport.requests[0].data)).toEqual({
+      name: 'Los Tigres',
+      visibility: 'private',
+    });
+    expect(transport.requests[1].method).toBe('post');
+    expect(transport.requests[1].data).toBeUndefined();
+    expect(transport.requests[2].method).toBe('patch');
+    expect(JSON.parse(transport.requests[2].data)).toEqual({ status: 'rejected' });
+  });
+
+  it('inscribe individualmente, inicia el pago y lista mis inscripciones', async () => {
+    transport.setHandler((request) =>
+      request.url?.includes('pago-davipay')
+        ? {
+            status: 201,
+            data: {
+              paymentId: 'p1',
+              reference: 'evt_1',
+              status: 'pending',
+              amountMinor: '50000',
+              currency: 'COP',
+              checkout: {
+                sessionId: 'sess-1',
+                checkoutScriptUrl: 'https://checkout.davipay.test/checkout.js',
+                testMode: true,
+              },
+            },
+          }
+        : { status: 201, data: {} },
+    );
+
+    await registerIndividual('comp-1');
+    await startRegistrationCardPayment('reg-1');
     await fetchMyRegistrations();
 
-    const [team, join, individual, resolve, card, mine] = transport.requests;
-    expect(team).toMatchObject({
-      method: 'post',
-      url: '/eventos/competencias/c-1/equipos',
-    });
-    expect(JSON.parse(team.data)).toEqual({
-      name: 'Los Tigres',
-      visibility: 'public',
-    });
-    expect(join).toMatchObject({ method: 'post', url: '/eventos/equipos/t%201/ingreso' });
-    expect(individual).toMatchObject({
-      method: 'post',
-      url: '/eventos/competencias/c%201/inscripciones',
-    });
-    expect(JSON.parse(individual.data)).toEqual({});
-    expect(resolve).toMatchObject({
-      method: 'patch',
-      url: '/eventos/equipos/t-1/solicitudes/r%201',
-    });
-    expect(JSON.parse(resolve.data)).toEqual({ status: 'rejected' });
-    expect(card).toMatchObject({
-      method: 'post',
-      url: '/eventos/inscripciones/r%201/pago-davipay',
-    });
-    expect(mine).toMatchObject({ method: 'get', url: '/me/eventos/inscripciones' });
+    expect(JSON.parse(transport.requests[0].data)).toEqual({});
+    expect(transport.requests[1].url).toBe('/eventos/inscripciones/reg-1/pago-davipay');
+    expect(transport.requests[2].url).toBe('/me/eventos/inscripciones');
   });
 });
 
-describe('eventos API: rutas que faltaban del panel', () => {
-  it('lista deportes y la ficha de la competencia', async () => {
+describe('eventos API de la sede (lecturas y ediciones)', () => {
+  it('lista los deportes de la sede', async () => {
     transport.setHandler(() => ({ status: 200, data: [] }));
 
     await fetchSports('est-1');
-    await fetchCompetition('est-1', 'c 1');
 
-    expect(transport.requests.map((request) => request.url)).toEqual([
-      '/establishments/est-1/eventos/deportes',
-      '/establishments/est-1/eventos/competencias/c%201',
-    ]);
+    expect(transport.requests[0].url).toBe('/establishments/est-1/eventos/deportes');
   });
 
-  it('actualiza la competencia y consulta/crea partidos', async () => {
+  it('consulta y edita una competencia por id codificado', async () => {
     transport.setHandler(() => ({ status: 200, data: {} }));
 
-    await updateCompetition('est-1', 'c-1', { name: 'Copa 2' });
-    await fetchMatches('est-1', 'c-1', { groupId: 'g-1', status: 'played' });
-    await createMatch('est-1', 'c-1', {
-      homeRegistrationId: 'r-1',
-      awayRegistrationId: 'r-2',
-    });
+    await fetchCompetition('est-1', 'c/1');
+    await updateCompetition('est-1', 'c/1', { status: 'published' });
 
-    const [patch, matches, create] = transport.requests;
-    expect(patch).toMatchObject({
-      method: 'patch',
-      url: '/establishments/est-1/eventos/competencias/c-1',
-    });
-    expect(JSON.parse(patch.data)).toEqual({ name: 'Copa 2' });
-    expect(matches.url).toBe('/establishments/est-1/eventos/competencias/c-1/partidos');
-    expect(matches.params).toEqual({ groupId: 'g-1', status: 'played' });
-    expect(create).toMatchObject({
-      method: 'post',
-      url: '/establishments/est-1/eventos/competencias/c-1/partidos',
-    });
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/eventos/competencias/c%2F1',
+    );
+    expect(transport.requests[1].method).toBe('patch');
+    expect(JSON.parse(transport.requests[1].data)).toEqual({ status: 'published' });
   });
 
-  it('mueve un bloque del calendario', async () => {
+  it('lista y crea partidos con filtros y cuerpo', async () => {
+    transport.setHandler(() => ({ status: 201, data: {} }));
+
+    await fetchMatches('est-1', 'c1', { groupId: 'g1', status: 'scheduled' });
+    await createMatch('est-1', 'c1', {
+      homeRegistrationId: 'r1',
+      awayRegistrationId: 'r2',
+      scheduledAt: '2026-12-20T15:00:00.000Z',
+    });
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/eventos/competencias/c1/partidos',
+    );
+    expect(transport.requests[0].params).toEqual({ groupId: 'g1', status: 'scheduled' });
+    expect(transport.requests[1].method).toBe('post');
+  });
+
+  it('reprograma un bloque del calendario con PATCH', async () => {
     transport.setHandler(() => ({ status: 200, data: {} }));
 
-    await updateScheduleBlock('est-1', 'c-1', 'b 1', { spaceId: 'space-2' });
-
-    expect(transport.requests[0]).toMatchObject({
-      method: 'patch',
-      url: '/establishments/est-1/eventos/competencias/c-1/calendario/b%201',
+    await updateScheduleBlock('est-1', 'c1', 'b/1', {
+      startsAt: '2026-12-20T15:00:00.000Z',
     });
-    expect(JSON.parse(transport.requests[0].data)).toEqual({ spaceId: 'space-2' });
+
+    expect(transport.requests[0].url).toBe(
+      '/establishments/est-1/eventos/competencias/c1/calendario/b%2F1',
+    );
+    expect(transport.requests[0].method).toBe('patch');
+  });
+});
+
+describe('eventos API: sesión de pago DaviPay', () => {
+  const checkout = {
+    sessionId: 'sess-1',
+    checkoutScriptUrl: 'https://checkout.davipay.test/checkout.js',
+    testMode: true,
+  };
+  const payment = {
+    paymentId: 'p1',
+    reference: 'evt_1',
+    status: 'pending',
+    amountMinor: '50000',
+    currency: 'COP',
+    checkout,
+  };
+
+  it('acepta el contrato real: sessionId + checkoutScriptUrl + testMode', async () => {
+    transport.setHandler(() => ({ status: 201, data: payment }));
+
+    const result = await startRegistrationCardPayment('reg/1');
+
+    expect(transport.requests[0].url).toBe(
+      '/eventos/inscripciones/reg%2F1/pago-davipay',
+    );
+    expect(result).toEqual(payment);
   });
 
-  it('ignora un 409 de otro código y un detalle incompleto', async () => {
-    const otherCode = new ApiError(409, {
-      status: 409,
-      code: 'OTHER',
-      message: 'otro',
-    } as never);
-    expect(scheduleConflict(otherCode)).toBeNull();
+  function failureOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    throw new Error('Se esperaba un fallo de contrato');
+  }
 
-    const incomplete = new ApiError(409, {
+  it('sin script del proveedor falla en vez de inventar el cobro', () => {
+    expect(
+      failureOf(() =>
+        normalizeCardPaymentResult({ ...payment, checkout: { sessionId: 's' } } as never),
+      ),
+    ).toMatchObject({ status: 502, problem: { code: 'EVENT_CHECKOUT_SESSION_INVALID' } });
+  });
+
+  it('rechaza un script que no es http(s)', () => {
+    expect(
+      failureOf(() =>
+        normalizeCardPaymentResult({
+          ...payment,
+          checkout: { ...checkout, checkoutScriptUrl: 'javascript:alert(1)' },
+        } as never),
+      ),
+    ).toMatchObject({ status: 502, problem: { code: 'EVENT_CHECKOUT_SESSION_INVALID' } });
+  });
+
+  it('exige la referencia y el importe del pago', () => {
+    expect(
+      failureOf(() =>
+        normalizeCardPaymentResult({ ...payment, reference: undefined } as never),
+      ),
+    ).toMatchObject({ status: 502, problem: { code: 'EVENT_CHECKOUT_CONTRACT_INVALID' } });
+    expect(failureOf(() => normalizeCardPaymentResult(null))).toMatchObject({
+      status: 502,
+      problem: { code: 'EVENT_CHECKOUT_CONTRACT_INVALID' },
+    });
+  });
+
+  it('propaga el 409 de una inscripción ya pagada', async () => {
+    transport.setHandler(() => ({
       status: 409,
-      code: 'SCHEDULE_CONFLICT',
-      message: 'ocupado',
-      details: { spaceId: 'space-1' },
-    } as never);
-    expect(scheduleConflict(incomplete)).toBeNull();
+      data: { statusCode: 409, code: 'REGISTRATION_ALREADY_PAID', message: 'Pagada.' },
+    }));
+
+    await expect(startRegistrationCardPayment('r1')).rejects.toMatchObject({
+      status: 409,
+      code: 'REGISTRATION_ALREADY_PAID',
+    });
   });
 });

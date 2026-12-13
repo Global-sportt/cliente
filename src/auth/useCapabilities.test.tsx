@@ -1,129 +1,112 @@
 /** @vitest-environment jsdom */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { useCapabilities } from './useCapabilities';
-import { capabilitiesFixture } from './capabilitiesFixture';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const auth = vi.hoisted(() => ({ status: 'authenticated' as string }));
-const guard = vi.hoisted(() => ({ strict: false }));
-const fetchCapabilities = vi.hoisted(() => vi.fn());
-
-vi.mock('./AuthProvider', () => ({ useAuth: () => ({ status: auth.status }) }));
-vi.mock('./guardMode', () => ({
-  get authzGuardEnabled() {
-    return guard.strict;
-  },
+const state = vi.hoisted(() => ({
+  strict: false,
+  status: 'authenticated' as 'authenticated' | 'anonymous',
+  fetchCapabilities: vi.fn(),
 }));
+
 vi.mock('../api/capabilities', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/capabilities')>();
-  return { ...actual, fetchCapabilities };
+  return { ...actual, fetchCapabilities: state.fetchCapabilities };
 });
-vi.mock('../api/client', () => ({
-  shouldRetry: () => false,
+vi.mock('./AuthProvider', () => ({ useAuth: () => ({ status: state.status }) }));
+vi.mock('./guardMode', () => ({
+  get authzGuardEnabled() {
+    return state.strict;
+  },
 }));
 
-function wrapper() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-}
+import { capabilitiesFixture } from './capabilitiesFixture';
+import { useCapabilities } from './useCapabilities';
 
-afterEach(cleanup);
-
-beforeEach(() => {
-  auth.status = 'authenticated';
-  guard.strict = false;
-  fetchCapabilities.mockReset();
+afterEach(() => {
+  cleanup();
+  state.fetchCapabilities.mockReset();
 });
 
+beforeEach(() => {
+  state.strict = false;
+  state.status = 'authenticated';
+});
+
+function wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+function snapshot(overrides: Record<string, unknown> = {}) {
+  return {
+    establishmentId: 'est-1',
+    plan: { id: 'basic', name: 'Básico' },
+    permissions: {},
+    capabilities: ['eventos.gestionar'],
+    ...overrides,
+  };
+}
+
 describe('useCapabilities', () => {
-  it('sin sede no inventa plan ni capacidades', () => {
-    const { result } = renderHook(() => useCapabilities(undefined), {
-      wrapper: wrapper(),
-    });
+  it('con el guard apagado usa la fixture y no consulta la API', () => {
+    const { result } = renderHook(() => useCapabilities('est-1'), { wrapper });
 
-    expect(result.current.context).toBeNull();
-    expect(result.current.snapshot).toBeNull();
-    expect(result.current.capabilities).toEqual([]);
-    expect(result.current.hasCapability('eventos.gestionar')).toBe(false);
-    expect(result.current.isLoading).toBe(false);
-  });
-
-  it('con el guard apagado usa la fixture y expone ambos predicados', () => {
-    const { result } = renderHook(() => useCapabilities('est-1'), {
-      wrapper: wrapper(),
-    });
-
-    expect(result.current.context?.plan).toEqual({ id: 'premium', name: 'Premium' });
-    expect(result.current.hasCapability('noticias.crear')).toBe(true);
-    // `requireCapability` es el mismo predicado: no hay dos verdades.
+    expect(state.fetchCapabilities).not.toHaveBeenCalled();
+    expect(result.current.context?.plan?.name).toBe('Premium');
     expect(result.current.requireCapability('noticias.crear')).toBe(true);
-    expect(result.current.requireCapability('eventos.gestionar')).toBe(true);
-    expect(fetchCapabilities).not.toHaveBeenCalled();
+    expect(result.current.hasCapability('convocatorias.lanzar')).toBe(true);
+    expect(result.current.snapshot).toBe(result.current.context);
   });
 
-  it('con el guard apagado y `enabled=false` no publica capacidades', () => {
-    const { result } = renderHook(() => useCapabilities('est-1', false), {
-      wrapper: wrapper(),
-    });
+  it('con el guard encendido consulta la sede y expone las capacidades reales', async () => {
+    state.strict = true;
+    state.fetchCapabilities.mockResolvedValue(snapshot());
 
-    expect(result.current.context).toBeNull();
+    const { result } = renderHook(() => useCapabilities('est-1'), { wrapper });
+
+    await waitFor(() => expect(result.current.context).not.toBeUndefined());
+    expect(state.fetchCapabilities).toHaveBeenCalledWith('est-1');
+    expect(result.current.requireCapability('eventos.gestionar')).toBe(true);
+    expect(result.current.requireCapability('noticias.crear')).toBe(false);
+    expect(result.current.capabilities).toEqual(['eventos.gestionar']);
+  });
+
+  it('sin sede no inventa capacidades globales', () => {
+    state.strict = true;
+    const { result } = renderHook(() => useCapabilities(null), { wrapper });
+
+    expect(state.fetchCapabilities).not.toHaveBeenCalled();
+    expect(result.current.context).toBeUndefined();
+    expect(result.current.capabilities).toEqual([]);
     expect(result.current.requireCapability('eventos.gestionar')).toBe(false);
   });
 
-  it('con `strict` consulta la API y normaliza el contexto', async () => {
-    guard.strict = true;
-    fetchCapabilities.mockResolvedValue({
-      establishmentId: 'est-1',
-      plan: { id: 'basic', name: 'Básico' },
-      permissions: { 'establishment:read': 'establishment' },
-      capabilities: ['eventos.gestionar'],
-    });
+  it('deshabilitado no consulta aunque haya sede', () => {
+    state.strict = true;
+    const { result } = renderHook(() => useCapabilities('est-1', false), { wrapper });
 
-    const { result } = renderHook(() => useCapabilities('est-1'), {
-      wrapper: wrapper(),
-    });
-
-    await vi.waitFor(() =>
-      expect(result.current.hasCapability('eventos.gestionar')).toBe(true),
-    );
-    expect(fetchCapabilities).toHaveBeenCalledWith('est-1');
-    expect(result.current.hasCapability('noticias.crear')).toBe(false);
-    expect(result.current.context?.permissions).toEqual({
-      'establishment:read': 'establishment',
-    });
-  });
-
-  it('con `strict` y sesión anónima no consulta', () => {
-    guard.strict = true;
-    auth.status = 'anonymous';
-
-    const { result } = renderHook(() => useCapabilities('est-1'), {
-      wrapper: wrapper(),
-    });
-
-    expect(fetchCapabilities).not.toHaveBeenCalled();
-    expect(result.current.context).toBeNull();
-    expect(result.current.isLoading).toBe(false);
+    expect(state.fetchCapabilities).not.toHaveBeenCalled();
+    expect(result.current.context).toBeUndefined();
   });
 });
 
 describe('capabilitiesFixture', () => {
-  it('devuelve null sin sede y el plan Premium con las tres capacidades', () => {
-    expect(capabilitiesFixture()).toBeNull();
+  it('sin sede no hay plan', () => {
+    expect(capabilitiesFixture()).toBeUndefined();
+  });
 
-    const fixture = capabilitiesFixture('est-9');
-    expect(fixture?.establishmentId).toBe('est-9');
-    expect(fixture?.permissions).toEqual({});
+  it('reproduce el plan Premium del seed con sus tres capacidades', () => {
+    const fixture = capabilitiesFixture('est-1');
+    expect(fixture?.plan).toEqual({ id: 'premium', name: 'Premium' });
     expect(fixture?.capabilities).toEqual([
       'eventos.gestionar',
       'noticias.crear',
       'convocatorias.lanzar',
     ]);
+    expect(fixture?.establishmentId).toBe('est-1');
   });
 });

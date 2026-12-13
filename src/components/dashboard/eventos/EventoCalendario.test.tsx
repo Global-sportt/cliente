@@ -202,3 +202,11 @@ describe('EventoCalendario', () => {
     expect(await screen.findByText(/No pudimos cargar el calendario/)).toBeTruthy();
   });
 });
+
+describe('EventoCalendario: carga', () => {
+  it('mientras carga el calendario muestra el aviso', () => {
+    api.fetchCalendar.mockReset().mockReturnValue(new Promise(() => {}));
+    renderCalendar();
+    expect(screen.getByText('Cargando el calendario…')).toBeTruthy();
+  });
+});

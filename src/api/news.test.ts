@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError } from './client';
 import {
+  fetchGeneralNews,
   fetchPublicNews,
   fetchPublicNewsItem,
   fetchVenueNews,
@@ -204,6 +205,67 @@ describe('noticias: copy de errores', () => {
     );
     expect(newsErrorMessage(failure(400, 'VALIDATION_ERROR'), 'publish')).toContain(
       'vigencia',
+    );
+  });
+});
+
+describe('noticias: feed general y detalle inválido', () => {
+  it('consulta las noticias generales con limit y cursor', async () => {
+    transport = installTransport(() => ({
+      status: 200,
+      data: { items: [panelItem], nextCursor: 'n2', hasMore: true },
+    }));
+
+    const page = await fetchGeneralNews({ limit: 10, cursor: 'n1' });
+
+    expect(transport.requests[0].url).toBe('/news');
+    expect(transport.requests[0].params).toEqual({ limit: 10, cursor: 'n1' });
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toBe('n2');
+  });
+
+  it('rechaza un detalle público sin los campos mínimos', async () => {
+    transport = installTransport(() => ({ status: 200, data: { id: 'news-1' } }));
+
+    await expect(fetchPublicNewsItem('news-1')).rejects.toMatchObject({
+      status: 502,
+      problem: { code: 'NEWS_CONTRACT_INVALID' },
+    });
+  });
+
+  it('el detalle público codifica el id en la ruta', async () => {
+    transport = installTransport(() => ({ status: 200, data: publicItem }));
+
+    await fetchPublicNewsItem('a/b');
+
+    expect(transport.requests[0].url).toBe('/public/news/a%2Fb');
+  });
+
+  it('cada estado del API tiene su frase sin filtrar el 5xx', () => {
+    expect(newsErrorMessage(failure(0, 'NETWORK'), 'list')).toContain('conectar');
+    expect(newsErrorMessage(failure(401, 'UNAUTHORIZED'), 'list')).toContain(
+      'sesión expiró',
+    );
+    expect(newsErrorMessage(failure(503, 'UNAVAILABLE'), 'list')).toContain(
+      'servidor',
+    );
+    expect(newsErrorMessage(failure(403, 'CAPABILITY_DENIED'), 'publish')).toContain(
+      'plan',
+    );
+    expect(newsErrorMessage(failure(403, 'PERMISSION_DENIED'), 'list')).toContain(
+      'leer',
+    );
+    expect(newsErrorMessage(failure(403, 'PERMISSION_DENIED'), 'publish')).toContain(
+      'publicar',
+    );
+    expect(newsErrorMessage(failure(404, 'NOT_FOUND'), 'list')).toContain(
+      'ya no está publicada',
+    );
+    expect(newsErrorMessage(failure(422, 'VALIDATION_ERROR'), 'publish')).toContain(
+      'vigencia',
+    );
+    expect(newsErrorMessage(failure(418, 'TEAPOT'), 'publish')).toBe(
+      'No pudimos publicar la noticia. Intenta de nuevo.',
     );
   });
 });

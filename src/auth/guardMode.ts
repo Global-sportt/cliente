@@ -1,18 +1,25 @@
 export type AuthzGuardMode = 'off' | 'strict';
 
-const requested = import.meta.env.VITE_AUTHZ_GUARD;
-
 /**
- * En desarrollo el portal sigue navegable sin API (fixture) para no bloquear
- * la UI mientras se levanta el backend; `VITE_AUTHZ_GUARD` permite forzar
- * cualquiera de los dos modos. En una compilación de producción el guard es
- * estricto por defecto: sin clave o capacidad no se monta la pantalla.
+ * Modo del guard de autorización.
+ *
+ * En producción el portal exige el mapa real de permisos y capacidades de la
+ * API: una build sin `VITE_AUTHZ_GUARD` no debe caer en las fixtures de
+ * demostración. En desarrollo se mantiene `off` para navegar sin API, y la
+ * variable permite forzar cualquiera de los dos modos en ambos entornos.
  */
-export const AUTHZ_GUARD_MODE: AuthzGuardMode =
-  requested === 'off' || requested === 'strict'
-    ? requested
-    : import.meta.env.DEV
-      ? 'off'
-      : 'strict';
+export function resolveAuthzGuardMode(
+  flag: string | undefined,
+  isProduction: boolean,
+): AuthzGuardMode {
+  if (flag === 'off') return 'off';
+  if (flag === 'strict') return 'strict';
+  return isProduction ? 'strict' : 'off';
+}
+
+export const AUTHZ_GUARD_MODE: AuthzGuardMode = resolveAuthzGuardMode(
+  import.meta.env.VITE_AUTHZ_GUARD,
+  import.meta.env.PROD,
+);
 
 export const authzGuardEnabled = AUTHZ_GUARD_MODE === 'strict';

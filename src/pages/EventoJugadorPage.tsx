@@ -18,6 +18,7 @@ import {
 } from '../api/eventos';
 import { Alert } from '../components/Alert';
 import { useToast } from '../components/ToastProvider';
+import { openDavipayCheckout } from '../lib/davipayCheckout';
 import {
   MODALITY_LABEL,
   REGISTRATION_LABEL,
@@ -143,15 +144,15 @@ export function EventoJugadorPage() {
 
   const card = useMutation({
     mutationFn: (registrationId: string) => startRegistrationCardPayment(registrationId),
-    onSuccess: (result) => {
-      const url = typeof result.checkout.url === 'string' ? result.checkout.url : null;
-      if (url) {
-        window.location.assign(url);
-        return;
-      }
+    onSuccess: async (result) => {
+      await openDavipayCheckout(result, 'onpage');
+      // El proveedor cerró el checkout: aquí no se confirma nada. La API
+      // confirma la inscripción cuando el webhook firmado registra el pago.
+      await refresh();
       toast.info({
-        title: 'Pago iniciado',
-        message: `La pasarela devolvió la sesión ${result.checkout.sessionId}.`,
+        title: 'Pago en verificación',
+        message:
+          'El proveedor cerró el checkout. La API confirmará tu plaza cuando registre el pago.',
       });
     },
     onError: (failure) => setError(failure),
@@ -245,7 +246,10 @@ export function EventoJugadorPage() {
               type="button"
               className="button button-primary button-compact"
               disabled={card.isPending || !myRegistration}
-              onClick={() => myRegistration && card.mutate(myRegistration.id)}
+              onClick={() => {
+                setError(null);
+                if (myRegistration) card.mutate(myRegistration.id);
+              }}
             >
               {card.isPending ? 'Abriendo pasarela…' : 'Pagar con tarjeta'}
             </button>

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardPaymentStartResponse } from '../api/cardPayments';
-import { openDavipayCheckout } from './davipayCheckout';
+import { openDavipayCheckout, safeCheckoutUrl } from './davipayCheckout';
 
 type FakeScript = {
   src: string;
@@ -141,5 +141,39 @@ describe('openDavipayCheckout', () => {
     const script = [...dom.byUrl.values()][0];
     script?.emit('error');
     await expect(promise).rejects.toThrow(/No se pudo cargar el checkout/);
+  });
+});
+describe('safeCheckoutUrl', () => {
+  it('acepta solo http(s) sin credenciales', () => {
+    expect(safeCheckoutUrl('https://checkout.example/checkout.js')).toBe(
+      'https://checkout.example/checkout.js',
+    );
+    expect(safeCheckoutUrl('http://localhost:8080/checkout.js')).toBe(
+      'http://localhost:8080/checkout.js',
+    );
+    expect(safeCheckoutUrl('javascript:alert(1)')).toBeNull();
+    expect(safeCheckoutUrl('data:text/html,<script></script>')).toBeNull();
+    expect(safeCheckoutUrl('https://user:pass@checkout.example/x.js')).toBeNull();
+    expect(safeCheckoutUrl('')).toBeNull();
+    expect(safeCheckoutUrl(42)).toBeNull();
+  });
+
+  it('un checkout sin script válido no llega a cargar nada', async () => {
+    const dom = installFakeDom();
+    vi.stubGlobal('window', { ePayco: { checkout: { configure: vi.fn() } } });
+    try {
+      await expect(
+        openDavipayCheckout({
+          checkout: {
+            sessionId: 'sess-1',
+            checkoutScriptUrl: 'javascript:alert(1)',
+            testMode: true,
+          },
+        }),
+      ).rejects.toThrow(/checkout de DaviPay inválido/);
+      expect(dom.byUrl.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

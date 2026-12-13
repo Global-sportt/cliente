@@ -1,4 +1,5 @@
 import { ApiError, request } from './client';
+import { safeCheckoutUrl } from '../lib/davipayCheckout';
 
 /**
  * Contratos del bloque de eventos deportivos (ADR-007 de la API).
@@ -209,6 +210,13 @@ export interface RegistrationPaymentResult {
   amountMinor: string;
 }
 
+/**
+ * Respuesta de `POST /eventos/inscripciones/:id/pago-davipay`.
+ *
+ * Contrato real de `api-cu-competencias`: la API crea la sesión del proveedor y
+ * devuelve `sessionId` + `checkoutScriptUrl` + `testMode`. No existe una URL de
+ * redirección: el formulario de tarjeta lo renderiza DaviPay en el navegador.
+ */
 export interface CardPaymentResult {
   paymentId: string;
   reference: string;
@@ -217,8 +225,8 @@ export interface CardPaymentResult {
   currency: string;
   checkout: {
     sessionId: string;
-    url?: string;
-    [key: string]: unknown;
+    checkoutScriptUrl: string;
+    testMode: boolean;
   };
 }
 
@@ -626,13 +634,72 @@ export function registerIndividual(competitionId: string): Promise<Registration>
   );
 }
 
-export function startRegistrationCardPayment(
+export async function startRegistrationCardPayment(
   registrationId: string,
 ): Promise<CardPaymentResult> {
-  return request<CardPaymentResult>(
-    `/eventos/inscripciones/${encodeURIComponent(registrationId)}/pago-davipay`,
-    { method: 'POST' },
+  return normalizeCardPaymentResult(
+    await request<unknown>(
+      `/eventos/inscripciones/${encodeURIComponent(registrationId)}/pago-davipay`,
+      { method: 'POST' },
+    ),
   );
+}
+
+function checkoutError(code: string, message: string): ApiError {
+  return new ApiError(502, { status: 502, code, message });
+}
+
+/**
+ * Normaliza la sesión de pago. Sin `sessionId` ni un script http(s) del
+ * proveedor no hay forma de abrir el checkout: el cliente falla en vez de
+ * fingir un cobro o mostrar una sesión que no se puede usar.
+ */
+export function normalizeCardPaymentResult(data: unknown): CardPaymentResult {
+  if (!data || typeof data !== 'object') {
+    throw checkoutError(
+      'EVENT_CHECKOUT_CONTRACT_INVALID',
+      'La API devolvió una sesión de pago inválida.',
+    );
+  }
+
+  const value = data as Partial<CardPaymentResult> & {
+    checkout?: Partial<CardPaymentResult['checkout']>;
+  };
+  const checkoutScriptUrl = safeCheckoutUrl(value.checkout?.checkoutScriptUrl);
+  const sessionId = value.checkout?.sessionId;
+
+  if (typeof sessionId !== 'string' || sessionId === '' || !checkoutScriptUrl) {
+    throw checkoutError(
+      'EVENT_CHECKOUT_SESSION_INVALID',
+      'La API devolvió una sesión de pago sin checkout del proveedor.',
+    );
+  }
+
+  if (
+    typeof value.paymentId !== 'string' ||
+    typeof value.reference !== 'string' ||
+    typeof value.status !== 'string' ||
+    typeof value.amountMinor !== 'string' ||
+    typeof value.currency !== 'string'
+  ) {
+    throw checkoutError(
+      'EVENT_CHECKOUT_CONTRACT_INVALID',
+      'La API devolvió un checkout sin importe de referencia.',
+    );
+  }
+
+  return {
+    paymentId: value.paymentId,
+    reference: value.reference,
+    status: value.status,
+    amountMinor: value.amountMinor,
+    currency: value.currency,
+    checkout: {
+      sessionId,
+      checkoutScriptUrl,
+      testMode: value.checkout?.testMode === true,
+    },
+  };
 }
 
 export function fetchMyRegistrations(): Promise<MyRegistration[]> {
