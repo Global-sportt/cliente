@@ -15,6 +15,7 @@ const owner = vi.hoisted(() => ({
 const master = vi.hoisted(() => ({ isMaster: false }));
 const perms = vi.hoisted(() => ({
   allowed: new Set<string>(),
+  platform: new Set<string>(),
   calls: [] as Array<{ code: string; scope?: string }>,
 }));
 const caps = vi.hoisted(() => ({ allowed: new Set<string>() }));
@@ -28,7 +29,11 @@ vi.mock('../../auth/usePermissions', () => ({
   usePermissions: () => ({
     requirePermission: (code: string, options?: { scope?: string }) => {
       perms.calls.push({ code, scope: options?.scope });
-      return perms.allowed.has(code);
+      // `platform` solo lo concede el mapa de plataforma; el resto lo concede
+      // el conjunto de claves de sede.
+      return options?.scope === 'platform'
+        ? perms.platform.has(code)
+        : perms.allowed.has(code);
     },
   }),
 }));
@@ -90,6 +95,7 @@ describe('DashboardLayout', () => {
       'eventos:read',
     ]);
     perms.calls = [];
+    perms.platform = new Set();
     caps.allowed = new Set(['noticias.crear', 'eventos.gestionar']);
     setViewport(false);
   });
@@ -120,6 +126,17 @@ describe('DashboardLayout', () => {
     expect(
       screen.getAllByRole('link', { name: /Notificaciones/ }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it('muestra Noticias al Maestro con news:create de plataforma aunque el plan no la acredite', () => {
+    perms.allowed = new Set(['establishment:read']);
+    perms.platform = new Set(['news:create']);
+    caps.allowed = new Set();
+    renderLayout();
+
+    expect(screen.getByRole('link', { name: /^Noticias$/ })).toBeTruthy();
+    // Eventos no tiene permiso de plataforma que lo sustituya.
+    expect(screen.queryByRole('link', { name: /^Eventos$/ })).toBeNull();
   });
 
   it('oculta Eventos sin la capacidad eventos.gestionar de la sede', () => {

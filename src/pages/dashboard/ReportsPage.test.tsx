@@ -219,9 +219,8 @@ function baseVenueData(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderPage(initialPath = '/panel/est-1/reportes') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+function pageElement(client: QueryClient, initialPath: string) {
+  return (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[initialPath]}>
         <ToastProvider>
@@ -231,8 +230,14 @@ function renderPage(initialPath = '/panel/est-1/reportes') {
           </Routes>
         </ToastProvider>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderPage(initialPath = '/panel/est-1/reportes') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const utils = render(pageElement(client, initialPath));
+  return { ...utils, client };
 }
 
 function openMovements() {
@@ -579,6 +584,58 @@ describe('ReportsPage', () => {
     expect(
       screen.queryByRole('button', { name: 'Cerrar el día con turnos abiertos' }),
     ).toBeNull();
+  });
+
+  it('retira el override cuando la sede o la fecha cambian después del 409', async () => {
+    perms.canOverrideDay = true;
+    api.closeDay.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'DAY_HAS_OPEN_SHIFTS',
+        message: 'El día tiene turnos abiertos.',
+      }),
+    );
+    const { rerender, client } = renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno de hoy' }));
+    expect(await screen.findByText(/todavía tiene turnos abiertos/)).toBeTruthy();
+
+    // Otra sede: el 409 describía la jornada de est-1 y ya no aplica.
+    venue.data = baseVenueData({
+      establishmentId: 'est-2',
+      venue: { id: 'est-2', name: 'Sede Sur' },
+      venues: [{ id: 'est-2', name: 'Sede Sur' }],
+    });
+    rerender(pageElement(client, '/panel/est-1/reportes'));
+
+    expect(screen.queryByText(/todavía tiene turnos abiertos/)).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Cerrar el día con turnos abiertos' }),
+    ).toBeNull();
+
+    // Otra fecha en la misma sede: tampoco es la jornada que falló.
+    venue.data = baseVenueData({ today: '2026-12-06' });
+    rerender(pageElement(client, '/panel/est-1/reportes'));
+
+    expect(screen.queryByText(/todavía tiene turnos abiertos/)).toBeNull();
+
+    // De vuelta a la jornada que produjo el 409, el override vuelve a ofrecerse
+    // y cierra exactamente esa sede y esa fecha.
+    venue.data = baseVenueData();
+    rerender(pageElement(client, '/panel/est-1/reportes'));
+
+    expect(await screen.findByText(/todavía tiene turnos abiertos/)).toBeTruthy();
+    api.closeDay.mockReset();
+    api.closeDay.mockResolvedValue({ ...dayCloses[0]!, id: 'close-hoy', date: '2026-12-05' });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Cerrar el día con turnos abiertos' }),
+    );
+
+    await waitFor(() =>
+      expect(api.closeDay).toHaveBeenCalledWith('est-1', '2026-12-05', {
+        overrideOpenShifts: true,
+      }),
+    );
   });
 
   it('refresca el cierre del día sin remontar la página', async () => {

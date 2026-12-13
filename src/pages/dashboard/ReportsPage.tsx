@@ -47,15 +47,11 @@ import {
   OPEN_SHIFTS_CONFLICT_COPY,
   canOverrideOpenShifts,
   isOpenShiftsConflict,
+  openShiftsConflictTarget,
+  type DayCloseTarget,
 } from '../../lib/dayClose';
 
 const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
-
-/** Sede y fecha que viajan a `closeDay` / `reopenDay`. */
-interface DayCloseTarget {
-  establishmentId: string;
-  date: string;
-}
 
 export function ReportsPage() {
   const data = useVenueData();
@@ -254,14 +250,12 @@ export function ReportsPage() {
    * El conflicto pertenece a la petición que falló. Si el dueño cambió de sede
    * o de día, el aviso deja de mostrarse en vez de cerrar otra jornada.
    */
-  const conflictTarget = isOpenShiftsConflict(dayAction.error)
-    ? (dayAction.variables ?? null)
-    : null;
-  const openShiftsConflict =
-    conflictTarget !== null &&
-    currentTarget !== null &&
-    conflictTarget.establishmentId === currentTarget.establishmentId &&
-    conflictTarget.date === currentTarget.date;
+  const conflictTarget = openShiftsConflictTarget(
+    dayAction.error,
+    dayAction.variables,
+    currentTarget,
+  );
+  const openShiftsConflict = conflictTarget !== null;
   const mayOverride = canOverrideOpenShifts({
     hasUpdatePermission: permissions.requirePermission('establishment:update', {
       scope: 'tenant',
@@ -376,7 +370,7 @@ export function ReportsPage() {
         />
         {data.dayCloses.isPending && data.establishmentId && <p className="dash-empty">Cargando cierres…</p>}
         {data.dayCloses.isError && <p className="dash-empty">{apiMessage(data.dayCloses.error)}</p>}
-        {dayAction.isError && (
+        {dayAction.isError && !isOpenShiftsConflict(dayAction.error) && (
           <p className="dash-form-error">{apiMessage(dayAction.error)}</p>
         )}
         {openShiftsConflict && (

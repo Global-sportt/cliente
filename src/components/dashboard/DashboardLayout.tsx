@@ -5,7 +5,7 @@ import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { useActiveEstablishmentId, resolveActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
-import { PANEL_SECTIONS } from '../../auth/panelAccess';
+import { PANEL_SECTIONS, sectionVisible } from '../../auth/panelAccess';
 import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
 import { routesPreviewOpen } from '../../auth/routePreview';
@@ -29,10 +29,10 @@ export function DashboardLayout() {
   const visibleNav = PANEL_SECTIONS.filter(
     (item) =>
       accessReady &&
-      permissions.requirePermission(item.permission, {
-        scope: item.scope ?? 'tenant',
-      }) &&
-      (!item.capability || capabilities.hasCapability(item.capability)),
+      sectionVisible(item, {
+        requirePermission: permissions.requirePermission,
+        hasCapability: capabilities.hasCapability,
+      }),
   );
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);

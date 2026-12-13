@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   fetchMyBookings,
@@ -11,19 +11,42 @@ import { apiMessage } from '../api/establishments';
 import { Alert } from '../components/Alert';
 import { STATUS_LABEL } from '../dashboard/bookingView';
 import { isActiveBookingStatus } from '../dashboard/chatView';
+import { dedupeBookingsById } from '../dashboard/bookingList';
 import { formatMinor } from '../dashboard/model';
 import { formatSchedule } from '../dashboard/venueTime';
 
-/** Reservas propias del cliente y acceso al detalle de cada una. */
+/** Página del contrato `GET /me/bookings` (cursor). */
+const PAGE_SIZE = 20;
+
+/**
+ * Reservas propias del cliente y acceso al detalle de cada una.
+ *
+ * El contrato pagina por cursor: se piden páginas conforme el jugador las
+ * necesita en vez de cortar el historial en la primera (antes se mostraban solo
+ * las primeras 50 sin forma de ver el resto).
+ */
 export function ClientBookingsPage() {
   const [onlyActive, setOnlyActive] = useState(true);
-  const bookingsQuery = useQuery({
-    queryKey: myBookingKeys.list({ limit: 50 }),
-    queryFn: () => fetchMyBookings({ limit: 50 }),
+  const bookingsQuery = useInfiniteQuery({
+    queryKey: myBookingKeys.list({ limit: PAGE_SIZE }),
+    queryFn: ({ pageParam }) =>
+      fetchMyBookings({
+        limit: PAGE_SIZE,
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore && lastPage.nextCursor ? lastPage.nextCursor : undefined,
     retry: shouldRetry,
   });
 
-  const bookings = bookingsQuery.data?.items ?? [];
+  const bookings = useMemo(
+    () =>
+      dedupeBookingsById(
+        bookingsQuery.data?.pages.flatMap((page) => page.items) ?? [],
+      ),
+    [bookingsQuery.data],
+  );
   const visible = onlyActive
     ? bookings.filter((booking) => isActiveBookingStatus(booking.status))
     : bookings;
@@ -78,7 +101,9 @@ export function ClientBookingsPage() {
         {bookingsQuery.isSuccess && visible.length === 0 ? (
           <p className="dash-empty">
             {onlyActive
-              ? 'No tienes reservas activas. Desmarca el filtro para ver el historial.'
+              ? bookingsQuery.hasNextPage
+                ? 'No hay reservas activas en lo cargado. Carga más para seguir buscando.'
+                : 'No tienes reservas activas. Desmarca el filtro para ver el historial.'
               : 'Todavía no tienes reservas.'}
           </p>
         ) : null}
@@ -89,6 +114,19 @@ export function ClientBookingsPage() {
               <BookingRow key={booking.id} booking={booking} />
             ))}
           </ul>
+        ) : null}
+
+        {bookingsQuery.hasNextPage ? (
+          <div className="chat-page-actions">
+            <button
+              className="button button-ghost button-compact"
+              type="button"
+              disabled={bookingsQuery.isFetchingNextPage}
+              onClick={() => void bookingsQuery.fetchNextPage()}
+            >
+              {bookingsQuery.isFetchingNextPage ? 'Cargando más…' : 'Cargar más reservas'}
+            </button>
+          </div>
         ) : null}
       </main>
     </div>

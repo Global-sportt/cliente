@@ -87,4 +87,37 @@ describe('ClientBookingsPage', () => {
     expect(await screen.findByText('Cancha 2')).toBeTruthy();
     expect(screen.getByText('Ver detalle')).toBeTruthy();
   });
+
+  it('pide la siguiente página del cursor en vez de cortar el historial', async () => {
+    const third: Booking = {
+      ...active,
+      id: '33333333-3333-4333-8333-333333333333',
+      publicCode: 'ACT-3',
+      space: { id: 's-3', name: 'Cancha 3' },
+    };
+    const pageRequests: Array<string | null | undefined> = [];
+    transport.setHandler((config) => {
+      const params = (config as { params?: { cursor?: string } }).params;
+      pageRequests.push(params?.cursor ?? null);
+      return params?.cursor
+        ? { status: 200, data: { items: [third], nextCursor: null, hasMore: false } }
+        : {
+            status: 200,
+            data: { items: [active], nextCursor: 'cursor-2', hasMore: true },
+          };
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Cancha 1')).toBeTruthy();
+    expect(screen.queryByText('Cancha 3')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cargar más reservas' }));
+
+    expect(await screen.findByText('Cancha 3')).toBeTruthy();
+    expect(pageRequests).toEqual([null, 'cursor-2']);
+    // La lista acumula las páginas: la primera sigue visible.
+    expect(screen.getByText('Cancha 1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cargar más reservas' })).toBeNull();
+  });
 });
