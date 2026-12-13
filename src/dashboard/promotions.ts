@@ -114,6 +114,7 @@ export function promotionFilterGroup(
 export function validatePromotionDraft(
   draft: PromotionDraft,
   today: string,
+  options: { previous?: PromotionDraft } = {},
 ): PromotionFieldErrors {
   const errors: PromotionFieldErrors = {};
   const name = draft.name.trim();
@@ -128,12 +129,26 @@ export function validatePromotionDraft(
     errors.description = 'La descripción no puede superar 300 caracteres.';
   }
 
-  if (!draft.startsAt) errors.startsAt = 'Selecciona la fecha de inicio.';
-  if (!draft.endsAt) errors.endsAt = 'Selecciona la fecha de fin.';
-  else if (draft.startsAt && draft.endsAt < draft.startsAt) {
-    errors.endsAt = 'La fecha de fin no puede ser anterior al inicio.';
-  } else if (draft.endsAt < today) {
-    errors.endsAt = 'La promoción quedaría vencida desde el inicio.';
+  // Al editar, la vigencia que el dueño no tocó se conserva tal cual: una
+  // promoción ya vencida o sin fecha de fin debe poder renombrarse sin
+  // obligarlo a mover sus fechas.
+  const previous = options.previous;
+  const startChanged = !previous || draft.startsAt !== previous.startsAt;
+  const endChanged = !previous || draft.endsAt !== previous.endsAt;
+
+  if (startChanged && !draft.startsAt) {
+    errors.startsAt = 'Selecciona la fecha de inicio.';
+  }
+  if (endChanged) {
+    if (!draft.endsAt) errors.endsAt = 'Selecciona la fecha de fin.';
+    else if (draft.endsAt < today) {
+      errors.endsAt = 'La promoción quedaría vencida desde el inicio.';
+    }
+  }
+  if ((startChanged || endChanged) && draft.startsAt && draft.endsAt) {
+    if (draft.endsAt < draft.startsAt) {
+      errors.endsAt = 'La fecha de fin no puede ser anterior al inicio.';
+    }
   }
 
   return errors;

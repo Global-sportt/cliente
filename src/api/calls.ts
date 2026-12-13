@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, requestForCurrentSession } from './client';
 
 /**
  * Convocatorias de `api-cu-planes`.
@@ -172,7 +172,7 @@ export async function fetchCalls(
   query: CallListQuery = {},
 ): Promise<CallPage> {
   return normalizeCallPage(
-    await request<unknown>('/calls', {
+    await requestForCurrentSession<unknown>('/calls', {
       params: {
         limit: query.limit,
         cursor: query.cursor,
@@ -185,7 +185,7 @@ export async function fetchCalls(
 /** `GET /calls/:callId`: detalle visible para cualquier usuario con sesión. */
 export async function fetchCall(callId: string): Promise<Call> {
   return toCall(
-    await request<unknown>(`/calls/${encodeURIComponent(callId)}`),
+    await requestForCurrentSession<unknown>(`/calls/${encodeURIComponent(callId)}`),
   );
 }
 
@@ -198,7 +198,7 @@ export async function createCall(
   input: CallInput,
 ): Promise<Call> {
   return toCall(
-    await request<unknown>(
+    await requestForCurrentSession<unknown>(
       `/me/bookings/${encodeURIComponent(bookingId)}/call`,
       { method: 'POST', data: input },
     ),
@@ -208,7 +208,7 @@ export async function createCall(
 /** `POST /calls/:callId/join`: adhesión idempotente en la negación (409). */
 export async function joinCall(callId: string): Promise<Call> {
   return toCall(
-    await request<unknown>(
+    await requestForCurrentSession<unknown>(
       `/calls/${encodeURIComponent(callId)}/join`,
       { method: 'POST', data: {} },
     ),

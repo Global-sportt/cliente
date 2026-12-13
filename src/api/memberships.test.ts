@@ -6,7 +6,9 @@ import {
   removeMembership,
   updateMembership,
 } from './memberships';
+import { login, logout } from './client';
 import { installTransport } from './testTransport';
+import { PREVIEW_USER } from '../auth/routePreview';
 
 let transport: ReturnType<typeof installTransport>;
 
@@ -72,5 +74,39 @@ describe('membresías', () => {
     expect(removed.status).toBe('removed');
     expect(transport.requests[0].url).toBe('/establishments/e1/memberships/m1');
     expect(transport.requests[0].method).toBe('delete');
+  });
+
+  it('no agrega la membresía si la cuenta cambió mientras la API responde', async () => {
+    let account = 'first';
+    transport.setHandler(async ({ url, method }) => {
+      const path = url ?? '';
+      if (path === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: account }, accessToken: account },
+        };
+      }
+      if (path === '/auth/logout') return { status: 204 };
+      if (path === '/establishments/e1/memberships' && method === 'post') {
+        account = 'second';
+        await login('second@example.test', 'password');
+        return { status: 201, data: membership };
+      }
+      throw new Error(`Solicitud inesperada: ${path}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      await expect(
+        addMembership('e1', { userId: 'u2', groupSlug: 'staff' }),
+      ).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/establishments/e1/memberships',
+        '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 });

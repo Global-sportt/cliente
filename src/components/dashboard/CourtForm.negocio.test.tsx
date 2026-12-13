@@ -329,4 +329,125 @@ describe('CourtForm · grilla y foto de una cancha existente', () => {
     expect(api.createSpace).toHaveBeenCalledTimes(1);
     expect(api.replaceOperatingHours).not.toHaveBeenCalled();
   });
+
+  it('conserva las ventanas que el dueño no editó al guardar otro campo', async () => {
+    grantAll();
+    const { onSaved } = renderForm(
+      spaceFixture({
+        operatingHours: [
+          { dayOfWeek: 1, opensAtMinutes: 480, closesAtMinutes: 720 },
+          { dayOfWeek: 1, opensAtMinutes: 840, closesAtMinutes: 1200 },
+          { dayOfWeek: 2, opensAtMinutes: 480, closesAtMinutes: 1320 },
+        ],
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Norte 2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    // La grilla visible (la primera ventana) no cambió: no se reescribe y las
+    // dos ventanas del lunes siguen intactas.
+    expect(api.replaceOperatingHours).not.toHaveBeenCalled();
+  });
+
+  it('editar un día conserva las ventanas adicionales de los demás', async () => {
+    grantAll();
+    const { onSaved } = renderForm(
+      spaceFixture({
+        operatingHours: [
+          { dayOfWeek: 1, opensAtMinutes: 480, closesAtMinutes: 720 },
+          { dayOfWeek: 1, opensAtMinutes: 840, closesAtMinutes: 1200 },
+          { dayOfWeek: 2, opensAtMinutes: 480, closesAtMinutes: 1320 },
+        ],
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText('Apertura martes'), {
+      target: { value: '09:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(api.replaceOperatingHours).toHaveBeenCalledWith('est-1', 'space-1', [
+      { dayOfWeek: 1, opensAtMinutes: 480, closesAtMinutes: 720 },
+      { dayOfWeek: 1, opensAtMinutes: 840, closesAtMinutes: 1200 },
+      { dayOfWeek: 2, opensAtMinutes: 540, closesAtMinutes: 1320 },
+    ]);
+  });
+
+  it('guarda las correcciones del formulario tras un alta parcial', async () => {
+    grantAll();
+    api.replaceOperatingHours
+      .mockRejectedValueOnce(new Error('La grilla no se pudo guardar.'))
+      .mockResolvedValue([]);
+    const { onSaved } = renderForm(null);
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Sur' },
+    });
+    fireEvent.change(screen.getByLabelText('Deporte'), { target: { value: 'futbol5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    await screen.findByRole('button', { name: 'Reintentar' });
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Sur corregida' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    // La cancha ya existía: la corrección se guarda con PATCH, no se duplica.
+    expect(api.createSpace).toHaveBeenCalledTimes(1);
+    expect(api.updateSpace).toHaveBeenCalledWith(
+      'est-1',
+      'space-new',
+      expect.objectContaining({ name: 'Cancha Sur corregida' }),
+    );
+  });
+
+  it('no reutiliza la cancha a medio crear al cambiar de sede', async () => {
+    grantAll();
+    api.replaceOperatingHours
+      .mockRejectedValueOnce(new Error('La grilla no se pudo guardar.'))
+      .mockResolvedValue([]);
+    const onSaved = vi.fn();
+    const onClose = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = (establishmentId: string) => (
+      <QueryClientProvider client={client}>
+        <CourtForm
+          establishmentId={establishmentId}
+          currency="COP"
+          space={null}
+          onClose={onClose}
+          onSaved={onSaved}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(tree('est-1'));
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Sur' },
+    });
+    fireEvent.change(screen.getByLabelText('Deporte'), { target: { value: 'futbol5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+    await screen.findByRole('button', { name: 'Reintentar' });
+
+    view.rerender(tree('est-2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(api.createSpace).toHaveBeenCalledTimes(2);
+    expect(api.createSpace).toHaveBeenLastCalledWith(
+      'est-2',
+      expect.objectContaining({ name: 'Cancha Sur' }),
+    );
+    expect(api.updateSpace).not.toHaveBeenCalledWith(
+      'est-2',
+      'space-new',
+      expect.anything(),
+    );
+  });
 });

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -119,13 +119,15 @@ describe('useChatVenueScope', () => {
 });
 
 describe('useChat: mutaciones', () => {
-  it('envía y marca leído con sede, e invalida el hilo', async () => {
+  it('envía y marca leído con la sede de la llamada, e invalida el hilo', async () => {
     client.setQueryData(chatKeys.clientThread('est-1'), { id: 't-1' });
     const invalidate = vi.spyOn(client, 'invalidateQueries');
-    const send = renderHook(() => useSendClientChatMessage('est-1'), { wrapper });
+    const send = renderHook(() => useSendClientChatMessage(), { wrapper });
     const read = renderHook(() => useMarkClientChatRead('est-1'), { wrapper });
 
-    await act(() => send.result.current.mutateAsync('hola'));
+    await act(() =>
+      send.result.current.mutateAsync({ establishmentId: 'est-1', body: 'hola' }),
+    );
     await act(() => read.result.current.mutateAsync('m-1'));
 
     expect(api.sendClientChatMessage).toHaveBeenCalledWith('est-1', 'hola');
@@ -133,38 +135,38 @@ describe('useChat: mutaciones', () => {
     expect(invalidate).toHaveBeenCalledTimes(2);
   });
 
-  it('no invalida nada si la sede se pierde antes del éxito', async () => {
-    const invalidate = vi.spyOn(client, 'invalidateQueries');
-    const send = renderHook(() => useSendClientChatMessage(null), { wrapper });
-    const read = renderHook(() => useMarkClientChatRead(null), { wrapper });
+  it('manda el mensaje a la sede e hilo capturados al enviar', async () => {
+    client.setQueryData(chatKeys.adminInbox('est-1', 'all'), { items: [] });
+    const send = renderHook(() => useSendAdminChatMessage(), { wrapper });
 
-    await act(() => send.result.current.mutateAsync('hola'));
-    await act(() => read.result.current.mutateAsync('m-1'));
+    await act(() =>
+      send.result.current.mutateAsync({
+        establishmentId: 'est-1',
+        threadId: 't-1',
+        body: 'hola',
+      }),
+    );
 
-    expect(invalidate).not.toHaveBeenCalled();
+    expect(api.sendAdminChatMessage).toHaveBeenCalledWith('est-1', 't-1', 'hola');
   });
 
-  it('invalida hilo e inbox del admin, y respeta la sede ausente', async () => {
+  it('invalida hilo e inbox del admin con el destino de la llamada', async () => {
     client.setQueryData(chatKeys.adminInbox('est-1', 'all'), { items: [] });
     const invalidate = vi.spyOn(client, 'invalidateQueries');
-    const send = renderHook(() => useSendAdminChatMessage('est-1', 't-1'), {
-      wrapper,
-    });
+    const send = renderHook(() => useSendAdminChatMessage(), { wrapper });
     const read = renderHook(() => useMarkAdminChatRead('est-1', 't-1'), { wrapper });
 
-    await act(() => send.result.current.mutateAsync('hola'));
+    await act(() =>
+      send.result.current.mutateAsync({
+        establishmentId: 'est-1',
+        threadId: 't-1',
+        body: 'hola',
+      }),
+    );
     await act(() => read.result.current.mutateAsync('m-1'));
 
     expect(api.sendAdminChatMessage).toHaveBeenCalledWith('est-1', 't-1', 'hola');
     expect(api.markAdminChatRead).toHaveBeenCalledWith('est-1', 't-1', 'm-1');
     expect(invalidate).toHaveBeenCalledTimes(4);
-
-    invalidate.mockClear();
-    const orphanSend = renderHook(() => useSendAdminChatMessage(null, 't-1'), {
-      wrapper,
-    });
-    await act(() => orphanSend.result.current.mutateAsync('hola'));
-    expect(invalidate).not.toHaveBeenCalled();
-    await waitFor(() => expect(orphanSend.result.current.isSuccess).toBe(true));
   });
 });

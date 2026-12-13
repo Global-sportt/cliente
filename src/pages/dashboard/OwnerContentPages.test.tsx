@@ -529,6 +529,32 @@ describe('promociones contra el contrato de la API', () => {
     expect(harness.lastWrite().method).toBe('patch');
   });
 
+  it('edita una promoción vencida sin mover su vigencia', async () => {
+    harness = installDiscounts({
+      promotions: [
+        {
+          ...promotionBase,
+          endsAt: '2026-11-20T04:59:59.999Z',
+        },
+      ],
+      codes: [],
+    });
+    renderWithRouter(<PromocionesPage />);
+    await screen.findByText('Noche de fútbol');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Noche de fútbol' }));
+    fireEvent.change(screen.getByLabelText(/^Nombre/), {
+      target: { value: 'Noche de fútbol 2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(harness.lastWrite().body).toEqual({ name: 'Noche de fútbol 2' });
+    expect(
+      screen.queryByText('La promoción quedaría vencida desde el inicio.'),
+    ).toBeNull();
+  });
+
   it('no expone el formulario ni las acciones sin price:manage', async () => {
     denied.add('price:manage');
     renderWithRouter(<PromocionesPage />);

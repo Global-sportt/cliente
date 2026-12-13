@@ -231,6 +231,42 @@ describe('ChatInboxPage', () => {
     );
   });
 
+  it('conserva el borrador de cada conversación y lo envía a su hilo', async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Ana/ }));
+    fireEvent.change(await screen.findByLabelText('Mensaje'), {
+      target: { value: 'Solo para Ana' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Beto/ }));
+    const betoField = (await screen.findByLabelText('Mensaje')) as HTMLTextAreaElement;
+    expect(betoField.value).toBe('');
+    fireEvent.change(betoField, { target: { value: 'Solo para Beto' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+
+    await waitFor(() =>
+      expect(
+        transport.requests.some((request) =>
+          String(request.url).endsWith('/chat/threads/t-2/messages'),
+        ),
+      ).toBe(true),
+    );
+    const sent = transport.requests.find((request) =>
+      String(request.url).endsWith('/chat/threads/t-2/messages'),
+    );
+    expect(JSON.parse(String(sent?.data))).toEqual({ body: 'Solo para Beto' });
+    expect(
+      transport.requests.some((request) =>
+        String(request.url).endsWith('/chat/threads/t-1/messages'),
+      ),
+    ).toBe(false);
+
+    // Volver al hilo anterior recupera su borrador, no el del último abierto.
+    fireEvent.click(screen.getByRole('button', { name: /Ana/ }));
+    expect(await screen.findByDisplayValue('Solo para Ana')).toBeTruthy();
+  });
+
   it('deja el hilo en solo lectura cuando la reserva se canceló', async () => {
     threads['t-1'] = thread('t-1', 'Ana', {
       status: 'closed',

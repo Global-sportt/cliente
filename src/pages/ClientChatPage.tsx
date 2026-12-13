@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { apiMessage } from '../api/establishments';
 import { usePermissions } from '../auth/usePermissions';
@@ -17,10 +17,15 @@ import {
 export function ClientChatPage() {
   const { establishmentId = '' } = useParams<{ establishmentId: string }>();
   const threadQuery = useClientChatThread(establishmentId || null);
-  const send = useSendClientChatMessage(establishmentId || null);
+  const send = useSendClientChatMessage();
   const markRead = useMarkClientChatRead(establishmentId || null);
   const permissions = usePermissions();
   const canSend = permissions.requirePermission('chat:send', { scope: 'own' });
+
+  // El borrador pertenece al hilo de la sede abierta: cambiar de sede no
+  // reutiliza el texto ni manda el mensaje a la conversación anterior.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draft = establishmentId ? (drafts[establishmentId] ?? '') : '';
 
   const thread = threadQuery.data;
   const timeZone = thread?.establishment.timezone ?? 'America/Bogota';
@@ -108,9 +113,19 @@ export function ClientChatPage() {
 
             {thread.readOnly || readOnlyReason ? null : canSend ? (
               <ChatComposer
+                key={establishmentId || 'none'}
+                draft={draft}
+                onDraftChange={(value) => {
+                  if (!establishmentId) return;
+                  setDrafts((current) => ({
+                    ...current,
+                    [establishmentId]: value,
+                  }));
+                }}
                 sending={send.isPending}
                 onSend={async (body) => {
-                  await send.mutateAsync(body);
+                  if (!establishmentId) return;
+                  await send.mutateAsync({ establishmentId, body });
                 }}
               />
             ) : (

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import {
@@ -16,13 +16,11 @@ import {
   validateImageFile,
 } from '../../api/uploads';
 import {
-  buildOperatingHours,
   defaultCourtWeek,
-  hoursSignature,
   parseImageChoice,
+  planOperatingHours,
   WEEKDAY_NAMES,
   weekFromHours,
-  weekSignature,
   type CourtDayDraft,
 } from '../../dashboard/courtSchedule';
 import { courtPhotoSrc } from '../../dashboard/model';
@@ -215,6 +213,12 @@ export function CourtForm({
   const [photoError, setPhotoError] = useState<string | null>(null);
   const createdRef = useRef<SpaceSummary | null>(null);
 
+  // El alta parcial pertenece a esta sede: si el formulario se reutiliza con
+  // otra sede, la cancha creada a medias no se PATCHea bajo la sede nueva.
+  useEffect(() => {
+    createdRef.current = null;
+  }, [establishmentId]);
+
   const mutation = useMutation({
     mutationFn: async (input: {
       values: SpaceFormValues;
@@ -226,13 +230,22 @@ export function CourtForm({
       if (!built.input) throw new Error('Datos incompletos.');
       const image = parseImageChoice(input.imageUrl);
       if (image.error) throw new Error(image.error);
-      const { hours } = buildOperatingHours(input.hours);
+      const grid = canSchedule
+        ? planOperatingHours(input.hours, space?.operatingHours ?? [], {
+            allowEmptyWeek: space !== null,
+          })
+        : null;
+      if (grid && Object.keys(grid.errors).length > 0) {
+        throw new Error('Datos incompletos.');
+      }
 
       let saved = space ?? createdRef.current;
       if (!saved) {
         saved = await createSpace(establishmentId, built.input);
         createdRef.current = saved;
-      } else if (space) {
+      } else {
+        // Reintento de un alta parcial: la cancha ya existe, así que las
+        // correcciones del formulario se guardan con un PATCH de la misma sede.
         saved = await updateSpace(establishmentId, saved.id, built.input);
       }
 
@@ -261,12 +274,8 @@ export function CourtForm({
         });
       }
 
-      const currentHours = space?.operatingHours ?? [];
-      if (
-        canSchedule &&
-        (!space || weekSignature(input.hours) !== hoursSignature(currentHours))
-      ) {
-        await replaceOperatingHours(establishmentId, saved.id, hours);
+      if (canSchedule && grid?.changed && grid.hours.length > 0) {
+        await replaceOperatingHours(establishmentId, saved.id, grid.hours);
       }
 
       return saved;
@@ -311,15 +320,15 @@ export function CourtForm({
     if (!canWrite) return;
     const result = buildSpaceInput(values);
     const image = parseImageChoice(photoFile ? '' : values.imageUrl);
-    // An existing court whose grid the owner did not touch keeps its windows:
-    // a court without hours must still be editable (name, price, status).
+    // La grilla se valida siempre contra lo que la cancha ya tenía: los días
+    // que el dueño no tocó conservan sus ventanas (incluidas las que el
+    // formulario no muestra) y no se reemplazan al guardar otro campo.
     // Sin schedule:manage la grilla no se toca ni se valida.
-    const gridChanged =
-      canSchedule &&
-      (!space || weekSignature(week) !== hoursSignature(space.operatingHours ?? []));
-    const grid = gridChanged
-      ? buildOperatingHours(week)
-      : { errors: {}, hours: [] };
+    const grid = canSchedule
+      ? planOperatingHours(week, space?.operatingHours ?? [], {
+          allowEmptyWeek: space !== null,
+        })
+      : { errors: {}, hours: [], changed: false };
     const nextErrors: SpaceFormErrors = {
       ...result.errors,
       ...grid.errors,

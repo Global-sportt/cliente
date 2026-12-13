@@ -5,14 +5,24 @@ const MAX_LENGTH = 1000;
 export function ChatComposer({
   onSend,
   sending,
+  draft,
+  onDraftChange,
 }: {
   onSend: (body: string) => Promise<void>;
   sending: boolean;
+  /** Borrador controlado por el hilo abierto; sin él el compositor usa estado local. */
+  draft?: string;
+  onDraftChange?: (value: string) => void;
 }) {
-  const [body, setBody] = useState('');
+  const [localBody, setLocalBody] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputId = useId();
   const hintId = useId();
+  const body = draft ?? localBody;
+  const setBody = (value: string) => {
+    onDraftChange?.(value);
+    if (draft === undefined) setLocalBody(value);
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

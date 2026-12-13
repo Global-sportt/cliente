@@ -33,9 +33,12 @@ export function ChatInboxPage() {
 
   const [filter, setFilter] = useState<'pending' | 'all'>('pending');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Cada hilo conserva su propio borrador: cambiar de conversación no arrastra
+  // el texto (ni el destino) del hilo anterior.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const listQuery = useAdminChatThreads(establishmentId, filter);
   const threadQuery = useAdminChatThread(establishmentId, selectedId);
-  const send = useSendAdminChatMessage(establishmentId, selectedId);
+  const send = useSendAdminChatMessage();
   const markRead = useMarkAdminChatRead(establishmentId, selectedId);
   const permissions = usePermissions(establishmentId ?? undefined);
   const canRead = permissions.requirePermission('chat:read', {
@@ -53,6 +56,7 @@ export function ChatInboxPage() {
 
   useEffect(() => {
     setSelectedId(null);
+    setDrafts({});
   }, [establishmentId]);
 
   // Abrir el hilo marca leído hasta el último mensaje del cliente.
@@ -272,9 +276,22 @@ export function ChatInboxPage() {
 
                 {thread.readOnly || readOnlyReason ? null : canReply ? (
                   <ChatComposer
+                    key={thread.id ?? selectedId ?? 'none'}
+                    draft={drafts[thread.id ?? selectedId ?? 'none'] ?? ''}
+                    onDraftChange={(value) => {
+                      const threadId = thread.id ?? selectedId;
+                      if (!threadId) return;
+                      setDrafts((current) => ({ ...current, [threadId]: value }));
+                    }}
                     sending={send.isPending}
                     onSend={async (body) => {
-                      await send.mutateAsync(body);
+                      const threadId = thread.id ?? selectedId;
+                      if (!establishmentId || !threadId) return;
+                      await send.mutateAsync({
+                        establishmentId,
+                        threadId,
+                        body,
+                      });
                     }}
                   />
                 ) : (

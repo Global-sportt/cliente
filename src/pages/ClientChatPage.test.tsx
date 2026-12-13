@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTransport } from '../api/testTransport';
 import type { ChatMessage } from '../api/chat';
@@ -84,6 +84,38 @@ function renderPage() {
   );
 }
 
+/** Navegación real entre dos sedes para probar el borrador de cada hilo. */
+function ChatVenueSwitcher() {
+  const navigate = useNavigate();
+  return (
+    <>
+      <button type="button" onClick={() => navigate('/cuenta/chat/e-2')}>
+        Ir a Sede Sur
+      </button>
+      <button type="button" onClick={() => navigate('/cuenta/chat/e-1')}>
+        Ir a Sede Norte
+      </button>
+      <Routes>
+        <Route path="/cuenta/chat/:establishmentId" element={<ClientChatPage />} />
+      </Routes>
+    </>
+  );
+}
+
+function renderSwitcher() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/cuenta/chat/e-1']}>
+        <ChatVenueSwitcher />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 afterEach(() => {
   cleanup();
   transport.restore();
@@ -127,6 +159,16 @@ beforeEach(() => {
     }
 
     if (url.endsWith('/chat/thread')) {
+      if (url.includes('/establishments/e-2/')) {
+        return {
+          status: 200,
+          data: {
+            ...thread,
+            establishment: { ...establishment, id: 'e-2', name: 'Sede Sur' },
+            unreadCount: 0,
+          },
+        };
+      }
       return { status: 200, data: readOnly ? { ...thread, status: 'closed', readOnly: true } : thread };
     }
 
@@ -161,6 +203,25 @@ describe('ClientChatPage', () => {
       String(request.url).endsWith('/chat/thread/read'),
     );
     expect(JSON.parse(String(read?.data))).toEqual({ lastMessageId: 'm-1' });
+  });
+
+  it('conserva el borrador de cada hilo al cambiar de sede', async () => {
+    renderSwitcher();
+
+    const field = await screen.findByLabelText('Mensaje');
+    fireEvent.change(field, { target: { value: 'Solo para Sede Norte' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ir a Sede Sur' }));
+    expect(await screen.findByRole('heading', { name: 'Sede Sur' })).toBeTruthy();
+    const surField = screen.getByLabelText('Mensaje') as HTMLTextAreaElement;
+    expect(surField.value).toBe('');
+    fireEvent.change(surField, { target: { value: 'Solo para Sede Sur' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ir a Sede Norte' }));
+    expect(await screen.findByRole('heading', { name: 'Sede Norte' })).toBeTruthy();
+    expect((screen.getByLabelText('Mensaje') as HTMLTextAreaElement).value).toBe(
+      'Solo para Sede Norte',
+    );
   });
 
   it('envía un mensaje y conserva el hilo actualizado', async () => {

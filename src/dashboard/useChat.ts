@@ -81,14 +81,18 @@ export function useAdminChatThread(
   });
 }
 
-export function useSendClientChatMessage(establishmentId: string | null) {
+export interface SendClientChatMessageInput {
+  establishmentId: string;
+  body: string;
+}
+
+export function useSendClientChatMessage() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (body: string) =>
-      sendClientChatMessage(establishmentId!, body),
-    onSuccess: () => {
-      if (!establishmentId) return;
+    mutationFn: ({ establishmentId, body }: SendClientChatMessageInput) =>
+      sendClientChatMessage(establishmentId, body),
+    onSuccess: (_message, { establishmentId }) => {
       void queryClient.invalidateQueries({
         queryKey: chatKeys.clientThread(establishmentId),
       });
@@ -111,19 +115,21 @@ export function useMarkClientChatRead(establishmentId: string | null) {
   });
 }
 
-export function useSendAdminChatMessage(
-  establishmentId: string | null,
-  threadId: string | null,
-) {
+export interface SendAdminChatMessageInput {
+  establishmentId: string;
+  threadId: string;
+  body: string;
+}
+
+export function useSendAdminChatMessage() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (body: string) =>
-      sendAdminChatMessage(establishmentId!, threadId!, body),
-    onSuccess: () => {
-      if (!establishmentId) return;
+    mutationFn: ({ establishmentId, threadId, body }: SendAdminChatMessageInput) =>
+      sendAdminChatMessage(establishmentId, threadId, body),
+    onSuccess: (_message, { establishmentId, threadId }) => {
       void queryClient.invalidateQueries({
-        queryKey: chatKeys.adminThread(establishmentId, threadId ?? 'none'),
+        queryKey: chatKeys.adminThread(establishmentId, threadId),
       });
       void queryClient.invalidateQueries({
         predicate: (query) =>

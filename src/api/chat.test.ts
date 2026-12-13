@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ApiError } from './client';
+import { ApiError, login, logout } from './client';
 import {
   fetchAdminChatThread,
   fetchAdminChatThreads,
@@ -12,6 +12,7 @@ import {
   sendClientChatMessage,
 } from './chat';
 import { installTransport } from './testTransport';
+import { PREVIEW_USER } from '../auth/routePreview';
 
 const message = {
   id: 'm-1',
@@ -148,5 +149,41 @@ describe('chat API', () => {
 
   it('rechaza una respuesta sin mensajes utilizables', () => {
     expect(() => normalizeChatThread({ status: 'open' })).toThrow(ApiError);
+  });
+});
+
+describe('chat API: sesión', () => {
+  it('descarta el mensaje si la cuenta cambia mientras la API responde', async () => {
+    let account = 'first';
+    transport.setHandler(async ({ url, method }) => {
+      const path = url ?? '';
+      if (path === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: account }, accessToken: account },
+        };
+      }
+      if (path === '/auth/logout') return { status: 204 };
+      if (path.endsWith('/messages') && method === 'post') {
+        account = 'second';
+        await login('second@example.test', 'password');
+        return { status: 201, data: message };
+      }
+      throw new Error(`Solicitud inesperada: ${path}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      await expect(
+        sendAdminChatMessage('e-1', 't-1', 'Hola'),
+      ).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/establishments/e-1/chat/threads/t-1/messages',
+        '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 });

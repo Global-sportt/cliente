@@ -7,6 +7,7 @@ import {
   hoursSignature,
   parseClock,
   parseImageChoice,
+  planOperatingHours,
   weekFromHours,
   weekSignature,
 } from './courtSchedule';
@@ -76,6 +77,70 @@ describe('grilla semanal', () => {
       hoursSignature([hour(2, 480, 1320), hour(1, 480, 1320)]),
     );
     expect(weekSignature(week)).not.toBe(hoursSignature([]));
+  });
+
+  it('no toca las ventanas de los días que el dueño no editó', () => {
+    const previous = [
+      hour(1, 480, 720),
+      hour(1, 840, 1200),
+      hour(2, 480, 1320),
+    ];
+    const week = weekFromHours(previous);
+
+    const plan = planOperatingHours(week, previous);
+
+    expect(plan.changed).toBe(false);
+    expect(plan.errors).toEqual({});
+    expect(plan.hours).toEqual(previous);
+  });
+
+  it('reemplaza solo la primera ventana del día editado', () => {
+    const previous = [
+      hour(1, 480, 720),
+      hour(1, 840, 1200),
+      hour(2, 480, 1320),
+    ];
+    const week = weekFromHours(previous).map((day) =>
+      day.dayOfWeek === 2 ? { ...day, opensAt: '09:00' } : day,
+    );
+
+    const plan = planOperatingHours(week, previous);
+
+    expect(plan.changed).toBe(true);
+    expect(plan.hours).toEqual([
+      hour(1, 480, 720),
+      hour(1, 840, 1200),
+      hour(2, 540, 1320),
+    ]);
+  });
+
+  it('apagar un día quita todas sus ventanas', () => {
+    const previous = [hour(1, 480, 720), hour(1, 840, 1200), hour(2, 480, 1320)];
+    const week = weekFromHours(previous).map((day) =>
+      day.dayOfWeek === 1 ? { ...day, enabled: false } : day,
+    );
+
+    const plan = planOperatingHours(week, previous);
+
+    expect(plan.changed).toBe(true);
+    expect(plan.hours).toEqual([hour(2, 480, 1320)]);
+  });
+
+  it('conserva una ventana que llega fuera de la grilla visible', () => {
+    const plan = planOperatingHours(defaultCourtWeek(), [hour(7 as number, 480, 720)]);
+    expect(plan.hours).toContainEqual(hour(7, 480, 720));
+  });
+
+  it('deja editar una cancha existente que no tiene horarios', () => {
+    const emptyWeek = weekFromHours([]);
+    expect(planOperatingHours(emptyWeek, []).errors.week).toContain(
+      'Activa al menos un día',
+    );
+    // Editando una cancha que ya venía sin grilla, el resto de campos se puede
+    // guardar sin inventarle horarios.
+    expect(
+      planOperatingHours(emptyWeek, [], { allowEmptyWeek: true }),
+    ).toMatchObject({ errors: {}, hours: [], changed: false });
   });
 });
 

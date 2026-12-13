@@ -1,4 +1,4 @@
-import { request } from './client';
+import { requestForCurrentSession } from './client';
 import type { MembershipStatus } from './establishments';
 import type { EstablishmentMembership } from './venue';
 
@@ -38,7 +38,7 @@ export function addMembership(
   establishmentId: string,
   input: AddMembershipInput,
 ): Promise<EstablishmentMembership> {
-  return request<EstablishmentMembership>(membershipsPath(establishmentId), {
+  return requestForCurrentSession<EstablishmentMembership>(membershipsPath(establishmentId), {
     method: 'POST',
     data: input,
   });
@@ -49,7 +49,7 @@ export function updateMembership(
   membershipId: string,
   input: UpdateMembershipInput,
 ): Promise<EstablishmentMembership> {
-  return request<EstablishmentMembership>(
+  return requestForCurrentSession<EstablishmentMembership>(
     `${membershipsPath(establishmentId)}/${encodeURIComponent(membershipId)}`,
     { method: 'PATCH', data: input },
   );
@@ -60,7 +60,7 @@ export function removeMembership(
   establishmentId: string,
   membershipId: string,
 ): Promise<EstablishmentMembership> {
-  return request<EstablishmentMembership>(
+  return requestForCurrentSession<EstablishmentMembership>(
     `${membershipsPath(establishmentId)}/${encodeURIComponent(membershipId)}`,
     { method: 'DELETE' },
   );

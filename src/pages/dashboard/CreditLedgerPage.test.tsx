@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Credit, CreditListPage, CustomerProfile } from '../../api/credits';
+import { ApiError } from '../../api/client';
 
 const api = vi.hoisted(() => ({
   fetchCredits: vi.fn(),
@@ -268,6 +269,24 @@ describe('CreditLedgerPage', () => {
     const [blob, fileName] = api.saveBlob.mock.calls[0];
     expect(blob).toBeInstanceOf(Blob);
     expect(fileName).toMatch(/^creditos-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  });
+
+  it('no guarda el XLSX si la sesión se cerró mientras la API lo armaba', async () => {
+    api.fetchCreditsExport.mockRejectedValue(
+      new ApiError(401, {
+        status: 401,
+        code: 'SESSION_CHANGED',
+        message: 'La sesión cambió durante la solicitud.',
+      }),
+    );
+    renderPage();
+    await screen.findByText('Ana Pérez');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar XLSX del filtro' }));
+
+    await waitFor(() => expect(api.fetchCreditsExport).toHaveBeenCalledTimes(1));
+    expect(api.saveBlob).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('sesión');
   });
 
   it('solo permite cerrar con el abono que salda el saldo', async () => {

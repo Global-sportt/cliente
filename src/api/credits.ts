@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, request, requestForCurrentSession } from './client';
 import {
   creditsMockEnabled,
   mockCreateCredit,
@@ -411,7 +411,7 @@ export function fetchCreditsExport(
   establishmentId: string,
   filters: CreditFilters = {},
 ): Promise<Blob> {
-  return request<Blob>(tenantPath(establishmentId, '/credits/export'), {
+  return requestForCurrentSession<Blob>(tenantPath(establishmentId, '/credits/export'), {
     responseType: 'blob',
     params: creditParams(filters, false),
   });
