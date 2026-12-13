@@ -24,6 +24,7 @@ export function ReservationDetail({
   customers,
   establishmentId,
   statusPending = false,
+  creditAction,
 }: {
   reservation: BookingView | null;
   onClose: () => void;
@@ -32,6 +33,12 @@ export function ReservationDetail({
   booking?: Pick<Booking, 'id' | 'playerId'>;
   customers?: EstablishmentCustomer[];
   establishmentId?: string | null;
+  creditAction?: {
+    onOpen?: () => void;
+    pending?: boolean;
+    disabled?: boolean;
+    disabledHint?: string;
+  };
   paymentReminder?: {
     onSend: () => void;
     pending?: boolean;
@@ -171,6 +178,33 @@ export function ReservationDetail({
               ) : null}
             </section>
           )}
+          {creditAction ? (
+            <section
+              className="dash-reservation-status-section"
+              aria-label="Cuenta por cobrar"
+            >
+              <p className="dash-reservation-status-title">Cuenta por cobrar</p>
+              {creditAction.disabled ? (
+                <p className="dash-payment-reminder-hint">
+                  {creditAction.disabledHint ??
+                    'Solo una reserva confirmada, con check-in, completada o no-show puede abrirse como crédito.'}
+                </p>
+              ) : (
+                <div className="dash-status-actions">
+                  <button
+                    type="button"
+                    className="dash-status-btn"
+                    disabled={creditAction.pending}
+                    onClick={creditAction.onOpen}
+                  >
+                    {creditAction.pending
+                      ? 'Abriendo crédito…'
+                      : 'Abrir cuenta por cobrar'}
+                  </button>
+                </div>
+              )}
+            </section>
+          ) : null}
           {next.length > 0 && (
             <section className="dash-reservation-status-section" aria-label="Cambiar estado">
               <p className="dash-reservation-status-title">Cambiar estado</p>

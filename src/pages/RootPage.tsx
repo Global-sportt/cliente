@@ -8,8 +8,9 @@ import { routesPreviewOpen } from '../auth/routePreview';
 import { useMemberships } from '../auth/useMemberships';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { MembershipsLoadError } from '../components/MembershipsLoadError';
+import { PublicShell } from '../components/public/PublicShell';
 import { HomePage } from './HomePage';
-import { PresentationPage } from './PresentationPage';
+import { WelcomePage } from './public/WelcomePage';
 
 /** Inicio público para visitantes; cuenta del jugador si hay sesión y sede. */
 export function RootPage() {
@@ -17,7 +18,12 @@ export function RootPage() {
 
   if (status === 'loading') return <FullPageLoader />;
   if (status === 'authenticated') return <AuthenticatedHome />;
-  return <PresentationPage />;
+
+  return (
+    <PublicShell>
+      <WelcomePage />
+    </PublicShell>
+  );
 }
 
 function AuthenticatedHome() {

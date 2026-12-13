@@ -13,11 +13,13 @@ const NAV = [
   { to: '/panel/establecimientos', label: 'Mis Establecimientos', icon: 'store' },
   { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
   { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
+  { to: '/panel/chat', label: 'Mensajes', icon: 'chat' },
   { to: '/panel/notificaciones', label: 'Notificaciones', icon: 'bell' },
   { to: '/panel/noticias', label: 'Noticias', icon: 'news' },
   { to: '/panel/promociones', label: 'Promociones', icon: 'tag' },
   { to: '/panel/codigos', label: 'Códigos Promocionales', icon: 'ticket' },
   { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
+  { to: '/panel/cartera', label: 'Cartera', icon: 'wallet' },
   { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
   { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
   { to: '/panel/configuracion', label: 'Configuración', icon: 'settings' },
@@ -44,6 +46,9 @@ export function DashboardLayout() {
     establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
       ? `/panel/${establishmentId}/recaudo`
       : null;
+  const chatAllowed =
+    Boolean(establishmentId) &&
+    permissions.requirePermission('chat:read', { scope: 'tenant' });
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -113,7 +118,7 @@ export function DashboardLayout() {
           <img src={logo} alt="" />
         </NavLink>
         <nav className="dash-nav" aria-label="Panel del propietario">
-          {NAV.map((item) => (
+          {NAV.filter((item) => item.to !== '/panel/chat' || chatAllowed).map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -271,6 +276,15 @@ function NavIcon({ name }: { name: string }) {
       </svg>
     );
   }
+  if (name === 'wallet') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="6.5" width="18" height="12.5" rx="2.5" />
+        <path d="M3 10.5h18" />
+        <circle cx="16.5" cy="14.5" r="1.2" />
+      </svg>
+    );
+  }
   if (name === 'chart') {
     return (
       <svg {...common}>
@@ -292,6 +306,14 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <circle cx="8" cy="14" r="3.2" />
         <path d="M11 14h9l-2 2M16 14l2-2" />
+      </svg>
+    );
+  }
+  if (name === 'chat') {
+    return (
+      <svg {...common}>
+        <path d="M4 5.5h16v10H9l-4 3v-3H4Z" />
+        <path d="M8 9h8M8 12.5h5" />
       </svg>
     );
   }

@@ -77,6 +77,9 @@ export function HomePage() {
             <img className="wordmark-logo" src={logo} alt="" />
           </Link>
           <div className="app-header-actions">
+            <Link className="header-link" to="/cuenta/reservas">
+              Mis reservas
+            </Link>
             <Link className="header-link" to="/panel">
               Panel
             </Link>
