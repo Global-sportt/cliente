@@ -10,7 +10,8 @@ const deps = vi.hoisted(() => ({
   fetchVenueCapabilities: vi.fn(),
 }));
 
-vi.mock('./activeVenue', () => ({
+vi.mock('./activeVenue', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./activeVenue')>()),
   useActiveEstablishmentId: () => deps.picked,
 }));
 

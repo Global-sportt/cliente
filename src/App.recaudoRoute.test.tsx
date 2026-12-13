@@ -23,6 +23,9 @@ vi.mock('./auth/ProtectedRoute', () => ({
   },
 }));
 vi.mock('./auth/OwnerRoute', () => ({ OwnerRoute: () => <Outlet /> }));
+vi.mock('./dashboard/useOwnerCourts', () => ({
+  useOwnerCourts: () => ({ venues: [] }),
+}));
 vi.mock('./components/dashboard/DashboardLayout', () => ({
   DashboardLayout: () => <Outlet />,
 }));
