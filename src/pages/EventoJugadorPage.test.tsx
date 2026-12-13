@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Competition, MyRegistration, Team } from '../api/eventos';
+import { ApiError } from '../api/client';
 
 const provider = vi.hoisted(() => ({ openDavipayCheckout: vi.fn() }));
 
@@ -172,6 +173,30 @@ describe('EventoJugadorPage', () => {
 
     await waitFor(() =>
       expect(api.startRegistrationCardPayment).toHaveBeenCalledWith('r1'),
+    );
+  });
+
+  it('si no puede leer mi inscripción ofrece reintentar y no deja inscribirse', async () => {
+    api.fetchPlayerCompetition.mockResolvedValue({ ...base, modality: 'individual' });
+    api.fetchMyRegistrations.mockRejectedValueOnce(
+      new ApiError(403, { status: 403, code: 'FORBIDDEN', message: 'La API no respondió.' }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('No disponible')).toBeTruthy();
+    const retry = await screen.findByRole('button', { name: 'Reintentar' });
+    expect(
+      (screen.getByRole('button', { name: 'Inscribirme' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    api.fetchMyRegistrations.mockResolvedValueOnce([]);
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(api.fetchMyRegistrations).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Inscribirme' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
     );
   });
 

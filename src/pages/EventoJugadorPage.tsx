@@ -196,6 +196,26 @@ export function EventoJugadorPage() {
 
       {error ? <Alert error={error} /> : null}
 
+      {mine.isError ? (
+        <div className="dash-card" role="alert">
+          <p className="content-field-hint">
+            No pudimos revisar tu inscripción: sin ese dato no se ofrecen acciones
+            que podrían duplicarla.
+          </p>
+          <p>{apiMessage(mine.error)}</p>
+          <div className="content-actions">
+            <button
+              type="button"
+              className="button button-primary button-compact"
+              disabled={mine.isFetching}
+              onClick={() => mine.refetch()}
+            >
+              {mine.isFetching ? 'Reintentando…' : 'Reintentar'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="dash-card evento-summary">
         <div className="evento-summary-grid">
           <div>
@@ -225,9 +245,11 @@ export function EventoJugadorPage() {
           <div>
             <span className="content-field-hint">Mi inscripción</span>
             <strong>
-              {detail.myRegistrationStatus
-                ? REGISTRATION_LABEL[detail.myRegistrationStatus]
-                : 'Sin inscripción'}
+              {mine.isError
+                ? 'No disponible'
+                : detail.myRegistrationStatus
+                  ? REGISTRATION_LABEL[detail.myRegistrationStatus]
+                  : 'Sin inscripción'}
             </strong>
           </div>
         </div>
@@ -267,7 +289,9 @@ export function EventoJugadorPage() {
           <button
             type="button"
             className="button button-primary button-compact"
-            disabled={!open || Boolean(detail.myRegistrationStatus) || register.isPending}
+            disabled={
+              !open || mine.isError || Boolean(detail.myRegistrationStatus) || register.isPending
+            }
             onClick={() => register.mutate()}
           >
             {detail.myRegistrationStatus
@@ -329,7 +353,7 @@ export function EventoJugadorPage() {
               <button
                 type="submit"
                 className="button button-primary button-compact"
-                disabled={!open || newTeam.isPending}
+                disabled={!open || mine.isError || newTeam.isPending}
               >
                 {newTeam.isPending ? 'Creando…' : 'Crear equipo y liderar'}
               </button>
@@ -355,7 +379,12 @@ export function EventoJugadorPage() {
                     <button
                       type="button"
                       className="button button-ghost button-compact"
-                      disabled={!open || join.isPending || Boolean(detail.myRegistrationStatus)}
+                      disabled={
+                        !open ||
+                        mine.isError ||
+                        join.isPending ||
+                        Boolean(detail.myRegistrationStatus)
+                      }
                       onClick={() => join.mutate(team.id)}
                     >
                       {team.visibility === 'public' ? 'Unirme' : 'Solicitar ingreso'}
