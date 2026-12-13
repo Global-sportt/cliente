@@ -29,3 +29,6 @@ Desktop.ini
 
 # Cobertura
 coverage/
+
+# Evidencias del smoke E2E (se regeneran; no se versionan)
+smoke-artifacts/

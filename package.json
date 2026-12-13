@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "smoke:booking-payment": "node scripts/smoke/bookingPayment.smoke.mjs",
     "coverage:sonar": "vitest run --coverage && node scripts/fix-lcov-for-sonar.mjs"
   },
   "dependencies": {
