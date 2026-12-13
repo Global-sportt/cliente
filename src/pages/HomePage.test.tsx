@@ -23,7 +23,10 @@ const auth = vi.hoisted(() => ({
   refreshUser: vi.fn(),
 }));
 const api = vi.hoisted(() => ({ fetchMe: vi.fn() }));
-const profileApi = vi.hoisted(() => ({ replaceAvatar: vi.fn() }));
+const profileApi = vi.hoisted(() => ({
+  replaceAvatar: vi.fn(),
+  updateMyProfile: vi.fn(),
+}));
 
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => ({
@@ -42,7 +45,11 @@ vi.mock('../api/client', async (importOriginal) => {
 
 vi.mock('../api/profile', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/profile')>();
-  return { ...actual, replaceAvatar: profileApi.replaceAvatar };
+  return {
+    ...actual,
+    replaceAvatar: profileApi.replaceAvatar,
+    updateMyProfile: profileApi.updateMyProfile,
+  };
 });
 
 import { HomePage } from './HomePage';
@@ -87,6 +94,13 @@ describe('HomePage', () => {
     auth.logoutAll.mockResolvedValue({ message: 'ok' });
     auth.refreshUser.mockResolvedValue(auth.user);
     profileApi.replaceAvatar.mockResolvedValue('https://cdn.mock/ana.png');
+    profileApi.updateMyProfile.mockResolvedValue({
+      userId: 'u1',
+      displayName: 'Ana Pérez',
+      birthDate: '1995-04-23',
+      avatarUrl: null,
+      phone: null,
+    });
   });
 
   it('pinta el perfil y el estado de verificación', () => {
@@ -210,6 +224,65 @@ describe('HomePage', () => {
     expect(
       await screen.findByText('La carga de imágenes no está configurada.'),
     ).toBeTruthy();
+    expect(auth.refreshUser).not.toHaveBeenCalled();
+  });
+
+  it('guarda la fecha de nacimiento y refresca la sesión', async () => {
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText('Tu fecha de nacimiento'), {
+      target: { value: '1995-04-23' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar fecha' }));
+
+    await waitFor(() =>
+      expect(profileApi.updateMyProfile).toHaveBeenCalledWith({
+        birthDate: '1995-04-23',
+      }),
+    );
+    expect(await screen.findByText('Fecha guardada.')).toBeTruthy();
+    expect(screen.getByText('23 abr 1995')).toBeTruthy();
+    await waitFor(() => expect(auth.refreshUser).toHaveBeenCalledTimes(1));
+  });
+
+  it('no manda una fecha futura: la valida antes del PATCH', async () => {
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText('Tu fecha de nacimiento'), {
+      target: { value: '2999-01-01' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar fecha' }));
+
+    expect(
+      await screen.findByText('La fecha debe ser anterior a hoy.'),
+    ).toBeTruthy();
+    expect(profileApi.updateMyProfile).not.toHaveBeenCalled();
+  });
+
+  it('conserva la fecha anterior si la API rechaza el cambio', async () => {
+    auth.user = { ...auth.user, birthDate: '1990-01-01' };
+    api.fetchMe.mockResolvedValue(auth.user);
+    profileApi.updateMyProfile.mockRejectedValue(
+      new ApiError(400, {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'birthDate debe ser una fecha pasada.',
+      }),
+    );
+    renderPage();
+
+    expect(screen.getByText('1 ene 1990')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tu fecha de nacimiento'), {
+      target: { value: '1995-04-23' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar fecha' }));
+
+    expect(
+      await screen.findByText('birthDate debe ser una fecha pasada.'),
+    ).toBeTruthy();
+    // La ficha sigue mostrando el valor anterior, no el rechazado.
+    expect(screen.getByText('1 ene 1990')).toBeTruthy();
+    expect(screen.queryByText('23 abr 1995')).toBeNull();
     expect(auth.refreshUser).not.toHaveBeenCalled();
   });
 });

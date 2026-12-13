@@ -57,6 +57,66 @@ export function avatarFileProblem(file: {
   return null;
 }
 
+/**
+ * Edad mínima que exige `parseBirthDate` en la API (`PROFILE_MIN_AGE_YEARS`):
+ * el cliente la replica para no mandar un PATCH que la API va a rechazar.
+ */
+export const BIRTH_DATE_MIN_AGE_YEARS = 13;
+
+export type BirthDateProblem = 'missing' | 'format' | 'invalid' | 'future' | 'age';
+
+export const BIRTH_DATE_MESSAGES: Record<BirthDateProblem, string> = {
+  missing: 'Elige tu fecha de nacimiento.',
+  format: 'Usa el formato AAAA-MM-DD.',
+  invalid: 'Elige una fecha válida.',
+  future: 'La fecha debe ser anterior a hoy.',
+  age: `Debes tener al menos ${BIRTH_DATE_MIN_AGE_YEARS} años.`,
+};
+
+/**
+ * Valida la fecha antes de mandarla, con las mismas reglas que
+ * `UpdateMyProfileDto` + `parseBirthDate`: `YYYY-MM-DD`, fecha de calendario
+ * real, estrictamente pasada y edad mínima cumplida. `now` se inyecta para
+ * que la prueba no dependa del día en que corre.
+ */
+export function birthDateProblem(
+  value: string,
+  now: Date = new Date(),
+): BirthDateProblem | null {
+  const trimmed = value.trim();
+  if (!trimmed) return 'missing';
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return 'format';
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return 'invalid';
+  }
+
+  const todayUtc = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+  );
+  if (date.getTime() >= todayUtc) return 'future';
+
+  let age = now.getUTCFullYear() - year;
+  const monthDiff = now.getUTCMonth() - (month - 1);
+  const dayDiff = now.getUTCDate() - day;
+  if (monthDiff < 0 || (monthDiff === 0 && dayDiff < 0)) age -= 1;
+  if (age < BIRTH_DATE_MIN_AGE_YEARS) return 'age';
+
+  return null;
+}
+
 export function presignAvatar(input: {
   contentType: string;
   sizeBytes: number;
