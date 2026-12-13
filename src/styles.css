@@ -8725,3 +8725,178 @@ a.odash-action:hover {
   }
 }
 
+
+/* Eventos deportivos */
+
+.content-field-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.content-detail-sub {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.evento-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.evento-filter select {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1.5px solid #d7e3f0;
+  border-radius: 9px;
+  background: #fff;
+  color: #102a43;
+  font: inherit;
+  font-size: 13px;
+}
+
+.evento-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+
+.evento-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #334155;
+  font-size: 13px;
+}
+
+.evento-check.is-disabled {
+  color: #94a3b8;
+}
+
+.evento-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.evento-form legend {
+  margin-bottom: 6px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.evento-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.evento-summary-grid div {
+  display: grid;
+  gap: 3px;
+}
+
+.evento-summary-grid strong {
+  color: #102a43;
+  font-size: 13.5px;
+}
+
+.evento-rules {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid #e6eef6;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.evento-inline-form {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.evento-pay {
+  margin-top: 14px;
+}
+
+.evento-vitrina {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.evento-card {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.evento-card h3 {
+  margin: 2px 0 0;
+  color: #102a43;
+  font-size: 17px;
+}
+
+.evento-card-data {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0;
+}
+
+.evento-card-data dt {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.evento-card-data dd {
+  margin: 2px 0 0;
+  color: #102a43;
+  font-size: 13px;
+}
+
+.evento-team-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evento-team-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e6eef6;
+  border-radius: 10px;
+}
+
+.evento-requests {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #e6eef6;
+}
+
+.evento-table-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+.evento-table-actions .button {
+  width: auto;
+  min-height: 36px;
+}

@@ -44,6 +44,12 @@ export function DashboardLayout() {
     establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
       ? `/panel/${establishmentId}/recaudo`
       : null;
+  // La sección de eventos se muestra con el permiso de lectura de la sede; la
+  // capacidad del plan solo condiciona crear y operar dentro de la pantalla.
+  const eventosPath =
+    establishmentId && permissions.requirePermission('eventos:read', { scope: 'tenant' })
+      ? '/panel/eventos'
+      : null;
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -125,6 +131,16 @@ export function DashboardLayout() {
               {item.label}
             </NavLink>
           ))}
+          {eventosPath ? (
+            <NavLink
+              to={eventosPath}
+              className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
+              onClick={() => setNavOpen(false)}
+            >
+              <NavIcon name="trophy" />
+              Eventos
+            </NavLink>
+          ) : null}
           {recaudoPath ? (
             <NavLink
               to={recaudoPath}
@@ -251,6 +267,15 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <rect x="3" y="4" width="18" height="16" rx="2" />
         <path d="M12 4v16M3 12h18" />
+      </svg>
+    );
+  }
+  if (name === 'trophy') {
+    return (
+      <svg {...common}>
+        <path d="M8 4h8v5a4 4 0 0 1-8 0V4Z" />
+        <path d="M8 5H5.5v1.5A3.5 3.5 0 0 0 9 10M16 5h2.5v1.5A3.5 3.5 0 0 1 15 10" />
+        <path d="M12 13v4M8.5 20h7M10 17h4" />
       </svg>
     );
   }

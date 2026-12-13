@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router-dom';
 import { OwnerRoute } from './auth/OwnerRoute';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
+import { EventosLayout } from './components/EventosLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { CollectionsPage } from './pages/CollectionsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
@@ -30,6 +31,10 @@ import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
 import { CreditsPage } from './pages/dashboard/CreditsPage';
+import { EventosPage } from './pages/dashboard/EventosPage';
+import { EventoDetallePage } from './pages/dashboard/EventoDetallePage';
+import { EventosVitrinaPage } from './pages/EventosVitrinaPage';
+import { EventoJugadorPage } from './pages/EventoJugadorPage';
 import { ReservationsPage } from './pages/dashboard/ReservationsPage';
 import { SettingsPage } from './pages/dashboard/SettingsPage';
 import { BookingPaymentReturnPage } from './pages/BookingPaymentReturnPage';
@@ -56,6 +61,10 @@ export default function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route path="/cuenta" element={<HomePage />} />
+        <Route element={<EventosLayout />}>
+          <Route path="/eventos" element={<EventosVitrinaPage />} />
+          <Route path="/eventos/:competitionId" element={<EventoJugadorPage />} />
+        </Route>
 
         <Route
           path="/panel/:establishmentId"
@@ -89,6 +98,8 @@ export default function App() {
             <Route path="/panel/codigos" element={<CodigosPage />} />
             <Route path="/panel/creditos" element={<CreditsPage />} />
             <Route path="/panel/calendario" element={<CalendarPage />} />
+            <Route path="/panel/eventos" element={<EventosPage />} />
+            <Route path="/panel/eventos/:competitionId" element={<EventoDetallePage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />
             <Route path="/panel/configuracion" element={<SettingsPage />} />
             <Route path="/panel/contrasenas" element={<PasswordsPage />} />

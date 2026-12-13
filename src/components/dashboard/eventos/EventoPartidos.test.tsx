@@ -1,0 +1,172 @@
+/** @vitest-environment jsdom */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Match, RegistrationWithCompetitor } from '../../../api/eventos';
+
+const api = vi.hoisted(() => ({
+  fetchMatches: vi.fn(),
+  fetchRegistrations: vi.fn(),
+  createMatch: vi.fn(),
+  registerMatchResult: vi.fn(),
+}));
+
+vi.mock('../../../api/eventos', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../api/eventos')>();
+  return {
+    ...actual,
+    fetchMatches: api.fetchMatches,
+    fetchRegistrations: api.fetchRegistrations,
+    createMatch: api.createMatch,
+    registerMatchResult: api.registerMatchResult,
+  };
+});
+
+import { ToastProvider } from '../../ToastProvider';
+import { EventoPartidos } from './EventoPartidos';
+
+afterEach(cleanup);
+
+const sport = { id: 's1', code: 'futbol', name: 'Fútbol' };
+
+function registration(
+  id: string,
+  name: string,
+  status: 'confirmed' | 'pending_payment' = 'confirmed',
+): RegistrationWithCompetitor {
+  return {
+    id,
+    competitionId: 'c1',
+    teamId: `team-${id}`,
+    userId: null,
+    status,
+    paymentMethod: 'cash',
+    amountMinor: '0',
+    currency: 'COP',
+    paidAt: '2026-12-01T00:00:00.000Z',
+    groupId: null,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    teamName: name,
+    playerName: null,
+  };
+}
+
+const match: Match = {
+  id: 'm1',
+  competitionId: 'c1',
+  groupId: null,
+  homeRegistrationId: 'r1',
+  awayRegistrationId: 'r2',
+  status: 'played',
+  scheduledAt: '2027-01-10T15:00:00.000Z',
+  result: {
+    id: 'res1',
+    homeScore: 2,
+    awayScore: 1,
+    homeSets: null,
+    awaySets: null,
+    homeGames: null,
+    awayGames: null,
+    homeYellowCards: 1,
+    homeRedCards: 0,
+    awayYellowCards: 0,
+    awayRedCards: 0,
+    registeredAt: '2027-01-10T17:00:00.000Z',
+  },
+};
+
+function renderMatches(canManage = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <EventoPartidos
+          establishmentId="est-1"
+          competitionId="c1"
+          sport={sport}
+          canManage={canManage}
+        />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  api.fetchMatches.mockReset().mockResolvedValue([match]);
+  api.fetchRegistrations
+    .mockReset()
+    .mockResolvedValue([registration('r1', 'Los Cóndores'), registration('r2', 'Atlético Sur')]);
+  api.createMatch.mockReset().mockResolvedValue({ ...match, id: 'm2', status: 'scheduled', result: null });
+  api.registerMatchResult.mockReset().mockResolvedValue(match);
+});
+
+describe('EventoPartidos', () => {
+  it('lista el partido con nombres y marcador', async () => {
+    renderMatches();
+
+    expect(await screen.findByText('Los Cóndores vs Atlético Sur')).toBeTruthy();
+    expect(screen.getByText('2–1')).toBeTruthy();
+    expect(screen.getByText('Jugado')).toBeTruthy();
+  });
+
+  it('programa un partido entre inscripciones confirmadas', async () => {
+    renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'r1' } });
+    fireEvent.change(screen.getByLabelText('Visitante'), { target: { value: 'r2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Programar partido' }));
+
+    await waitFor(() => expect(api.createMatch).toHaveBeenCalledTimes(1));
+    expect(api.createMatch).toHaveBeenCalledWith('est-1', 'c1', {
+      homeRegistrationId: 'r1',
+      awayRegistrationId: 'r2',
+    });
+  });
+
+  it('no permite el mismo equipo en los dos lados', async () => {
+    renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'r1' } });
+    fireEvent.change(screen.getByLabelText('Visitante'), { target: { value: 'r1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Programar partido' }));
+
+    expect(await screen.findByText(/no puede jugar contra sí mismo/)).toBeTruthy();
+    expect(api.createMatch).not.toHaveBeenCalled();
+  });
+
+  it('registra el resultado de fútbol con goles y tarjetas', async () => {
+    renderMatches();
+
+    await screen.findByText('Los Cóndores vs Atlético Sur');
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir resultado' }));
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(withinDialog(dialog, 'Los Cóndores'), { target: { value: '3' } });
+    fireEvent.change(withinDialog(dialog, 'Atlético Sur'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar resultado' }));
+
+    await waitFor(() => expect(api.registerMatchResult).toHaveBeenCalledTimes(1));
+    expect(api.registerMatchResult.mock.calls[0].slice(0, 3)).toEqual([
+      'est-1',
+      'c1',
+      'm1',
+    ]);
+    expect(api.registerMatchResult.mock.calls[0][3]).toMatchObject({
+      homeScore: 3,
+      awayScore: 2,
+      homeYellowCards: 1,
+    });
+  });
+});
+
+function withinDialog(dialog: HTMLElement, label: string): HTMLInputElement {
+  const inputs = Array.from(dialog.querySelectorAll('label')).filter((element) =>
+    element.textContent?.includes(label),
+  );
+  const input = inputs[0]?.querySelector('input');
+  if (!input) throw new Error(`No input for ${label}`);
+  return input as HTMLInputElement;
+}

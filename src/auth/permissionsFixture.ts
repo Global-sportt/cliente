@@ -29,6 +29,10 @@ const FIXTURE_SCOPES: Record<string, PermissionScope> = {
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
+  'eventos:read': 'establishment',
+  'eventos:register': 'establishment',
+  'eventos:create': 'establishment',
+  'eventos:manage': 'establishment',
 };
 
 /** Instantánea con la forma exacta del endpoint, atada a la sede pedida. */
