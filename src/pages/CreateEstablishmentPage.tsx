@@ -11,6 +11,7 @@ import {
 import {
   createPortalEstablishment,
   isAccountAlreadyExists,
+  isIdempotencyKeyReused,
   isSlugTaken,
   onboardOwner,
   type OwnerOnboardingResult,
@@ -56,6 +57,17 @@ const EMPTY_ACCOUNT: OwnerAccountValues = {
 };
 
 type WizardStep = 'establishment' | 'account';
+
+/**
+ * La API responde 409 por slug ocupado o por reutilizar la clave de
+ * idempotencia con otros datos (ya hay una sede con ese identificador creada
+ * por esta cuenta). En ambos casos el campo a corregir es el mismo.
+ */
+function slugConflictMessage(failure: unknown): string {
+  return isIdempotencyKeyReused(failure)
+    ? 'Ya creaste una sede con ese identificador. Revisa tu panel o elige otro.'
+    : 'Ese identificador ya está en uso. Elige otro.';
+}
 
 /**
  * Alta de sede del portal.
@@ -118,9 +130,9 @@ function VenueForSession({ user }: { user: PublicUser }) {
       selectEstablishment(created.id);
       navigate('/panel', { replace: true });
     } catch (failure) {
-      if (isSlugTaken(failure)) {
+      if (isSlugTaken(failure) || isIdempotencyKeyReused(failure)) {
         setError('slug', {
-          message: 'Ese identificador ya está en uso. Elige otro.',
+          message: slugConflictMessage(failure),
         });
         return;
       }
@@ -326,9 +338,9 @@ function NewOwnerWizard() {
         );
         return;
       }
-      if (isSlugTaken(failure)) {
+      if (isSlugTaken(failure) || isIdempotencyKeyReused(failure)) {
         venueForm.setError('slug', {
-          message: 'Ese identificador ya está en uso. Elige otro.',
+          message: slugConflictMessage(failure),
         });
         setStep('establishment');
         return;

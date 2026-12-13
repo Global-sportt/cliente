@@ -4,6 +4,7 @@ import { ApiError } from './client';
 import {
   createPortalEstablishment,
   isAccountAlreadyExists,
+  isIdempotencyKeyReused,
   isSlugTaken,
   onboardOwner,
   PORTAL_ESTABLISHMENT_IDEMPOTENCY_PREFIX,
@@ -120,5 +121,16 @@ describe('códigos de conflicto', () => {
     expect(isSlugTaken(conflict('ESTABLISHMENT_SLUG_TAKEN'))).toBe(true);
     expect(isSlugTaken(conflict('ACCOUNT_ALREADY_EXISTS'))).toBe(false);
     expect(isSlugTaken(undefined)).toBe(false);
+  });
+
+  it('reconoce la clave de idempotencia reutilizada con otros datos', () => {
+    expect(isIdempotencyKeyReused(conflict('IDEMPOTENCY_KEY_REUSED'))).toBe(true);
+    expect(isIdempotencyKeyReused(conflict('ESTABLISHMENT_SLUG_TAKEN'))).toBe(false);
+    expect(isIdempotencyKeyReused(new Error('boom'))).toBe(false);
+    expect(
+      isIdempotencyKeyReused(
+        new ApiError(400, { status: 400, code: 'IDEMPOTENCY_KEY_REUSED', message: 'x' }),
+      ),
+    ).toBe(false);
   });
 });

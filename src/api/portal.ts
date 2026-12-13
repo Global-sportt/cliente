@@ -92,3 +92,17 @@ export function isSlugTaken(error: unknown): boolean {
     error.code === 'ESTABLISHMENT_SLUG_TAKEN'
   );
 }
+
+/**
+ * La API guarda la clave junto al hash del cuerpo: repetir los mismos datos
+ * devuelve el alta original, pero cambiar cualquier campo con la misma clave
+ * responde 409. Para el usuario significa lo mismo que un slug ocupado: ya
+ * existe una sede con ese identificador y hay que cambiarlo.
+ */
+export function isIdempotencyKeyReused(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.code === 'IDEMPOTENCY_KEY_REUSED'
+  );
+}

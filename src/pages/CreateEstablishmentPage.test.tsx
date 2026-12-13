@@ -514,6 +514,32 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
     expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
   });
 
+  it('marca el slug cuando la API reutiliza la clave con otros datos', async () => {
+    transport.setHandler((request) =>
+      request.url === '/portal/establishments'
+        ? {
+            status: 409,
+            data: {
+              code: 'IDEMPOTENCY_KEY_REUSED',
+              message: 'La clave de idempotencia ya se usó con otros datos.',
+            },
+          }
+        : { status: 500 },
+    );
+    renderWizard();
+
+    fillVenue({ name: 'Sede Nueva', slug: 'sede-nueva' });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+
+    expect(
+      await screen.findByText(
+        'Ya creaste una sede con ese identificador. Revisa tu panel o elige otro.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Datos de la sede' })).toBeTruthy();
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+  });
+
   it('avisa cuando no puede cargar los roles y deja crear la sede igualmente', () => {
     membershipsState.current = {
       memberships: [],
