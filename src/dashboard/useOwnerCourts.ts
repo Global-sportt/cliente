@@ -34,7 +34,7 @@ function toCourt(space: SpaceSummary, establishmentId: string): CourtItem {
     establishmentId,
     name: space.name,
     status: space.status === 'active' ? 'active' : 'inactive',
-    image: courtPhotoSrc(),
+    image: space.presentationImageUrl ?? courtPhotoSrc(),
     href: `/panel/${establishmentId}/espacios`,
     sport: sportKind(space.sport),
   };

@@ -40,6 +40,8 @@ export interface SpaceSummary {
   name: string;
   slug: string;
   sport: string | null;
+  /** Court cover; `null` keeps the panel default image. */
+  presentationImageUrl: string | null;
   slotMinutes: number;
   bufferMinutes: number;
   /** Fixed hourly rate in minor units, serialized as a decimal string. */
@@ -59,7 +61,10 @@ export interface SpaceInput {
   status: SpaceStatus;
 }
 
-export type SpacePatch = Partial<SpaceInput>;
+export type SpacePatch = Partial<SpaceInput> & {
+  /** Update-only field: the API rejects it on create. */
+  presentationImageUrl?: string | null;
+};
 
 export interface AvailabilitySlot {
   startsAt: string;
@@ -189,6 +194,30 @@ export function fetchSpaceAvailability(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/availability`,
     { params: { date } },
   );
+}
+
+export function fetchOperatingHours(
+  establishmentId: string,
+  spaceId: string,
+): Promise<OperatingHour[]> {
+  return request<{ hours: OperatingHour[] }>(
+    `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/operating-hours`,
+  ).then((response) => response.hours ?? []);
+}
+
+/**
+ * Replaces the whole weekly grid. The API deletes the previous windows in one
+ * transaction, so an empty list is a valid way to leave a court without hours.
+ */
+export function replaceOperatingHours(
+  establishmentId: string,
+  spaceId: string,
+  hours: OperatingHour[],
+): Promise<OperatingHour[]> {
+  return request<{ hours: OperatingHour[] }>(
+    `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/operating-hours`,
+    { method: 'PUT', data: { hours } },
+  ).then((response) => response.hours ?? []);
 }
 
 /**

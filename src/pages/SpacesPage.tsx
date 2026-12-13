@@ -1,18 +1,15 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { ApiError, shouldRetry } from '../api/client';
+import { shouldRetry } from '../api/client';
 import {
   accessErrorMessage,
-  createSpace,
   establishmentKeys,
   fetchEstablishment,
   fetchMyEstablishments,
   fetchSpaceAvailability,
   fetchSpaces,
-  updateSpace,
   type SpaceAvailability,
-  type SpaceInput,
   type SpaceStatus,
   type SpaceSummary,
 } from '../api/establishments';
@@ -20,6 +17,7 @@ import { Alert } from '../components/Alert';
 import { AppHeader } from '../components/AppHeader';
 import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
+import { CourtForm } from '../components/dashboard/CourtForm';
 
 const SPACE_STATUS_LABELS: Record<SpaceStatus, string> = {
   active: 'Activa',
@@ -32,130 +30,6 @@ const SPACE_STATUS_BADGES: Record<SpaceStatus, string> = {
   inactive: 'badge-muted',
   maintenance: 'badge-warn',
 };
-
-const STATUS_OPTIONS: SpaceStatus[] = ['active', 'maintenance', 'inactive'];
-
-interface SpaceFormValues {
-  name: string;
-  sport: string;
-  slotMinutes: string;
-  bufferMinutes: string;
-  basePrice: string;
-  status: SpaceStatus;
-}
-
-type SpaceFormField = keyof SpaceFormValues;
-type SpaceFormErrors = Partial<Record<SpaceFormField, string>>;
-
-function initialValues(space: SpaceSummary | null): SpaceFormValues {
-  return {
-    name: space?.name ?? '',
-    sport: space?.sport ?? '',
-    slotMinutes: String(space?.slotMinutes ?? 60),
-    bufferMinutes: String(space?.bufferMinutes ?? 0),
-    basePrice:
-      space?.basePriceMinor !== null && space?.basePriceMinor !== undefined
-        ? (Number(space.basePriceMinor) / 100).toFixed(2)
-        : '',
-    status: space?.status ?? 'active',
-  };
-}
-
-/**
- * The API stores money in minor units. The form works in major units so the
- * operator types `45000`, not `4500000`.
- */
-function toMinorUnits(value: string): number | null {
-  const normalized = value.trim().replace(',', '.');
-  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
-  const [whole, fraction = ''] = normalized.split('.');
-  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-  return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
-}
-
-function buildSpaceInput(values: SpaceFormValues): {
-  errors: SpaceFormErrors;
-  input: SpaceInput | null;
-} {
-  const errors: SpaceFormErrors = {};
-
-  const name = values.name.trim();
-  if (!name) {
-    errors.name = 'El nombre de la cancha es obligatorio.';
-  } else if (name.length > 80) {
-    errors.name = 'El nombre no puede superar 80 caracteres.';
-  }
-
-  const sport = values.sport.trim();
-  if (!sport) {
-    errors.sport = 'El deporte es obligatorio.';
-  } else if (sport.length > 40) {
-    errors.sport = 'El deporte no puede superar 40 caracteres.';
-  }
-
-  const slotMinutes = Number(values.slotMinutes);
-  if (!Number.isInteger(slotMinutes) || slotMinutes < 15 || slotMinutes > 240) {
-    errors.slotMinutes = 'Debe ser un entero entre 15 y 240 minutos.';
-  }
-
-  const bufferMinutes = Number(values.bufferMinutes);
-  if (!Number.isInteger(bufferMinutes) || bufferMinutes < 0 || bufferMinutes > 120) {
-    errors.bufferMinutes = 'Debe ser un entero entre 0 y 120 minutos.';
-  }
-
-  const rawPrice = values.basePrice.trim();
-  let basePriceMinor: number | undefined;
-  if (rawPrice) {
-    const parsed = toMinorUnits(rawPrice);
-    if (parsed === null) {
-      errors.basePrice =
-        'Ingresa un monto mayor que cero, con máximo dos decimales.';
-    } else {
-      basePriceMinor = parsed;
-    }
-  }
-
-  if (Object.keys(errors).length > 0) {
-    return { errors, input: null };
-  }
-
-  const input: SpaceInput = {
-    name,
-    sport,
-    slotMinutes,
-    bufferMinutes,
-    status: values.status,
-  };
-  if (basePriceMinor !== undefined) input.basePriceMinor = basePriceMinor;
-
-  return { errors, input };
-}
-
-function serverFieldErrors(error: unknown): SpaceFormErrors {
-  if (!(error instanceof ApiError) || !Array.isArray(error.problem.details)) {
-    return {};
-  }
-
-  const fieldByApiName: Record<string, SpaceFormField> = {
-    name: 'name',
-    sport: 'sport',
-    slotMinutes: 'slotMinutes',
-    bufferMinutes: 'bufferMinutes',
-    basePriceMinor: 'basePrice',
-    status: 'status',
-  };
-
-  const errors: SpaceFormErrors = {};
-  for (const entry of error.problem.details) {
-    if (!entry || typeof entry !== 'object') continue;
-    const issue = entry as { field?: unknown };
-    if (typeof issue.field !== 'string') continue;
-    const field = fieldByApiName[issue.field];
-    if (!field || errors[field]) continue;
-    errors[field] = 'Revisa este campo.';
-  }
-  return errors;
-}
 
 function formatMoney(minor: string | number, currency: string): string {
   const amount = Number(minor) / 100;
@@ -213,187 +87,6 @@ function todayInTimeZone(timeZone: string): string {
     // Unsupported timezone: fall back to the browser date.
   }
   return new Date().toISOString().slice(0, 10);
-}
-
-interface SpaceFormProps {
-  establishmentId: string;
-  currency: string;
-  space: SpaceSummary | null;
-  onClose: () => void;
-  onSaved: (space: SpaceSummary) => void;
-}
-
-function SpaceForm({
-  establishmentId,
-  currency,
-  space,
-  onClose,
-  onSaved,
-}: SpaceFormProps) {
-  const queryClient = useQueryClient();
-  const [values, setValues] = useState<SpaceFormValues>(() =>
-    initialValues(space),
-  );
-  const [errors, setErrors] = useState<SpaceFormErrors>({});
-
-  const mutation = useMutation({
-    mutationFn: (input: SpaceInput) =>
-      space
-        ? updateSpace(establishmentId, space.id, input)
-        : createSpace(establishmentId, input),
-    onSuccess: (saved) => {
-      void queryClient.invalidateQueries({
-        queryKey: establishmentKeys.spaces(establishmentId),
-      });
-      onSaved(saved);
-    },
-  });
-
-  const serverErrors = useMemo(
-    () => serverFieldErrors(mutation.error),
-    [mutation.error],
-  );
-
-  const fieldError = (field: SpaceFormField) =>
-    errors[field] ?? serverErrors[field];
-
-  function update<K extends SpaceFormField>(
-    field: K,
-    value: SpaceFormValues[K],
-  ) {
-    setValues((current) => ({ ...current, [field]: value }));
-    setErrors((current) => ({ ...current, [field]: undefined }));
-    if (mutation.isError) mutation.reset();
-  }
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const result = buildSpaceInput(values);
-    setErrors(result.errors);
-    if (!result.input) return;
-    mutation.mutate(result.input);
-  };
-
-  return (
-    <form className="panel space-form" onSubmit={handleSubmit} noValidate>
-      <div className="panel-heading">
-        <h2>{space ? 'Editar cancha' : 'Nueva cancha'}</h2>
-        <button
-          className="button button-ghost button-compact"
-          type="button"
-          onClick={onClose}
-          disabled={mutation.isPending}
-        >
-          Cerrar
-        </button>
-      </div>
-
-      <Alert error={mutation.error} />
-
-      <div className="form-grid">
-        <Field
-          label="Nombre de la cancha"
-          name="space-name"
-          value={values.name}
-          onChange={(event) => update('name', event.target.value)}
-          error={fieldError('name')}
-          maxLength={80}
-          autoComplete="off"
-          placeholder="Cancha Norte"
-        />
-        <Field
-          label="Deporte"
-          name="space-sport"
-          value={values.sport}
-          onChange={(event) => update('sport', event.target.value)}
-          error={fieldError('sport')}
-          maxLength={40}
-          autoComplete="off"
-          placeholder="Fútbol, pádel, tenis…"
-        />
-        <Field
-          label="Duración de la franja (min)"
-          name="space-slot-minutes"
-          type="number"
-          min={15}
-          max={240}
-          step={5}
-          value={values.slotMinutes}
-          onChange={(event) => update('slotMinutes', event.target.value)}
-          error={fieldError('slotMinutes')}
-          hint="Entre 15 y 240 minutos."
-        />
-        <Field
-          label="Buffer entre franjas (min)"
-          name="space-buffer-minutes"
-          type="number"
-          min={0}
-          max={120}
-          step={5}
-          value={values.bufferMinutes}
-          onChange={(event) => update('bufferMinutes', event.target.value)}
-          error={fieldError('bufferMinutes')}
-          hint="Tiempo de limpieza entre reservas."
-        />
-        <Field
-          label={`Tarifa base por hora (${currency})`}
-          name="space-base-price"
-          inputMode="decimal"
-          value={values.basePrice}
-          onChange={(event) => update('basePrice', event.target.value)}
-          error={fieldError('basePrice')}
-          hint={
-            space
-              ? 'Déjala vacía para conservar la tarifa actual.'
-              : 'Opcional. Se guarda en unidades menores.'
-          }
-          placeholder="45000"
-        />
-        <div className="field">
-          <label htmlFor="space-status">Estado</label>
-          <select
-            id="space-status"
-            name="space-status"
-            value={values.status}
-            onChange={(event) =>
-              update('status', event.target.value as SpaceStatus)
-            }
-          >
-            {STATUS_OPTIONS.map((status) => (
-              <option key={status} value={status}>
-                {SPACE_STATUS_LABELS[status]}
-              </option>
-            ))}
-          </select>
-          <span className="field-hint">
-            Mantenimiento e inactiva no eliminan reservas existentes.
-          </span>
-        </div>
-      </div>
-
-      <div className="button-row">
-        <button
-          className="button button-primary"
-          type="submit"
-          disabled={mutation.isPending}
-        >
-          {mutation.isPending
-            ? 'Guardando…'
-            : space
-              ? 'Guardar cambios'
-              : 'Crear cancha'}
-        </button>
-        <button
-          className="button button-ghost"
-          type="button"
-          onClick={onClose}
-          disabled={mutation.isPending}
-        >
-          Cancelar
-        </button>
-      </div>
-    </form>
-  );
 }
 
 interface SpaceCardProps {
@@ -728,7 +421,7 @@ export function SpacesPage() {
         )}
 
         {formMode !== 'closed' && (
-          <SpaceForm
+          <CourtForm
             key={formMode === 'edit' ? editingSpace?.id : 'create'}
             establishmentId={establishmentId}
             currency={establishment?.currency ?? 'COP'}

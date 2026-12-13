@@ -1,0 +1,524 @@
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '../../api/client';
+import {
+  createSpace,
+  establishmentKeys,
+  replaceOperatingHours,
+  updateSpace,
+  type SpaceInput,
+  type SpaceStatus,
+  type SpaceSummary,
+} from '../../api/establishments';
+import {
+  buildOperatingHours,
+  defaultCourtWeek,
+  hoursSignature,
+  parseImageChoice,
+  WEEKDAY_NAMES,
+  weekFromHours,
+  weekSignature,
+  type CourtDayDraft,
+} from '../../dashboard/courtSchedule';
+import { courtPhotoSrc } from '../../dashboard/model';
+import { Alert } from '../Alert';
+import { Field } from '../Field';
+
+const SPACE_STATUS_LABELS: Record<SpaceStatus, string> = {
+  active: 'Activa',
+  inactive: 'Inactiva',
+  maintenance: 'Mantenimiento',
+};
+
+const STATUS_OPTIONS: SpaceStatus[] = ['active', 'maintenance', 'inactive'];
+
+interface SpaceFormValues {
+  name: string;
+  sport: string;
+  slotMinutes: string;
+  bufferMinutes: string;
+  basePrice: string;
+  status: SpaceStatus;
+  imageUrl: string;
+}
+
+type SpaceFormField = keyof SpaceFormValues;
+type SpaceFormErrors = Partial<Record<SpaceFormField | 'week', string>> &
+  Record<string, string | undefined>;
+
+function initialValues(space: SpaceSummary | null): SpaceFormValues {
+  return {
+    name: space?.name ?? '',
+    sport: space?.sport ?? '',
+    slotMinutes: String(space?.slotMinutes ?? 60),
+    bufferMinutes: String(space?.bufferMinutes ?? 0),
+    basePrice:
+      space?.basePriceMinor !== null && space?.basePriceMinor !== undefined
+        ? (Number(space.basePriceMinor) / 100).toFixed(2)
+        : '',
+    status: space?.status ?? 'active',
+    imageUrl: space?.presentationImageUrl ?? '',
+  };
+}
+
+/**
+ * The API stores money in minor units. The form works in major units so the
+ * operator types `45000`, not `4500000`.
+ */
+function toMinorUnits(value: string): number | null {
+  const normalized = value.trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
+  const [whole, fraction = ''] = normalized.split('.');
+  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+}
+
+function buildSpaceInput(values: SpaceFormValues): {
+  errors: SpaceFormErrors;
+  input: SpaceInput | null;
+} {
+  const errors: SpaceFormErrors = {};
+
+  const name = values.name.trim();
+  if (!name) {
+    errors.name = 'El nombre de la cancha es obligatorio.';
+  } else if (name.length > 80) {
+    errors.name = 'El nombre no puede superar 80 caracteres.';
+  }
+
+  const sport = values.sport.trim();
+  if (!sport) {
+    errors.sport = 'El deporte es obligatorio.';
+  } else if (sport.length > 40) {
+    errors.sport = 'El deporte no puede superar 40 caracteres.';
+  }
+
+  const slotMinutes = Number(values.slotMinutes);
+  if (!Number.isInteger(slotMinutes) || slotMinutes < 15 || slotMinutes > 240) {
+    errors.slotMinutes = 'Debe ser un entero entre 15 y 240 minutos.';
+  }
+
+  const bufferMinutes = Number(values.bufferMinutes);
+  if (!Number.isInteger(bufferMinutes) || bufferMinutes < 0 || bufferMinutes > 120) {
+    errors.bufferMinutes = 'Debe ser un entero entre 0 y 120 minutos.';
+  }
+
+  const rawPrice = values.basePrice.trim();
+  let basePriceMinor: number | undefined;
+  if (rawPrice) {
+    const parsed = toMinorUnits(rawPrice);
+    if (parsed === null) {
+      errors.basePrice =
+        'Ingresa un monto mayor que cero, con máximo dos decimales.';
+    } else {
+      basePriceMinor = parsed;
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { errors, input: null };
+  }
+
+  const input: SpaceInput = {
+    name,
+    sport,
+    slotMinutes,
+    bufferMinutes,
+    status: values.status,
+  };
+  if (basePriceMinor !== undefined) input.basePriceMinor = basePriceMinor;
+
+  return { errors, input };
+}
+
+function serverFieldErrors(error: unknown): SpaceFormErrors {
+  if (!(error instanceof ApiError) || !Array.isArray(error.problem.details)) {
+    return {};
+  }
+
+  const fieldByApiName: Record<string, SpaceFormField> = {
+    name: 'name',
+    sport: 'sport',
+    slotMinutes: 'slotMinutes',
+    bufferMinutes: 'bufferMinutes',
+    basePriceMinor: 'basePrice',
+    status: 'status',
+    presentationImageUrl: 'imageUrl',
+  };
+
+  const errors: SpaceFormErrors = {};
+  for (const entry of error.problem.details) {
+    if (!entry || typeof entry !== 'object') continue;
+    const issue = entry as { field?: unknown };
+    if (typeof issue.field !== 'string') continue;
+    const field = fieldByApiName[issue.field];
+    if (!field || errors[field]) continue;
+    errors[field] = 'Revisa este campo.';
+  }
+  if (error.problem.details.some((entry) =>
+    entry && typeof entry === 'object' && (entry as { field?: unknown }).field === 'hours',
+  )) {
+    errors.week = 'Revisa la grilla de horarios.';
+  }
+  return errors;
+}
+
+export interface CourtFormProps {
+  establishmentId: string;
+  currency: string;
+  space: SpaceSummary | null;
+  onClose: () => void;
+  onSaved: (space: SpaceSummary) => void;
+}
+
+/**
+ * Shared create/edit form for a court: basic data, optional cover photo and the
+ * weekly grid. The API keeps the photo and the schedule in separate endpoints,
+ * so the mutation composes POST/PATCH + PUT and is safe to retry: a retried
+ * create reuses the space that already made it to the server.
+ */
+export function CourtForm({
+  establishmentId,
+  currency,
+  space,
+  onClose,
+  onSaved,
+}: CourtFormProps) {
+  const queryClient = useQueryClient();
+  const [values, setValues] = useState<SpaceFormValues>(() =>
+    initialValues(space),
+  );
+  const [week, setWeek] = useState<CourtDayDraft[]>(() =>
+    space ? weekFromHours(space.operatingHours) : defaultCourtWeek(),
+  );
+  const [errors, setErrors] = useState<SpaceFormErrors>({});
+  const createdRef = useRef<SpaceSummary | null>(null);
+
+  const mutation = useMutation({
+    mutationFn: async (input: {
+      values: SpaceFormValues;
+      hours: CourtDayDraft[];
+      imageUrl: string;
+    }) => {
+      const built = buildSpaceInput(input.values);
+      if (!built.input) throw new Error('Datos incompletos.');
+      const image = parseImageChoice(input.imageUrl);
+      if (image.error) throw new Error(image.error);
+      const { hours } = buildOperatingHours(input.hours);
+
+      let saved = space ?? createdRef.current;
+      if (!saved) {
+        saved = await createSpace(establishmentId, built.input);
+        createdRef.current = saved;
+      } else if (space) {
+        saved = await updateSpace(establishmentId, saved.id, built.input);
+      }
+
+      // The image is update-only in the API: a new court receives it through a
+      // PATCH right after the create so a failed PATCH can be retried alone.
+      if (image.choice.kind === 'custom') {
+        if (saved.presentationImageUrl !== image.choice.url) {
+          saved = await updateSpace(establishmentId, saved.id, {
+            presentationImageUrl: image.choice.url,
+          });
+        }
+      } else if (space?.presentationImageUrl) {
+        saved = await updateSpace(establishmentId, saved.id, {
+          presentationImageUrl: null,
+        });
+      }
+
+      const currentHours = space?.operatingHours ?? [];
+      if (!space || weekSignature(input.hours) !== hoursSignature(currentHours)) {
+        await replaceOperatingHours(establishmentId, saved.id, hours);
+      }
+
+      return saved;
+    },
+    onSuccess: async (saved) => {
+      await queryClient.invalidateQueries({
+        queryKey: establishmentKeys.spaces(establishmentId),
+      });
+      onSaved(saved);
+    },
+  });
+
+  const serverErrors = useMemo(
+    () => serverFieldErrors(mutation.error),
+    [mutation.error],
+  );
+
+  const fieldError = (field: SpaceFormField) =>
+    errors[field] ?? serverErrors[field];
+
+  function update<K extends SpaceFormField>(
+    field: K,
+    value: SpaceFormValues[K],
+  ) {
+    setValues((current) => ({ ...current, [field]: value }));
+    setErrors((current) => ({ ...current, [field]: undefined }));
+    if (mutation.isError) mutation.reset();
+  }
+
+  function updateDay(dayOfWeek: number, patch: Partial<CourtDayDraft>) {
+    setWeek((current) =>
+      current.map((day) =>
+        day.dayOfWeek === dayOfWeek ? { ...day, ...patch } : day,
+      ),
+    );
+    setErrors((current) => ({ ...current, [`day-${dayOfWeek}`]: undefined, week: undefined }));
+    if (mutation.isError) mutation.reset();
+  }
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const result = buildSpaceInput(values);
+    const image = parseImageChoice(values.imageUrl);
+    // An existing court whose grid the owner did not touch keeps its windows:
+    // a court without hours must still be editable (name, price, status).
+    const gridChanged =
+      !space ||
+      weekSignature(week) !== hoursSignature(space.operatingHours ?? []);
+    const grid = gridChanged
+      ? buildOperatingHours(week)
+      : { errors: {}, hours: [] };
+    const nextErrors: SpaceFormErrors = {
+      ...result.errors,
+      ...grid.errors,
+    };
+    if (image.error) nextErrors.imageUrl = image.error;
+    setErrors(nextErrors);
+    if (!result.input || image.error || Object.keys(grid.errors).length > 0) {
+      return;
+    }
+    mutation.mutate({ values, hours: week, imageUrl: values.imageUrl });
+  };
+
+  const preview = values.imageUrl.trim() || courtPhotoSrc();
+  const retry = () => {
+    if (mutation.variables) mutation.mutate(mutation.variables);
+  };
+
+  return (
+    <form className="panel space-form" onSubmit={handleSubmit} noValidate>
+      <div className="panel-heading">
+        <h2>{space ? 'Editar cancha' : 'Nueva cancha'}</h2>
+        <button
+          className="button button-ghost button-compact"
+          type="button"
+          onClick={onClose}
+          disabled={mutation.isPending}
+        >
+          Cerrar
+        </button>
+      </div>
+
+      <Alert error={mutation.error} />
+      {mutation.isError && (
+        <div className="inline-actions">
+          <button
+            className="button button-ghost button-compact"
+            type="button"
+            onClick={retry}
+            disabled={mutation.isPending}
+          >
+            {mutation.isPending ? 'Reintentando…' : 'Reintentar'}
+          </button>
+        </div>
+      )}
+
+      <div className="form-grid">
+        <Field
+          label="Nombre de la cancha"
+          name="space-name"
+          value={values.name}
+          onChange={(event) => update('name', event.target.value)}
+          error={fieldError('name')}
+          maxLength={80}
+          autoComplete="off"
+          placeholder="Cancha Norte"
+        />
+        <Field
+          label="Deporte"
+          name="space-sport"
+          value={values.sport}
+          onChange={(event) => update('sport', event.target.value)}
+          error={fieldError('sport')}
+          maxLength={40}
+          autoComplete="off"
+          placeholder="Fútbol, pádel, tenis…"
+        />
+        <Field
+          label="Duración de la franja (min)"
+          name="space-slot-minutes"
+          type="number"
+          min={15}
+          max={240}
+          step={5}
+          value={values.slotMinutes}
+          onChange={(event) => update('slotMinutes', event.target.value)}
+          error={fieldError('slotMinutes')}
+          hint="Entre 15 y 240 minutos."
+        />
+        <Field
+          label="Buffer entre franjas (min)"
+          name="space-buffer-minutes"
+          type="number"
+          min={0}
+          max={120}
+          step={5}
+          value={values.bufferMinutes}
+          onChange={(event) => update('bufferMinutes', event.target.value)}
+          error={fieldError('bufferMinutes')}
+          hint="Tiempo de limpieza entre reservas."
+        />
+        <Field
+          label={`Tarifa base por hora (${currency})`}
+          name="space-base-price"
+          inputMode="decimal"
+          value={values.basePrice}
+          onChange={(event) => update('basePrice', event.target.value)}
+          error={fieldError('basePrice')}
+          hint={
+            space
+              ? 'Déjala vacía para conservar la tarifa actual.'
+              : 'Opcional. Se guarda en unidades menores.'
+          }
+          placeholder="45000"
+        />
+        <div className="field">
+          <label htmlFor="space-status">Estado</label>
+          <select
+            id="space-status"
+            name="space-status"
+            value={values.status}
+            onChange={(event) =>
+              update('status', event.target.value as SpaceStatus)
+            }
+          >
+            {STATUS_OPTIONS.map((status) => (
+              <option key={status} value={status}>
+                {SPACE_STATUS_LABELS[status]}
+              </option>
+            ))}
+          </select>
+          <span className="field-hint">
+            Mantenimiento e inactiva no eliminan reservas existentes.
+          </span>
+        </div>
+        <div className="field field-span">
+          <label htmlFor="space-image-url">Foto de la cancha (URL)</label>
+          <div className="court-image-field">
+            <img className="court-image-preview" src={preview} alt="" />
+            <div>
+              <input
+                id="space-image-url"
+                name="space-image-url"
+                value={values.imageUrl}
+                onChange={(event) => update('imageUrl', event.target.value)}
+                aria-invalid={Boolean(fieldError('imageUrl')) || undefined}
+                placeholder="https://cdn.example.com/cancha.jpg"
+                maxLength={500}
+              />
+              <span className="field-hint">
+                Opcional. Si la dejas vacía usamos la imagen predeterminada.
+              </span>
+              {fieldError('imageUrl') && (
+                <span className="field-error" role="alert">
+                  {fieldError('imageUrl')}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <fieldset className="court-week">
+        <legend>Grilla semanal</legend>
+        <p className="field-hint">
+          Activa los días y define apertura y cierre. Se guarda la primera
+          franja de cada día; las excepciones por fecha se administran aparte.
+        </p>
+        {errors.week && (
+          <span className="field-error" role="alert">
+            {errors.week}
+          </span>
+        )}
+        <ul className="court-week-list">
+          {week.map((day) => {
+            const name = WEEKDAY_NAMES[day.dayOfWeek];
+            const dayError = errors[`day-${day.dayOfWeek}`];
+            return (
+              <li key={day.dayOfWeek} className="court-week-row">
+                <label className="court-week-day">
+                  <input
+                    type="checkbox"
+                    checked={day.enabled}
+                    aria-label={`Abrir ${name}`}
+                    onChange={(event) =>
+                      updateDay(day.dayOfWeek, { enabled: event.target.checked })
+                    }
+                  />
+                  <span>{name}</span>
+                </label>
+                <label className="court-week-time">
+                  <span>Apertura</span>
+                  <input
+                    type="time"
+                    step={900}
+                    value={day.opensAt}
+                    aria-label={`Apertura ${name}`}
+                    disabled={!day.enabled}
+                    onChange={(event) =>
+                      updateDay(day.dayOfWeek, { opensAt: event.target.value })
+                    }
+                  />
+                </label>
+                <label className="court-week-time">
+                  <span>Cierre</span>
+                  <input
+                    type="time"
+                    step={900}
+                    value={day.closesAt}
+                    aria-label={`Cierre ${name}`}
+                    disabled={!day.enabled}
+                    onChange={(event) =>
+                      updateDay(day.dayOfWeek, { closesAt: event.target.value })
+                    }
+                  />
+                </label>
+                {dayError && (
+                  <span className="field-error" role="alert">
+                    {dayError}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </fieldset>
+
+      <div className="button-row">
+        <button
+          className="button button-primary"
+          type="submit"
+          disabled={mutation.isPending}
+        >
+          {mutation.isPending
+            ? 'Guardando…'
+            : space
+              ? 'Guardar cambios'
+              : 'Crear cancha'}
+        </button>
+        <button
+          className="button button-ghost"
+          type="button"
+          onClick={onClose}
+          disabled={mutation.isPending}
+        >
+          Cancelar
+        </button>
+      </div>
+    </form>
+  );
+}
