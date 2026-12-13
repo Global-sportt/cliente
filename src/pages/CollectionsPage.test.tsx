@@ -37,6 +37,17 @@ vi.mock('../auth/useMemberships', () => ({
   }),
 }));
 
+vi.mock('../dashboard/useMasterAccess', () => ({
+  useMasterAccess: () => ({
+    isMaster: false,
+    checking: false,
+    users: [],
+    error: null,
+    denied: false,
+    refetch: vi.fn(),
+  }),
+}));
+
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => ({ user: { displayName: 'Daniel' }, status: 'authenticated' }),
 }));
@@ -162,6 +173,10 @@ function card(label: string): ReturnType<typeof within> {
   return within(heading.closest('article') as HTMLElement);
 }
 
+function table(): ReturnType<typeof within> {
+  return within(screen.getByRole('table'));
+}
+
 function renderPage(initialEntry = '/panel/est-1/recaudo') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -185,9 +200,9 @@ async function renderWithRange() {
   fireEvent.change(screen.getByLabelText('Desde'), { target: { value: FROM } });
   fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: TO } });
   await waitFor(() => {
-    expect(screen.getByText(`${FROM} a ${TO}`)).toBeTruthy();
+    expect(screen.getAllByText(`${FROM} a ${TO}`).length).toBeGreaterThan(0);
   });
-  await screen.findByText('Cliente 01');
+  await screen.findAllByText('Cliente 01');
 }
 
 beforeEach(() => {
@@ -225,8 +240,8 @@ describe('CollectionsPage (Recaudo)', () => {
     await renderWithRange();
 
     expect(screen.getByText('12 reservas')).toBeTruthy();
-    expect(screen.getByText('Cliente 01')).toBeTruthy();
-    expect(screen.queryByText('Cliente 13')).toBeNull();
+    expect(table().getByText('Cliente 01')).toBeTruthy();
+    expect(table().queryByText('Cliente 13')).toBeNull();
 
     expect(card('Total recaudado').getByText(money(11_500_000))).toBeTruthy();
     expect(card('Total recaudado').getByText('12 reservas que suman')).toBeTruthy();
@@ -247,7 +262,7 @@ describe('CollectionsPage (Recaudo)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
 
-    expect(await screen.findByText('Cliente 13')).toBeTruthy();
+    await waitFor(() => expect(table().getByText('Cliente 13')).toBeTruthy());
     expect(screen.getByText('13–13')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Siguiente' }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -264,8 +279,8 @@ describe('CollectionsPage (Recaudo)', () => {
         expect.objectContaining({ paymentMethod: 'cash', cursor: undefined }),
       );
     });
-    expect(await screen.findByText('Cliente 11')).toBeTruthy();
-    expect(screen.queryByText('Cliente 12')).toBeNull();
+    await waitFor(() => expect(table().getByText('Cliente 11')).toBeTruthy());
+    expect(table().queryByText('Cliente 12')).toBeNull();
 
     fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'all' } });
     fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'cancelled' } });
@@ -276,8 +291,8 @@ describe('CollectionsPage (Recaudo)', () => {
         expect.objectContaining({ status: 'cancelled' }),
       );
     });
-    expect(await screen.findByText('Cliente 13')).toBeTruthy();
-    expect(screen.queryByText('Cliente 01')).toBeNull();
+    await waitFor(() => expect(table().getByText('Cliente 13')).toBeTruthy());
+    expect(table().queryByText('Cliente 01')).toBeNull();
   });
 
   it('exporta la página visible y el rango completo', async () => {
@@ -295,7 +310,12 @@ describe('CollectionsPage (Recaudo)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Excel (todo el rango)' }));
 
-    await waitFor(() => expect(api.fetchAllRecaudoMovements).toHaveBeenCalledTimes(1));
+    // Una llamada alimenta «Clientes fieles» al montar y otra exporta el rango.
+    await waitFor(() => expect(api.fetchAllRecaudoMovements).toHaveBeenCalledTimes(2));
+    expect(api.fetchAllRecaudoMovements).toHaveBeenLastCalledWith(
+      'est-1',
+      expect.objectContaining({ from: FROM, to: TO }),
+    );
     await waitFor(() => expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(2));
     const [rangeRows, , rangeName] = api.downloadRecaudoXlsx.mock.calls[1]!;
     expect(rangeRows).toHaveLength(13);
@@ -329,7 +349,7 @@ describe('CollectionsPage (Recaudo)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
 
-    expect(await screen.findByText('Cliente 01')).toBeTruthy();
+    expect((await screen.findAllByText('Cliente 01')).length).toBeGreaterThan(0);
   });
 
   it('cambia de sede con el selector de membresías', async () => {
@@ -345,5 +365,53 @@ describe('CollectionsPage (Recaudo)', () => {
 
     await waitFor(() => expect(api.fetchEstablishment).toHaveBeenCalledWith('est-2'));
     expect((await screen.findAllByText(/Club Sur/)).length).toBeGreaterThan(0);
+  });
+
+  it('consulta el mes elegido y no permite meses futuros', async () => {
+    await renderWithRange();
+
+    const monthInput = screen.getByLabelText('Mes') as HTMLInputElement;
+    expect(monthInput.max).toBe('2026-12');
+
+    fireEvent.change(monthInput, { target: { value: '2026-11' } });
+
+    await waitFor(() => {
+      expect(api.fetchPaymentsRecaudo).toHaveBeenLastCalledWith(
+        'est-1',
+        expect.objectContaining({ from: '2026-11-01', to: '2026-11-30' }),
+      );
+    });
+  });
+
+  it('abre el detalle con valor original, descuento, final, método y estado', async () => {
+    await renderWithRange();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Detalle de la reserva R-cash-1' }),
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: /Detalle del recaudo/ });
+    expect(within(dialog).getByText('Cancha Norte')).toBeTruthy();
+    expect(within(dialog).getByText('Valor original')).toBeTruthy();
+    expect(within(dialog).getByText('Descuento')).toBeTruthy();
+    expect(within(dialog).getByText('Valor final')).toBeTruthy();
+    expect(within(dialog).getByText('Método de pago')).toBeTruthy();
+    expect(within(dialog).getByText('Efectivo')).toBeTruthy();
+    expect(within(dialog).getByText('Confirmada')).toBeTruthy();
+    expect(
+      within(dialog).getByText(/La API no reporta descuentos en esta reserva/),
+    ).toBeTruthy();
+  });
+
+  it('calcula clientes fieles por cantidad y valor sin canceladas', async () => {
+    await renderWithRange();
+
+    const heading = await screen.findByRole('heading', { name: /Clientes fieles/ });
+    const section = heading.closest('section') as HTMLElement;
+
+    expect(within(section).queryByText('Cliente 13')).toBeNull();
+    expect(within(section).getByText('Cliente 01')).toBeTruthy();
+    expect(within(section).getAllByText(money(1_000_000)).length).toBeGreaterThan(0);
+    expect(within(section).getAllByText('1 reserva').length).toBeGreaterThan(0);
   });
 });

@@ -24,6 +24,18 @@ export function monthStart(today: string): string {
   return `${today.slice(0, 7)}-01`;
 }
 
+/** Último día calendario del mes (`YYYY-MM`), sin depender del navegador. */
+export function monthEnd(month: string): string {
+  const [year, value] = month.split('-').map(Number);
+  if (!year || !value) return `${month}-01`;
+  return new Date(Date.UTC(year, value, 0)).toISOString().slice(0, 10);
+}
+
+export function currentMonth(today: string): string {
+  return today.slice(0, 7);
+}
+
+
 export function formatClock(instant: string, timeZone: string): string {
   return new Intl.DateTimeFormat('es-CO', {
     hour: 'numeric',
