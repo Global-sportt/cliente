@@ -4,11 +4,13 @@ import {
   CREDIT_STATUS_LABEL,
   EMPTY_CREDIT_FILTERS,
   ageLabel,
+  amountToMinor,
   canCloseCredit,
   completedYears,
   creditBalanceMinor,
   creditFiltersKey,
   creditRangeDays,
+  currencyDecimals,
   isCreditRangeInvalid,
   isCreditRangeTooLong,
   matchesCreditFilters,
@@ -156,6 +158,51 @@ describe('montos y saldo', () => {
     expect(pesosToMinor('0')).toBeNull();
     expect(pesosToMinor('')).toBeNull();
     expect(minorToPesosInput('6000000')).toBe('60000');
+  });
+
+  it('rechaza signos y decimales que COP no admite antes de limpiar separadores', () => {
+    expect(pesosToMinor('-100')).toBeNull();
+    expect(pesosToMinor('+100')).toBeNull();
+    expect(pesosToMinor('-45.000')).toBeNull();
+    expect(pesosToMinor('1,50')).toBeNull();
+    expect(pesosToMinor('1.50')).toBeNull();
+    expect(pesosToMinor('1.234,50')).toBeNull();
+    expect(pesosToMinor('$ 45.000')).toBeNull();
+    expect(pesosToMinor('1e5')).toBeNull();
+    expect(pesosToMinor('45,0000')).toBeNull();
+  });
+
+  it('conserva los formatos válidos de miles', () => {
+    expect(pesosToMinor('45000')).toBe('4500000');
+    expect(pesosToMinor(' 45.000 ')).toBe('4500000');
+    expect(pesosToMinor("1'200")).toBe('120000');
+    expect(pesosToMinor('1.000.000')).toBe('100000000');
+  });
+
+  it('acepta decimales solo en monedas que los tienen', () => {
+    expect(currencyDecimals('COP')).toBe(0);
+    expect(currencyDecimals(' usd ')).toBe(2);
+    expect(currencyDecimals(null)).toBe(2);
+    expect(amountToMinor('1,50', 'USD')).toBe('150');
+    expect(amountToMinor('0,50', 'USD')).toBe('50');
+    expect(amountToMinor('1.234,50', 'USD')).toBe('123450');
+    expect(amountToMinor('1,234.50', 'USD')).toBe('123450');
+    expect(amountToMinor('1.234', 'USD')).toBe('123400');
+    expect(amountToMinor('-1,50', 'USD')).toBeNull();
+    expect(amountToMinor('1,2345', 'USD')).toBeNull();
+    expect(amountToMinor('1,50', 'COP')).toBeNull();
+  });
+
+  it('formatea el saldo con los decimales de la moneda', () => {
+    expect(minorToPesosInput('6000000')).toBe('60000');
+    expect(minorToPesosInput('150', 'USD')).toBe('1,50');
+    expect(minorToPesosInput('15000', 'USD')).toBe('150');
+  });
+
+  it('valida el abono con la moneda del crédito', () => {
+    expect(paymentAmountError('1,50', '6000000', 'USD')).toBeNull();
+    expect(paymentAmountError('1,50', '6000000')).toBe('EMPTY');
+    expect(paymentAmountErrorMessage('EXCEEDS_BALANCE', '6000000', 'USD')).toContain('60000 USD');
   });
 
   it('rechaza abonos vacíos o por encima del saldo', () => {
