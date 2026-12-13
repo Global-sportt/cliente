@@ -128,11 +128,11 @@ describe('reservas propias del jugador', () => {
   });
 
   it('la clave de caché de mis reservas incluye la consulta', () => {
-    expect(myBookingKeys.list({ status: 'pending' })).toEqual([
+    expect(myBookingKeys.list({ status: 'confirmed' })).toEqual([
       'me',
       'bookings',
       'list',
-      { status: 'pending' },
+      { status: 'confirmed' },
     ]);
   });
 });

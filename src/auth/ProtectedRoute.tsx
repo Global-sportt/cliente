@@ -42,9 +42,9 @@ export function ProtectedRoute() {
  * exige la API (`establishment:read`, `space:read`, `report:read`, …); nunca se
  * compara un grupo, un slug ni un rol.
  *
- * Con `VITE_AUTHZ_GUARD=off` (por defecto) solo exige sesión: el portal se
- * desarrolla con el fixture porque `/auth/me/permissions` aún no está en
- * `develop`. Con `strict` aplica la instantánea que devuelve la API.
+ * Con `VITE_AUTHZ_GUARD=off` solo exige sesión: el portal se desarrolla sin
+ * API con el fixture. Con `strict` (y por defecto en la build de producción)
+ * aplica la instantánea que devuelve la API.
  */
 export function PermissionRoute({
   permission,
