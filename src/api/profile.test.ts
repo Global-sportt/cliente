@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AVATAR_MAX_BYTES,
   avatarFileProblem,
+  birthDateProblem,
   presignAvatar,
   replaceAvatar,
   updateMyProfile,
@@ -165,5 +166,20 @@ describe('perfil propio (mtuf)', () => {
       'size',
     );
     expect(avatarFileProblem(imageFile('image/png', AVATAR_MAX_BYTES))).toBeNull();
+  });
+
+  it('valida la fecha de nacimiento con las reglas del contrato', () => {
+    const now = new Date('2026-12-13T12:00:00.000Z');
+
+    expect(birthDateProblem('1995-04-23', now)).toBeNull();
+    expect(birthDateProblem('  ', now)).toBe('missing');
+    expect(birthDateProblem('23/04/1995', now)).toBe('format');
+    expect(birthDateProblem('1995-02-30', now)).toBe('invalid');
+    // El mismo día de hoy no es una fecha pasada; la API responde 400.
+    expect(birthDateProblem('2026-12-13', now)).toBe('future');
+    expect(birthDateProblem('2026-12-14', now)).toBe('future');
+    // Cumple 13 el 13 de diciembre de 2026: un día antes todavía no.
+    expect(birthDateProblem('2013-12-14', now)).toBe('age');
+    expect(birthDateProblem('2013-12-13', now)).toBeNull();
   });
 });

@@ -1,11 +1,14 @@
-import { useId, useState, type ChangeEvent } from 'react';
+import { useEffect, useId, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { API_BASE_URL, fetchMe } from '../api/client';
 import {
   AVATAR_FILE_MESSAGES,
+  BIRTH_DATE_MESSAGES,
   avatarFileProblem,
+  birthDateProblem,
   replaceAvatar,
+  updateMyProfile,
 } from '../api/profile';
 import { useAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
@@ -52,11 +55,16 @@ export function HomePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const photoInputId = useId();
+  const birthInputId = useId();
   const [busy, setBusy] = useState<'logout' | 'all' | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoProblem, setPhotoProblem] = useState<unknown>(null);
   const [photoNotice, setPhotoNotice] = useState<string | null>(null);
+  const [birthDraft, setBirthDraft] = useState(user?.birthDate ?? '');
+  const [birthBusy, setBirthBusy] = useState(false);
+  const [birthProblem, setBirthProblem] = useState<unknown>(null);
+  const [birthNotice, setBirthNotice] = useState<string | null>(null);
 
   const { data: profile } = useQuery({
     queryKey: ['me'],
@@ -68,12 +76,20 @@ export function HomePage() {
   });
 
   const current = profile ?? user;
+  const currentBirthDate = current?.birthDate ?? null;
+
+  // La ficha manda: cuando la API confirma otra fecha, el borrador la sigue.
+  useEffect(() => {
+    setBirthDraft(currentBirthDate ?? '');
+  }, [currentBirthDate]);
+
   if (!current) return null;
 
   const displayName = current.displayName ?? current.email.split('@')[0];
   const firstName = displayName.split(/\s+/)[0];
   const birthDate = formatBirthDate(current.birthDate);
-  const age = ageLabel(current.birthDate, dateInTimeZone(localTimeZone()));
+  const today = dateInTimeZone(localTimeZone());
+  const age = ageLabel(current.birthDate, today);
 
   /**
    * La foto la reemplaza el propio cliente: se firma la carga, el archivo va
@@ -110,6 +126,46 @@ export function HomePage() {
     }
   };
 
+  /**
+   * La fecha de nacimiento también es del cliente: `PATCH /me/profile` con
+   * `birthDate` en `YYYY-MM-DD`, la misma fecha que calcula la edad cumplida.
+   * Si la API rechaza el cambio, la ficha conserva el valor anterior.
+   */
+  const handleBirthDate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBirthNotice(null);
+
+    const invalid = birthDateProblem(birthDraft);
+    if (invalid) {
+      setBirthProblem(new Error(BIRTH_DATE_MESSAGES[invalid]));
+      return;
+    }
+
+    setBirthBusy(true);
+    setBirthProblem(null);
+    try {
+      const updated = await updateMyProfile({ birthDate: birthDraft.trim() });
+      queryClient.setQueryData(['me'], (previous: typeof current | undefined) =>
+        previous
+          ? {
+              ...previous,
+              birthDate: updated.birthDate,
+              avatarUrl: updated.avatarUrl,
+            }
+          : previous,
+      );
+      setBirthNotice('Fecha guardada.');
+      try {
+        await refreshUser();
+      } catch {
+        // La ficha ya muestra el valor que la API confirmó.
+      }
+    } catch (failure) {
+      setBirthProblem(failure);
+    } finally {
+      setBirthBusy(false);
+    }
+  };
 
   const handleLogout = async () => {
     setBusy('logout');
@@ -252,6 +308,38 @@ export function HomePage() {
             {photoNotice && (
               <p className="profile-photo-notice" role="status">
                 {photoNotice}
+              </p>
+            )}
+
+            <form className="profile-birth" onSubmit={handleBirthDate} noValidate>
+              <div className="field">
+                <label htmlFor={birthInputId}>Tu fecha de nacimiento</label>
+                <input
+                  id={birthInputId}
+                  type="date"
+                  autoComplete="bday"
+                  value={birthDraft}
+                  max={today}
+                  onChange={(event) => setBirthDraft(event.target.value)}
+                  disabled={birthBusy}
+                />
+                <span className="field-hint">
+                  La usamos para tu edad cumplida ({age}); la sede solo consulta
+                  el dato.
+                </span>
+              </div>
+              <button
+                className="button button-ghost button-compact"
+                type="submit"
+                disabled={birthBusy || birthDraft === (current.birthDate ?? '')}
+              >
+                {birthBusy ? 'Guardando…' : 'Guardar fecha'}
+              </button>
+            </form>
+            <Alert error={birthProblem} />
+            {birthNotice && (
+              <p className="profile-photo-notice" role="status">
+                {birthNotice}
               </p>
             )}
 

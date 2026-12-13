@@ -11985,6 +11985,24 @@ a.odash-action:hover {
   font-weight: 600;
 }
 
+.profile-birth {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 16px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-birth .field {
+  flex: 1 1 240px;
+  margin-bottom: 0;
+}
+
+.profile-birth .field input {
+  max-width: 240px;
+}
+
 @media (max-width: 620px) {
   .profile-photo {
     align-items: flex-start;
