@@ -3,9 +3,13 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useOwnerDashboard } = vi.hoisted(() => ({ useOwnerDashboard: vi.fn() }));
+const { useOwnerDashboard, useFirstAccessChecklist } = vi.hoisted(() => ({
+  useOwnerDashboard: vi.fn(),
+  useFirstAccessChecklist: vi.fn(),
+}));
 
 vi.mock('../../dashboard/useOwnerDashboard', () => ({ useOwnerDashboard }));
+vi.mock('../../dashboard/useFirstAccessChecklist', () => ({ useFirstAccessChecklist }));
 
 import { DashboardPage } from './DashboardPage';
 
@@ -61,9 +65,32 @@ const base = {
     news: [],
     promotions: [],
   },
+  role: { owner: true, staff: false },
   hasVenues: true,
   pending: false,
   error: false,
+};
+
+const checklist = {
+  steps: [
+    {
+      id: 'space' as const,
+      label: 'Crea tu primera cancha',
+      hint: 'Nombre, deporte y duración del turno.',
+      href: '/panel/e1/espacios',
+      done: false,
+      optional: false,
+    },
+  ],
+  done: 0,
+  total: 1,
+  establishmentId: 'e1',
+  queryKey: 'reservas:first-access-dismissed:v1:e1',
+  pending: false,
+  failed: false,
+  dismissed: false,
+  dismiss: vi.fn(),
+  restore: vi.fn(),
 };
 
 describe('DashboardPage', () => {
@@ -72,6 +99,8 @@ describe('DashboardPage', () => {
   beforeEach(() => {
     useOwnerDashboard.mockReset();
     useOwnerDashboard.mockReturnValue(base);
+    useFirstAccessChecklist.mockReset();
+    useFirstAccessChecklist.mockReturnValue(checklist);
   });
 
   it('pinta los KPI, las sedes y la actividad', () => {
@@ -137,5 +166,30 @@ describe('DashboardPage', () => {
       screen.getByText('No pudimos cargar la actividad de todas tus sedes.'),
     ).toBeTruthy();
     expect(screen.queryByText('42')).toBeNull();
+  });
+
+  it('muestra el checklist de primer acceso del dueño', () => {
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('Primeros pasos de tu sede')).toBeTruthy();
+    expect(screen.getByText('Crea tu primera cancha')).toBeTruthy();
+    expect(useFirstAccessChecklist).toHaveBeenCalledWith('e1');
+  });
+
+  it('no muestra el checklist al equipo', () => {
+    useOwnerDashboard.mockReturnValue({ ...base, role: { owner: false, staff: true } });
+
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByText('Primeros pasos de tu sede')).toBeNull();
+    expect(useFirstAccessChecklist).toHaveBeenCalledWith('e1');
   });
 });

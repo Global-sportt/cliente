@@ -14,6 +14,9 @@ import {
   type DashboardTotals,
 } from '../../dashboard/useOwnerDashboard';
 import { CategoryChip, StatusPill } from '../../components/dashboard/content/ContentUi';
+import { FirstAccessChecklist } from '../../components/dashboard/FirstAccessChecklist';
+import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
+import { useFirstAccessChecklist } from '../../dashboard/useFirstAccessChecklist';
 import {
   contentState,
   formatDate,
@@ -41,6 +44,14 @@ const TABS: Array<{ id: FeedTab; label: string }> = [
 export function DashboardPage() {
   const dashboard = useOwnerDashboard();
   const totals = dashboard.totals;
+  const pickedVenueId = useActiveEstablishmentId();
+  const checklistVenueId =
+    (pickedVenueId &&
+      dashboard.venues.some((item) => item.id === pickedVenueId) &&
+      pickedVenueId) ||
+    dashboard.venues[0]?.id ||
+    null;
+  const checklist = useFirstAccessChecklist(checklistVenueId);
   const [tab, setTab] = useState<FeedTab>('noticias');
   const tabRefs = useRef<Partial<Record<FeedTab, HTMLButtonElement | null>>>({});
 
@@ -113,6 +124,20 @@ export function DashboardPage() {
           Promociones, códigos y novedades usan datos de demostración.
         </p>
       </div>
+
+      {dashboard.role.owner && checklistVenueId ? (
+        <FirstAccessChecklist
+          steps={checklist.steps}
+          done={checklist.done}
+          total={checklist.total}
+          pending={checklist.pending}
+          failed={checklist.failed}
+          dismissed={checklist.dismissed}
+          onDismiss={checklist.dismiss}
+          onRestore={checklist.restore}
+        />
+      ) : null}
+
 
       <div className="odash-row">
         <section className="dash-card odash-panel" aria-labelledby="venues-title">

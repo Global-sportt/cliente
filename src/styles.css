@@ -8079,3 +8079,109 @@ a.odash-action:hover {
     gap: 4px;
   }
 }
+
+/* ---------- Primeros pasos del dueño ---------- */
+
+.first-access {
+  margin: 0 0 18px;
+}
+
+.first-access .dash-card-head {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.first-access .dash-card-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.first-access-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 18px 18px;
+  list-style: none;
+}
+
+.first-access-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e3ecf6;
+  border-radius: 12px;
+  background: #f9fbfe;
+}
+
+.first-access-step.is-done {
+  border-color: #cfe9d8;
+  background: #f3fbf6;
+}
+
+.first-access-mark {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: #e7f4fb;
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.first-access-step.is-done .first-access-mark {
+  background: var(--green);
+  color: #fff;
+}
+
+.first-access-step a {
+  color: var(--blue-deep);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.first-access-step a:hover {
+  text-decoration: underline;
+}
+
+.first-access-step p {
+  margin: 3px 0 0;
+  color: #6d829b;
+  font-size: 12px;
+}
+
+.first-access-state {
+  color: #8aa0b8;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.first-access-step.is-done .first-access-state {
+  color: var(--green-deep);
+}
+
+.first-access-restore {
+  margin: 0 0 14px;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .first-access .dash-card-head {
+    flex-direction: column;
+  }
+
+  .first-access-step {
+    grid-template-columns: 26px minmax(0, 1fr);
+  }
+
+  .first-access-state {
+    grid-column: 2;
+  }
+}
