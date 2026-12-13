@@ -41,6 +41,11 @@ export function permissionsFixture(
     role: establishmentId ? 'owner' : 'player',
     membershipStatus: establishmentId ? 'active' : null,
     isPlatformAdmin: false,
-    permissions: FIXTURE_SCOPES,
+    permissions: {
+      ...FIXTURE_SCOPES,
+      // Cliente: hilo propio. Administrador: bandeja de la sede.
+      'chat:read': establishmentId ? 'establishment' : 'own',
+      'chat:send': establishmentId ? 'establishment' : 'own',
+    },
   };
 }
