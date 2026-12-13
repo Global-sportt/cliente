@@ -18,7 +18,12 @@ const api = vi.hoisted(() => ({
 
 const davipay = vi.hoisted(() => ({ openDavipayCheckout: vi.fn() }));
 const owner = vi.hoisted(() => ({ useOwnerPlan: vi.fn() }));
+const sessionClock = vi.hoisted(() => ({ version: 0 }));
 
+vi.mock('../../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/client')>();
+  return { ...actual, currentSessionVersion: () => sessionClock.version };
+});
 vi.mock('../../api/subscriptions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/subscriptions')>();
   return { ...actual, ...api };
@@ -149,6 +154,7 @@ describe('PlansPage', () => {
       error: null,
       refetch: vi.fn(),
     });
+    sessionClock.version = 0;
     api.fetchPlanCatalog.mockResolvedValue(catalog);
     api.fetchVenueSubscription.mockResolvedValue(subscription);
     davipay.openDavipayCheckout.mockResolvedValue(undefined);
@@ -194,7 +200,12 @@ describe('PlansPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar y pagar' }));
 
     await waitFor(() => expect(api.confirmPlanUpgrade).toHaveBeenCalledWith('est-1', 'quote-1'));
-    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledWith(checkoutSession));
+    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
+    expect(davipay.openDavipayCheckout.mock.calls[0][0]).toEqual(checkoutSession);
+    // La apertura lleva la identidad de la sesión que inició el cobro.
+    expect(davipay.openDavipayCheckout.mock.calls[0][2]).toEqual({
+      identity: expect.any(Function),
+    });
     expect(
       await screen.findByText(/el plan nuevo se aplica cuando el proveedor confirma el pago/i),
     ).toBeTruthy();
@@ -202,6 +213,51 @@ describe('PlansPage', () => {
     // nada, solo deja el ascenso en verificación.
     expect(screen.queryByText(/DaviPay recibió/i)).toBeNull();
     expect(await screen.findByText(/Cerraste el checkout de DaviPay/i)).toBeTruthy();
+  });
+
+  it('no anuncia el checkout si el proveedor no llegó a abrirlo', async () => {
+    api.quotePlanUpgrade.mockResolvedValue(quote);
+    api.confirmPlanUpgrade.mockResolvedValue(checkoutSession);
+    // El SDK no abrió (la sesión cambió al cargar el script).
+    davipay.openDavipayCheckout.mockResolvedValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ascender de plan' }));
+    await screen.findByText(/Importe prorrateado por el resto del ciclo/);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y pagar' }));
+
+    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
+    // No hubo checkout que cerrar: no se anuncia nada y la cotización sigue ahí.
+    expect(screen.queryByText(/Cerraste el checkout de DaviPay/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Confirmar y pagar' })).toBeTruthy();
+  });
+
+  it('no abre el checkout si la sesión cambió mientras se confirmaba la cotización', async () => {
+    api.quotePlanUpgrade.mockResolvedValue(quote);
+    let settleConfirm!: (value: typeof checkoutSession) => void;
+    api.confirmPlanUpgrade.mockReturnValue(
+      new Promise((resolve) => {
+        settleConfirm = resolve;
+      }),
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ascender de plan' }));
+    await screen.findByText(/Importe prorrateado por el resto del ciclo/);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y pagar' }));
+    await waitFor(() => expect(api.confirmPlanUpgrade).toHaveBeenCalled());
+
+    // La persona cerró sesión en la pestaña con la confirmación en vuelo.
+    sessionClock.version += 1;
+    settleConfirm(checkoutSession);
+
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Confirmar y pagar' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Cerraste el checkout de DaviPay/i)).toBeNull();
   });
 
   it('programa el descenso al final del ciclo pagado', async () => {
@@ -232,7 +288,12 @@ describe('PlansPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
 
     await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
-    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledWith(checkoutSession));
+    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
+    expect(davipay.openDavipayCheckout.mock.calls[0][0]).toEqual(checkoutSession);
+    // La apertura lleva la identidad de la sesión que inició el cobro.
+    expect(davipay.openDavipayCheckout.mock.calls[0][2]).toEqual({
+      identity: expect.any(Function),
+    });
     expect(await screen.findByText(/se aplica cuando el proveedor confirma/)).toBeTruthy();
     expect(screen.queryByText(/pago confirmado/i)).toBeNull();
     expect(screen.queryByText(/DaviPay recibió/i)).toBeNull();

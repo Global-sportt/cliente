@@ -126,8 +126,14 @@ export function clearEstablishmentDraftIfCurrent(
  * Primer borrador de la cuenta autenticada.
  *
  * Consume el borrador anónimo — el traspaso intencional tras iniciar sesión — y
- * lo mueve a la clave de la cuenta. Se elimina siempre de la clave anónima para
- * que otra cuenta en la misma pestaña no lo vea.
+ * lo mueve a la clave de la cuenta. Dos protecciones:
+ *
+ * - El traspaso se borra solo cuando la copia de la cuenta quedó realmente
+ *   guardada: si el navegador rechaza la escritura, el borrador sigue en la
+ *   clave anónima en vez de perderse.
+ * - Si la cuenta ya tenía su propio borrador, ese se conserva y no se pisa con
+ *   el de un alta anterior; el traspaso se consume para que otra cuenta en la
+ *   misma pestaña no lo herede.
  */
 export function adoptEstablishmentDraft(
   ownerUserId: string,
@@ -135,11 +141,18 @@ export function adoptEstablishmentDraft(
   const storage = draftStorage();
   if (!storage) return null;
 
-  const own = readDraftAt(storage, draftKey(ownerUserId));
+  const ownKey = draftKey(ownerUserId);
+  const own = readDraftAt(storage, ownKey);
   const anonymous = readDraftAt(storage, ONBOARDING_DRAFT_KEY);
-  if (anonymous) removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
 
-  if (own) return own;
-  if (!anonymous) return null;
-  return writeDraftAt(storage, draftKey(ownerUserId), anonymous);
+  if (!anonymous) return own;
+  if (own) {
+    removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
+    return own;
+  }
+
+  const adopted = writeDraftAt(storage, ownKey, anonymous);
+  if (!readDraftAt(storage, ownKey)) return adopted;
+  removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
+  return adopted;
 }

@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { StrictMode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,13 @@ const api = vi.hoisted(() => ({
   startSubscription: vi.fn(),
   startPendingPayment: vi.fn(),
 }));
+
+const sessionClock = vi.hoisted(() => ({ version: 0 }));
+
+vi.mock('../../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/client')>();
+  return { ...actual, currentSessionVersion: () => sessionClock.version };
+});
 
 vi.mock('../../api/subscriptions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/subscriptions')>();
@@ -48,12 +56,15 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function renderDialog(overrides: Partial<Parameters<typeof SubscriptionCheckoutDialog>[0]> = {}) {
+function renderDialog(
+  overrides: Partial<Parameters<typeof SubscriptionCheckoutDialog>[0]> = {},
+  { strict = false }: { strict?: boolean } = {},
+) {
   const onClose = vi.fn();
   const onVerifying = vi.fn();
   const onVerify = vi.fn();
   const openCheckout = vi.fn().mockResolvedValue(undefined);
-  const view = render(
+  const dialog = (
     <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>
       <SubscriptionCheckoutDialog
         establishmentId="est-1"
@@ -64,8 +75,9 @@ function renderDialog(overrides: Partial<Parameters<typeof SubscriptionCheckoutD
         openCheckout={openCheckout}
         {...overrides}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(strict ? <StrictMode>{dialog}</StrictMode> : dialog);
   return { onClose, onVerifying, onVerify, openCheckout, unmount: view.unmount };
 }
 
@@ -74,6 +86,7 @@ describe('SubscriptionCheckoutDialog', () => {
     Object.values(api).forEach((mock) => mock.mockReset());
     api.startSubscription.mockResolvedValue(session);
     api.startPendingPayment.mockResolvedValue(session);
+    sessionClock.version = 0;
   });
 
   afterEach(cleanup);
@@ -100,7 +113,8 @@ describe('SubscriptionCheckoutDialog', () => {
         periodicity: 'yearly',
       }),
     );
-    await waitFor(() => expect(openCheckout).toHaveBeenCalledWith(session));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+    expect(openCheckout.mock.calls[0][0]).toEqual(session);
     expect(onVerifying).toHaveBeenCalled();
     // No se declara el cobro: el plan espera la confirmación del proveedor.
     expect(await screen.findByText(/el proveedor confirma el pago/i)).toBeTruthy();
@@ -162,7 +176,7 @@ describe('SubscriptionCheckoutDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
 
     await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
-    expect(openCheckout).toHaveBeenLastCalledWith(session);
+    expect(openCheckout.mock.calls[1][0]).toEqual(session);
     expect(api.startSubscription).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(onVerifying).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(/pago confirmado/i)).toBeNull();
@@ -192,7 +206,7 @@ describe('SubscriptionCheckoutDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar y abrir el pago' }));
 
     await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
-    expect(openCheckout).toHaveBeenLastCalledWith(changed);
+    expect(openCheckout.mock.calls[1][0]).toEqual(changed);
     expect(screen.queryByText(/El pago pendiente cambió/)).toBeNull();
   });
 
@@ -245,6 +259,75 @@ describe('SubscriptionCheckoutDialog', () => {
     });
 
     expect(openCheckout).not.toHaveBeenCalled();
+    expect(onVerifying).not.toHaveBeenCalled();
+  });
+
+  it('abre y reabre el checkout dentro de StrictMode', async () => {
+    const { openCheckout, onVerifying } = renderDialog({}, { strict: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onVerifying).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a abrir el pago' }));
+
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('pasa la identidad de la sesión del diálogo al abrir el checkout', async () => {
+    const { openCheckout } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+    const options = openCheckout.mock.calls[0][1] as { identity: () => unknown };
+    expect(typeof options.identity).toBe('function');
+    // Con la misma sesión la identidad sigue siendo la del diálogo…
+    expect(options.identity()).toBe(true);
+  });
+
+  it('no abre el checkout ni anuncia el pago si la sesión cambió durante el SDK', async () => {
+    const pendingOpen = deferred<void>();
+    const openCheckout = vi.fn().mockReturnValue(pendingOpen.promise);
+    const { onVerifying } = renderDialog({ openCheckout });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+
+    const options = openCheckout.mock.calls[0][1] as { identity: () => unknown };
+    // La persona cerró sesión en la pestaña con el checkout del proveedor abierto.
+    sessionClock.version += 1;
+    expect(options.identity()).toBe(false);
+    pendingOpen.resolve();
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Volver a abrir el pago' })).toBeTruthy(),
+    );
+    expect(onVerifying).not.toHaveBeenCalled();
+
+    // Reabrir el pago pendiente tampoco abre nada con la sesión cambiada.
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a abrir el pago' }));
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledTimes(1));
+    expect(openCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it('no anuncia el pago si el diálogo se cerró con el checkout abierto', async () => {
+    const pendingOpen = deferred<void>();
+    const openCheckout = vi.fn().mockReturnValue(pendingOpen.promise);
+    const { onVerifying, unmount } = renderDialog({ openCheckout });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+
+    unmount();
+    pendingOpen.resolve();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
     expect(onVerifying).not.toHaveBeenCalled();
   });
 
