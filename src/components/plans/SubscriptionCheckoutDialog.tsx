@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { apiMessage } from '../../api/establishments';
+import { currentSessionVersion } from '../../api/client';
 import {
   startPendingPayment,
   startSubscription,
@@ -8,7 +9,11 @@ import {
   type PlanOffer,
   type SubscriptionCheckout,
 } from '../../api/subscriptions';
-import { openDavipayCheckout, type DavipaySession } from '../../lib/davipayCheckout';
+import {
+  openDavipayCheckout,
+  type DavipayOpenOptions,
+  type DavipaySession,
+} from '../../lib/davipayCheckout';
 import { useModalFocus } from '../dashboard/useModalFocus';
 import {
   checkoutFingerprint,
@@ -29,6 +34,15 @@ const OPEN_FAILED =
 
 const BLOCKED_NOTE =
   'No pudimos verificar el estado de tu suscripción: no enviamos ninguna solicitud de pago. Verifica el estado antes de continuar.';
+
+/**
+ * Apertura real del proveedor: `openDavipayCheckout` recibe el modo por posición
+ * y las opciones (la identidad de la sesión) al final.
+ */
+const openProviderCheckout = (
+  session: DavipaySession,
+  options: DavipayOpenOptions,
+) => openDavipayCheckout(session, 'onpage', options);
 
 /**
  * Checkout de un plan de pago.
@@ -69,7 +83,10 @@ export function SubscriptionCheckoutDialog({
   /** Vuelve a consultar el estado sin enviar ninguna solicitud de pago. */
   onVerify?: () => void;
   /** Inyectable en pruebas; en producción abre el checkout de DaviPay. */
-  openCheckout?: (session: DavipaySession) => Promise<void>;
+  openCheckout?: (
+    session: DavipaySession,
+    options: DavipayOpenOptions,
+  ) => Promise<boolean | void>;
 }) {
   const titleId = useId();
   const dialogRef = useModalFocus<HTMLDivElement>({ onEscape: onClose });
@@ -93,20 +110,37 @@ export function SubscriptionCheckoutDialog({
    * un checkout que la persona ya descartó.
    */
   const closed = useRef(false);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode monta, desmonta y vuelve a montar: sin restablecer la marca el
+    // diálogo quedaría "cerrado" para siempre y no abriría ningún checkout.
+    closed.current = false;
+    return () => {
       closed.current = true;
-    },
-    [],
-  );
+    };
+  }, []);
+
+  /**
+   * Versión de sesión con la que se abrió el diálogo. Cada apertura —el alta,
+   * el reintento y el pago pendiente— la compara antes de tocar el SDK: un
+   * logout o un cambio de cuenta no puede abrir un checkout a nombre de nadie.
+   */
+  const identityAtOpen = useRef(currentSessionVersion());
+  const sessionStillCurrent = () =>
+    currentSessionVersion() === identityAtOpen.current;
 
   const openSession = async (target: SubscriptionCheckout) => {
     if (closed.current || paymentBlocked) return false;
+    if (!sessionStillCurrent()) return false;
     setOpening(true);
     setProviderError(null);
     try {
-      await (openCheckout ?? openDavipayCheckout)(target);
-      if (closed.current) return false;
+      const opened = await (openCheckout ?? openProviderCheckout)(target, {
+        identity: () => sessionStillCurrent(),
+      });
+      // Cerrar el diálogo o terminar la sesión mientras el SDK está abierto no
+      // abre un cobro que la persona ya descartó ni anuncia nada.
+      if (closed.current || !sessionStillCurrent()) return false;
+      if (opened === false) return false;
       // El checkout resolvió (pago o cierre): no se anuncia un cobro, se deja
       // el estado en verificación contra la API.
       setChangedPayment(null);
