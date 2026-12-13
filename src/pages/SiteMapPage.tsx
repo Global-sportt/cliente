@@ -18,7 +18,7 @@ export function SiteMapPage() {
   usePageMeta({
     title: `Mapa del sitio | ${SITE_NAME}`,
     description:
-      'Todas las ciudades y deportes con sedes activas en el catálogo de Global Sport.',
+      'Ciudades, deportes, noticias y convocatorias con contenido publicado en Global Sport.',
     canonicalPath: '/mapa-del-sitio',
   });
 
@@ -45,6 +45,18 @@ export function SiteMapPage() {
         )}
 
         <div className="geo-sitemap-grid">
+          <section aria-labelledby="geo-sitemap-publications">
+            <h2 id="geo-sitemap-publications">Publicaciones</h2>
+            <ul>
+              <li>
+                <Link to="/noticias">Noticias de las sedes</Link>
+              </li>
+              <li>
+                <Link to="/convocatorias">Convocatorias abiertas</Link>
+              </li>
+            </ul>
+          </section>
+
           <section aria-labelledby="geo-sitemap-cities">
             <h2 id="geo-sitemap-cities">Ciudades</h2>
             {cities.length === 0 ? (

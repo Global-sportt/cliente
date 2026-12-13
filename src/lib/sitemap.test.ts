@@ -25,6 +25,16 @@ describe('catalogSitemapUrls', () => {
         priority: '0.9',
       },
       {
+        loc: 'https://globalsport.co/noticias',
+        changefreq: 'daily',
+        priority: '0.8',
+      },
+      {
+        loc: 'https://globalsport.co/convocatorias',
+        changefreq: 'daily',
+        priority: '0.8',
+      },
+      {
         loc: 'https://globalsport.co/mapa-del-sitio',
         changefreq: 'weekly',
         priority: '0.5',
@@ -42,11 +52,11 @@ describe('catalogSitemapUrls', () => {
     ]);
   });
 
-  it('sin facetas no inventa ciudades ni deportes', () => {
-    expect(catalogSitemapUrls('https://globalsport.co', null)).toHaveLength(2);
+  it('sin facetas publica solo las rutas fijas', () => {
+    expect(catalogSitemapUrls('https://globalsport.co', null)).toHaveLength(4);
     expect(
       catalogSitemapUrls('https://globalsport.co', { cities: [], sports: [] }),
-    ).toHaveLength(2);
+    ).toHaveLength(4);
   });
 });
 
@@ -90,6 +100,8 @@ describe('buildCatalogSitemap', () => {
 
     expect(urls.map((url) => url.loc)).toEqual([
       'https://globalsport.co/sedes',
+      'https://globalsport.co/noticias',
+      'https://globalsport.co/convocatorias',
       'https://globalsport.co/mapa-del-sitio',
       'https://globalsport.co/sedes/ciudad/bogota',
       'https://globalsport.co/sedes/deporte/futbol',

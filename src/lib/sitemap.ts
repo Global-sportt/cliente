@@ -7,11 +7,17 @@ export interface SitemapUrl {
   priority: string;
 }
 
-/** Rutas fijas del catálogo que siempre existen en el enrutador. */
+/**
+ * Rutas fijas del catálogo que siempre existen en el enrutador. Las
+ * publicaciones (`/noticias`, `/convocatorias`) comparten el sitemap: son
+ * páginas públicas indexables aunque su contenido dependa del feed de la API.
+ */
 export const SITEMAP_STATIC_URLS: ReadonlyArray<
   Omit<SitemapUrl, 'loc'> & { path: string }
 > = [
   { path: '/sedes', changefreq: 'daily', priority: '0.9' },
+  { path: '/noticias', changefreq: 'daily', priority: '0.8' },
+  { path: '/convocatorias', changefreq: 'daily', priority: '0.8' },
   { path: '/mapa-del-sitio', changefreq: 'weekly', priority: '0.5' },
 ];
 
