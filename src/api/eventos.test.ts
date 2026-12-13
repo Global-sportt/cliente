@@ -1,6 +1,6 @@
 /** @vitest-environment node */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from './client';
+import { ApiError, login, logout } from './client';
 import {
   createCompetition,
   createMatch,
@@ -31,7 +31,8 @@ import {
   updateRegistrationStatus,
   updateScheduleBlock,
 } from './eventos';
-import { installTransport } from './testTransport';
+import { installTransport, type TransportReply } from './testTransport';
+import { PREVIEW_USER } from '../auth/routePreview';
 
 let transport: ReturnType<typeof installTransport>;
 
@@ -452,5 +453,51 @@ describe('eventos API: sesión de pago DaviPay', () => {
       status: 409,
       code: 'REGISTRATION_ALREADY_PAID',
     });
+  });
+});
+
+describe('eventos API del jugador: sesión', () => {
+  it('descarta la operación si la cuenta cambia mientras espera', async () => {
+    let sendReply!: (reply: TransportReply) => void;
+    const reply = new Promise<TransportReply>((resolve) => {
+      sendReply = resolve;
+    });
+    let markSent!: () => void;
+    const sent = new Promise<void>((resolve) => {
+      markSent = resolve;
+    });
+    let userId = 'first';
+    transport.setHandler(({ url, method }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: userId }, accessToken: userId },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      if (url === '/eventos/competencias/c1/inscripciones' && method === 'post') {
+        markSent();
+        return reply;
+      }
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      const registration = registerIndividual('c1');
+      const result = expect(registration).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+      await sent;
+      userId = 'second';
+      await login('second@example.test', 'password');
+      sendReply({ status: 201, data: { id: 'r-1', status: 'confirmed' } });
+      await result;
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/eventos/competencias/c1/inscripciones',
+        '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 });

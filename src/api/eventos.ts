@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, requestForCurrentSession } from './client';
 import { safeCheckoutUrl } from '../lib/davipayCheckout';
 
 /**
@@ -368,14 +368,14 @@ function competitionPath(
 }
 
 export function fetchSports(establishmentId: string): Promise<Sport[]> {
-  return request<Sport[]>(`${tenant(establishmentId)}/deportes`);
+  return requestForCurrentSession<Sport[]>(`${tenant(establishmentId)}/deportes`);
 }
 
 export function fetchCompetitions(
   establishmentId: string,
   query: { status?: CompetitionStatus; sportCode?: string } = {},
 ): Promise<Competition[]> {
-  return request<Competition[]>(`${tenant(establishmentId)}/competencias`, {
+  return requestForCurrentSession<Competition[]>(`${tenant(establishmentId)}/competencias`, {
     params: query,
   });
 }
@@ -384,14 +384,14 @@ export function fetchCompetition(
   establishmentId: string,
   competitionId: string,
 ): Promise<CompetitionSummary> {
-  return request<CompetitionSummary>(competitionPath(establishmentId, competitionId));
+  return requestForCurrentSession<CompetitionSummary>(competitionPath(establishmentId, competitionId));
 }
 
 export function createCompetition(
   establishmentId: string,
   input: CompetitionInput,
 ): Promise<Competition> {
-  return request<Competition>(`${tenant(establishmentId)}/competencias`, {
+  return requestForCurrentSession<Competition>(`${tenant(establishmentId)}/competencias`, {
     method: 'POST',
     data: input,
   });
@@ -402,7 +402,7 @@ export function updateCompetition(
   competitionId: string,
   patch: CompetitionPatch,
 ): Promise<Competition> {
-  return request<Competition>(competitionPath(establishmentId, competitionId), {
+  return requestForCurrentSession<Competition>(competitionPath(establishmentId, competitionId), {
     method: 'PATCH',
     data: patch,
   });
@@ -413,7 +413,7 @@ export function fetchRegistrations(
   competitionId: string,
   query: { status?: RegistrationStatus; limit?: number } = {},
 ): Promise<RegistrationWithCompetitor[]> {
-  return request<RegistrationWithCompetitor[]>(
+  return requestForCurrentSession<RegistrationWithCompetitor[]>(
     competitionPath(establishmentId, competitionId, '/inscripciones'),
     { params: query },
   );
@@ -425,7 +425,7 @@ export function updateRegistrationStatus(
   registrationId: string,
   status: RegistrationStatus,
 ): Promise<Registration> {
-  return request<Registration>(
+  return requestForCurrentSession<Registration>(
     competitionPath(
       establishmentId,
       competitionId,
@@ -441,7 +441,7 @@ export function payRegistration(
   registrationId: string,
   method: ManualPaymentMethod,
 ): Promise<RegistrationPaymentResult> {
-  return request<RegistrationPaymentResult>(
+  return requestForCurrentSession<RegistrationPaymentResult>(
     competitionPath(
       establishmentId,
       competitionId,
@@ -456,7 +456,7 @@ export function fetchMatches(
   competitionId: string,
   query: { groupId?: string; status?: MatchStatus } = {},
 ): Promise<Match[]> {
-  return request<Match[]>(competitionPath(establishmentId, competitionId, '/partidos'), {
+  return requestForCurrentSession<Match[]>(competitionPath(establishmentId, competitionId, '/partidos'), {
     params: query,
   });
 }
@@ -466,7 +466,7 @@ export function createMatch(
   competitionId: string,
   input: CreateMatchInput,
 ): Promise<Match> {
-  return request<Match>(competitionPath(establishmentId, competitionId, '/partidos'), {
+  return requestForCurrentSession<Match>(competitionPath(establishmentId, competitionId, '/partidos'), {
     method: 'POST',
     data: input,
   });
@@ -478,7 +478,7 @@ export function registerMatchResult(
   matchId: string,
   input: RegisterResultInput,
 ): Promise<Match> {
-  return request<Match>(
+  return requestForCurrentSession<Match>(
     competitionPath(
       establishmentId,
       competitionId,
@@ -492,7 +492,7 @@ export function fetchStandings(
   establishmentId: string,
   competitionId: string,
 ): Promise<Standings> {
-  return request<Standings>(competitionPath(establishmentId, competitionId, '/tabla'));
+  return requestForCurrentSession<Standings>(competitionPath(establishmentId, competitionId, '/tabla'));
 }
 
 /**
@@ -508,7 +508,7 @@ export function fetchCalendar(
   competitionId: string,
   query: ListCalendarQuery = {},
 ): Promise<ScheduleBlock[]> {
-  return request<ScheduleBlock[]>(
+  return requestForCurrentSession<ScheduleBlock[]>(
     competitionPath(establishmentId, competitionId, '/calendario'),
     { params: query },
   );
@@ -520,7 +520,7 @@ export function createScheduleBlock(
   matchId: string,
   input: ScheduleBlockInput,
 ): Promise<ScheduleBlock> {
-  return request<ScheduleBlock>(
+  return requestForCurrentSession<ScheduleBlock>(
     competitionPath(
       establishmentId,
       competitionId,
@@ -536,7 +536,7 @@ export function updateScheduleBlock(
   blockId: string,
   patch: SchedulePatch,
 ): Promise<ScheduleBlock> {
-  return request<ScheduleBlock>(
+  return requestForCurrentSession<ScheduleBlock>(
     competitionPath(establishmentId, competitionId, `/calendario/${encodeURIComponent(blockId)}`),
     { method: 'PATCH', data: patch },
   );
@@ -547,7 +547,7 @@ export function deleteScheduleBlock(
   competitionId: string,
   blockId: string,
 ): Promise<void> {
-  return request<void>(
+  return requestForCurrentSession<void>(
     competitionPath(establishmentId, competitionId, `/calendario/${encodeURIComponent(blockId)}`),
     { method: 'DELETE' },
   );
@@ -575,17 +575,17 @@ export function fetchPlayerCompetitions(
   establishmentId: string,
   sportCode?: string,
 ): Promise<Competition[]> {
-  return request<Competition[]>('/eventos/competencias', {
+  return requestForCurrentSession<Competition[]>('/eventos/competencias', {
     params: { establishmentId, ...(sportCode ? { sportCode } : {}) },
   });
 }
 
 export function fetchPlayerCompetition(competitionId: string): Promise<Competition> {
-  return request<Competition>(`/eventos/competencias/${encodeURIComponent(competitionId)}`);
+  return requestForCurrentSession<Competition>(`/eventos/competencias/${encodeURIComponent(competitionId)}`);
 }
 
 export function fetchPlayerTeams(competitionId: string): Promise<Team[]> {
-  return request<Team[]>(
+  return requestForCurrentSession<Team[]>(
     `/eventos/competencias/${encodeURIComponent(competitionId)}/equipos`,
   );
 }
@@ -594,14 +594,14 @@ export function createTeam(
   competitionId: string,
   input: { name: string; visibility?: TeamVisibility },
 ): Promise<TeamRegistration> {
-  return request<TeamRegistration>(
+  return requestForCurrentSession<TeamRegistration>(
     `/eventos/competencias/${encodeURIComponent(competitionId)}/equipos`,
     { method: 'POST', data: input },
   );
 }
 
 export function joinTeam(teamId: string): Promise<JoinTeamResult> {
-  return request<JoinTeamResult>(`/eventos/equipos/${encodeURIComponent(teamId)}/ingreso`, {
+  return requestForCurrentSession<JoinTeamResult>(`/eventos/equipos/${encodeURIComponent(teamId)}/ingreso`, {
     method: 'POST',
   });
 }
@@ -610,7 +610,7 @@ export function fetchTeamJoinRequests(
   teamId: string,
   status: JoinRequestStatus = 'pending',
 ): Promise<JoinRequest[]> {
-  return request<JoinRequest[]>(
+  return requestForCurrentSession<JoinRequest[]>(
     `/eventos/equipos/${encodeURIComponent(teamId)}/solicitudes`,
     { params: { status } },
   );
@@ -621,14 +621,14 @@ export function resolveTeamJoinRequest(
   requestId: string,
   status: Exclude<JoinRequestStatus, 'pending'>,
 ): Promise<JoinRequest> {
-  return request<JoinRequest>(
+  return requestForCurrentSession<JoinRequest>(
     `/eventos/equipos/${encodeURIComponent(teamId)}/solicitudes/${encodeURIComponent(requestId)}`,
     { method: 'PATCH', data: { status } },
   );
 }
 
 export function registerIndividual(competitionId: string): Promise<Registration> {
-  return request<Registration>(
+  return requestForCurrentSession<Registration>(
     `/eventos/competencias/${encodeURIComponent(competitionId)}/inscripciones`,
     { method: 'POST', data: {} },
   );
@@ -638,7 +638,7 @@ export async function startRegistrationCardPayment(
   registrationId: string,
 ): Promise<CardPaymentResult> {
   return normalizeCardPaymentResult(
-    await request<unknown>(
+    await requestForCurrentSession<unknown>(
       `/eventos/inscripciones/${encodeURIComponent(registrationId)}/pago-davipay`,
       { method: 'POST' },
     ),
@@ -703,5 +703,5 @@ export function normalizeCardPaymentResult(data: unknown): CardPaymentResult {
 }
 
 export function fetchMyRegistrations(): Promise<MyRegistration[]> {
-  return request<MyRegistration[]>('/me/eventos/inscripciones');
+  return requestForCurrentSession<MyRegistration[]>('/me/eventos/inscripciones');
 }
