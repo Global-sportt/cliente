@@ -27,6 +27,9 @@ const FIXTURE_SCOPES: Record<string, PermissionScope> = {
   'booking:cancel': 'establishment',
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
+  'payment:read': 'establishment',
+  'credit:read': 'establishment',
+  'credit:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
 };
