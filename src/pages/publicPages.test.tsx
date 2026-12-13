@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import type { Booking } from '../api/venue';
@@ -61,6 +61,11 @@ const booking: Booking = {
   updatedAt: '2026-12-01T12:00:00.000Z',
 };
 
+function LoginProbe() {
+  const from = (useLocation().state as { from?: string } | null)?.from;
+  return <p>login desde {from}</p>;
+}
+
 function renderPublic(element: ReactElement, path = `/reservas/${bookingId}`) {
   render(
     <MemoryRouter initialEntries={[path]}>
@@ -68,6 +73,9 @@ function renderPublic(element: ReactElement, path = `/reservas/${bookingId}`) {
         <ToastProvider>
           <Routes>
             <Route path="/" element={<p>inicio</p>} />
+            <Route path="/login" element={<LoginProbe />} />
+            <Route path="/cuenta" element={<p>mi cuenta</p>} />
+            <Route path="/panel/:establishmentId/espacios" element={<p>panel destino</p>} />
             <Route path="/reservas/:bookingId" element={element} />
             <Route path="/pagar/reserva/:bookingId" element={<p>pago público</p>} />
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
@@ -96,6 +104,7 @@ describe('NotFoundPage', () => {
 
 describe('AuthCallbackPage', () => {
   beforeEach(() => {
+    vi.stubEnv('VITE_ROUTES_UNPROTECTED', '0');
     auth.status = 'anonymous';
   });
 
@@ -133,6 +142,34 @@ describe('AuthCallbackPage', () => {
     expect(
       screen.getByRole('heading', { name: 'No encontramos una sesión activa' }),
     ).toBeTruthy();
+  });
+
+  it('conserva el destino al reintentar un OAuth cancelado', () => {
+    renderPublic(
+      <AuthCallbackPage />,
+      '/auth/callback?oauth=error&reason=access_denied&from=%2Fcuenta',
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'Volver a intentar' }));
+
+    expect(screen.getByText('login desde /cuenta')).toBeTruthy();
+  });
+
+  it('vuelve a la ruta de origen tras autenticarse con Google', async () => {
+    auth.status = 'authenticated';
+    renderPublic(<AuthCallbackPage />, '/auth/callback?oauth=success&from=%2Fcuenta');
+
+    expect(await screen.findByText('mi cuenta')).toBeTruthy();
+  });
+
+  it('vuelve al panel de origen tras autenticarse con Google', async () => {
+    auth.status = 'authenticated';
+    renderPublic(
+      <AuthCallbackPage />,
+      '/auth/callback?oauth=success&from=%2Fpanel%2Fest-1%2Fespacios',
+    );
+
+    expect(await screen.findByText('panel destino')).toBeTruthy();
   });
 });
 

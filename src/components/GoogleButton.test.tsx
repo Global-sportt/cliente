@@ -55,6 +55,16 @@ describe('GoogleButton y ProviderDivider', () => {
     expect(api.startGoogleOAuth).toHaveBeenCalledTimes(1);
   });
 
+  it('conserva la ruta de origen al arrancar el OAuth', async () => {
+    api.getAuthProviders.mockResolvedValue({ google: true });
+
+    render(<GoogleButton returnTo="/panel/reservas" />, { wrapper });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Continuar con Google' }));
+
+    expect(api.startGoogleOAuth).toHaveBeenCalledWith('/panel/reservas');
+  });
+
   it('no pinta el divisor si Google no está configurado', async () => {
     api.getAuthProviders.mockResolvedValue({ google: false });
 

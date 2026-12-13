@@ -16,11 +16,18 @@ const REASON_MESSAGES: Record<string, string> = {
   oauth_not_configured: 'El inicio de sesión con Google no está configurado.',
 };
 
+function safeInternalPath(value: string | null): string | undefined {
+  return value && value.startsWith('/') && !value.startsWith('//')
+    ? value
+    : undefined;
+}
+
 export function AuthCallbackPage() {
   const { status } = useAuth();
   const [searchParams] = useSearchParams();
   const oauth = searchParams.get('oauth');
   const reason = searchParams.get('reason');
+  const from = safeInternalPath(searchParams.get('from'));
 
   if (oauth === 'error') {
     return (
@@ -34,7 +41,11 @@ export function AuthCallbackPage() {
           </p>
         </div>
         <div className="stack">
-          <Link className="button button-primary" to="/login">
+          <Link
+            className="button button-primary"
+            to="/login"
+            state={from ? { from } : undefined}
+          >
             Volver a intentar
           </Link>
         </div>
@@ -49,7 +60,7 @@ export function AuthCallbackPage() {
   }
 
   if (status === 'authenticated') {
-    return <PostAuthRedirect />;
+    return <PostAuthRedirect from={from} />;
   }
 
   return (
