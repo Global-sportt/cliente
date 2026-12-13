@@ -29,7 +29,9 @@ export const bookingTransferKeys = {
 export function fetchBookingTransferInstructions(
   bookingId: string,
 ): Promise<TransferInstructions> {
-  if (paymentFlowMockEnabled()) {
+  // La llave demo solo puede existir en desarrollo: se inlinea el guard para
+  // que el bundle de producción no arrastre la constante `DEMO-LLAVE-0001`.
+  if (import.meta.env.DEV && paymentFlowMockEnabled()) {
     const mock = mockGetBooking(bookingId);
     if (mock) {
       return Promise.resolve({

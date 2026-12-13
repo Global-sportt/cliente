@@ -41,7 +41,7 @@ export function PublicBookingPaymentPage() {
   const venueQuery = useQuery({
     queryKey: ['establishment', establishmentId ?? 'none'],
     queryFn: () => fetchEstablishment(establishmentId!),
-    enabled: Boolean(establishmentId) && !paymentFlowMockEnabled(),
+    enabled: Boolean(establishmentId) && !(import.meta.env.DEV && paymentFlowMockEnabled()),
     retry: shouldRetry,
   });
 
@@ -83,7 +83,7 @@ export function PublicBookingPaymentPage() {
         <p className="dash-form-error">{apiMessage(bookingQuery.error)}</p>
         <p className="dash-empty">
           No encontramos esa reserva. Verifica el enlace o contacta la sede.
-          {paymentFlowMockEnabled() && (
+          {import.meta.env.DEV && paymentFlowMockEnabled() && (
             <p className="public-payment-dev-hint">
               Prueba fija (sin login):{' '}
               <Link to={`/pagar/reserva/${MOCK_DEMO_BOOKING_ID}`}>

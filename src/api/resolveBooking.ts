@@ -17,7 +17,7 @@ export const resolveEstablishmentBooking = async (
   establishmentId: string,
   bookingId: string,
 ): Promise<Booking> => {
-  if (paymentFlowMockEnabled()) {
+  if (import.meta.env.DEV && paymentFlowMockEnabled()) {
     const mock = mockGetBooking(bookingId);
     if (mock) return mock;
   }
@@ -36,7 +36,7 @@ export const resolveEstablishmentBooking = async (
 export const resolvePublicBookingForPayment = async (
   bookingId: string,
 ): Promise<Booking> => {
-  if (paymentFlowMockEnabled()) {
+  if (import.meta.env.DEV && paymentFlowMockEnabled()) {
     const mock = mockGetBooking(bookingId);
     if (mock) return mock;
     if (bookingId === MOCK_DEMO_BOOKING_ID) {
@@ -50,7 +50,7 @@ export const resolveBookingForPayment = async (
   bookingId: string,
   establishmentId?: string | null,
 ): Promise<Booking> => {
-  if (paymentFlowMockEnabled()) {
+  if (import.meta.env.DEV && paymentFlowMockEnabled()) {
     const mock = mockGetBooking(bookingId);
     if (mock) return mock;
   }
