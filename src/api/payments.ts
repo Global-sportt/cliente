@@ -31,12 +31,6 @@ export interface PaymentLedgerEntry {
   totalMinor: string;
   currency: string;
   cancelledAt: string | null;
-  /**
-   * Descuento aplicado a la reserva, si la API lo expone. `develop` todavía no
-   * guarda descuentos, así que el campo es opcional: sin él, el valor original
-   * coincide con el final y el descuento se muestra como «—».
-   */
-  discountMinor?: string | null;
 }
 
 export interface PaymentsPeriodQuery {
@@ -225,94 +219,6 @@ export function sumCancelledMinor(movements: PaymentLedgerEntry[]): bigint {
     }
   }, 0n);
 }
-
-/** Descuento de la fila; 0 mientras la API no lo exponga. */
-export function movementDiscountMinor(row: PaymentLedgerEntry): bigint {
-  try {
-    return BigInt(row.discountMinor ?? '0');
-  } catch {
-    return 0n;
-  }
-}
-
-/**
- * Valor original de la reserva = valor final + descuento. Sin descuento en la
- * API, el original coincide con el final; nunca se inventa un descuento.
- */
-export function movementOriginalMinor(row: PaymentLedgerEntry): bigint {
-  try {
-    return BigInt(row.totalMinor) + movementDiscountMinor(row);
-  } catch {
-    return 0n;
-  }
-}
-
-export interface LoyalCustomerSummary {
-  playerId: string;
-  displayName: string | null;
-  /** Reservas no canceladas del cliente en el periodo consultado. */
-  bookingsCount: number;
-  /** Suma del valor final no cancelado, en unidades menores. */
-  totalMinor: bigint;
-  lastStartsAt: string;
-}
-
-/**
- * «Clientes fieles» calculado con el ledger real: agrupa los movimientos del
- * periodo por jugador, descarta las canceladas y acumula el valor final. El
- * orden es por cantidad y luego por valor, ambos descendentes, con el id como
- * desempate estable.
- */
-export function buildLoyalCustomers(
-  movements: readonly PaymentLedgerEntry[],
-  limit = 10,
-): LoyalCustomerSummary[] {
-  const byPlayer = new Map<string, LoyalCustomerSummary>();
-
-  for (const row of movements) {
-    if (row.status === 'cancelled') continue;
-    let amount = 0n;
-    try {
-      amount = BigInt(row.totalMinor);
-    } catch {
-      amount = 0n;
-    }
-
-    const current = byPlayer.get(row.jugador.id);
-    if (!current) {
-      byPlayer.set(row.jugador.id, {
-        playerId: row.jugador.id,
-        displayName: row.jugador.displayName?.trim() || null,
-        bookingsCount: 1,
-        totalMinor: amount,
-        lastStartsAt: row.startsAt,
-      });
-      continue;
-    }
-
-    current.bookingsCount += 1;
-    current.totalMinor += amount;
-    if (new Date(row.startsAt).getTime() > new Date(current.lastStartsAt).getTime()) {
-      current.lastStartsAt = row.startsAt;
-      if (!current.displayName && row.jugador.displayName?.trim()) {
-        current.displayName = row.jugador.displayName.trim();
-      }
-    }
-  }
-
-  return [...byPlayer.values()]
-    .sort((left, right) => {
-      if (right.bookingsCount !== left.bookingsCount) {
-        return right.bookingsCount - left.bookingsCount;
-      }
-      if (right.totalMinor !== left.totalMinor) {
-        return right.totalMinor > left.totalMinor ? 1 : -1;
-      }
-      return left.playerId.localeCompare(right.playerId);
-    })
-    .slice(0, limit);
-}
-
 
 export interface RecaudoViewModel {
   periodFrom: string;

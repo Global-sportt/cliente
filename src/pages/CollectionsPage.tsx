@@ -6,14 +6,13 @@ import type { BookingStatus, PaymentMethod } from '../api/bookings';
 import {
   establishmentKeys,
   fetchAdminEstablishments,
+  fetchEstablishment,
 } from '../api/establishments';
 import {
-  buildLoyalCustomers,
-  fetchAllRecaudoMovements,
-  movementDiscountMinor,
-  movementOriginalMinor,
-  type PaymentLedgerEntry,
-} from '../api/payments';
+  fetchMonthlyReport,
+  monthlyReportKeys,
+  type MonthlyReportBooking,
+} from '../api/monthlyReport';
 import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
 import { AppHeader } from '../components/AppHeader';
@@ -27,19 +26,16 @@ import {
   UsersGlyph,
 } from '../components/dashboard/content/ContentIcons';
 import { useMasterAccess } from '../dashboard/useMasterAccess';
-import { PAYMENT_METHOD_LABEL, STATUS_LABEL } from '../dashboard/bookingView';
+import { downloadRecaudoXlsx } from '../dashboard/exportMovements';
 import {
-  downloadRecaudoXlsx,
-  recaudoSummaryFromLedger,
-  type MovementRow,
-} from '../dashboard/exportMovements';
-import {
-  currentMonth,
-  dateInTimeZone,
-  formatMonthTitle,
-  monthEnd,
-} from '../dashboard/venueTime';
-import { useEstablishmentRecaudo } from './useEstablishmentRecaudo';
+  customerLabel,
+  filterReportBookings,
+  loyalCustomers,
+  minorValue,
+  recaudoSummaryFromReport,
+  reportMovementRows,
+} from '../dashboard/recaudoReport';
+import { currentMonth, dateInTimeZone, formatMonthTitle } from '../dashboard/venueTime';
 
 const PAGE_SIZE = 12;
 
@@ -76,12 +72,7 @@ const STATUS_BADGES: Record<BookingStatus, string> = {
 };
 
 function formatMoney(minor: bigint | string, currency: string): string {
-  let amount = 0;
-  try {
-    amount = Number(typeof minor === 'bigint' ? minor : BigInt(minor)) / 100;
-  } catch {
-    amount = 0;
-  }
+  const amount = Number(typeof minor === 'bigint' ? minor : minorValue(minor)) / 100;
   try {
     return new Intl.NumberFormat('es-CO', {
       style: 'currency',
@@ -93,44 +84,35 @@ function formatMoney(minor: bigint | string, currency: string): string {
   }
 }
 
-function formatDay(instant: string, timeZone: string): string {
+/**
+ * La API entrega el día y la hora ya localizados a la zona de la sede (`date`,
+ * `startTime`, `endTime`), así que aquí solo se les da formato.
+ */
+function formatDayLabel(date: string): string {
   try {
     return new Intl.DateTimeFormat('es-CO', {
       weekday: 'short',
       day: 'numeric',
       month: 'short',
-      timeZone,
-    }).format(new Date(instant));
+      timeZone: 'UTC',
+    }).format(new Date(`${date}T12:00:00.000Z`));
   } catch {
-    return instant.slice(0, 10);
+    return date;
   }
 }
 
-function formatLongDay(instant: string, timeZone: string): string {
+function formatLongDayLabel(date: string): string {
   try {
     const label = new Intl.DateTimeFormat('es-CO', {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
       year: 'numeric',
-      timeZone,
-    }).format(new Date(instant));
+      timeZone: 'UTC',
+    }).format(new Date(`${date}T12:00:00.000Z`));
     return label.charAt(0).toUpperCase() + label.slice(1);
   } catch {
-    return instant.slice(0, 10);
-  }
-}
-
-function formatTime(instant: string, timeZone: string): string {
-  try {
-    return new Intl.DateTimeFormat('es-CO', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      timeZone,
-    }).format(new Date(instant));
-  } catch {
-    return instant.slice(11, 16);
+    return date;
   }
 }
 
@@ -145,52 +127,16 @@ function slugify(value: string): string {
   );
 }
 
-function ledgerMovementRows(
-  movements: readonly PaymentLedgerEntry[],
-  timeZone: string,
-): MovementRow[] {
-  const dateFormat = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  const timeFormat = new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-
-  return movements.map((movement) => {
-    const startsAt = new Date(movement.startsAt);
-    const endsAt = new Date(movement.endsAt);
-    const time = timeFormat.format(startsAt);
-    const endTime = timeFormat.format(endsAt);
-    return {
-      date: dateFormat.format(startsAt),
-      time,
-      endTime,
-      schedule: `${time} – ${endTime}`,
-      court: movement.espacio.name,
-      client:
-        movement.jugador.displayName?.trim() || 'Cliente del establecimiento',
-      status: STATUS_LABEL[movement.status],
-      payment: PAYMENT_METHOD_LABEL[movement.paymentMethod],
-      statusCode: movement.status,
-      paymentMethod: movement.paymentMethod,
-      amount: Number(movement.totalMinor) / 100,
-      currency: movement.currency,
-      code: movement.publicCode,
-    };
-  });
-}
-
 interface VenueOption {
   id: string;
   name: string;
 }
 
+/**
+ * Sedes del selector: las membresías activas del dueño y, para el Maestro, el
+ * listado de plataforma (`GET /admin/establishments`), porque no tiene
+ * membresía en cada sede.
+ */
 function useVenueOptions(): {
   options: VenueOption[];
   master: boolean;
@@ -230,16 +176,41 @@ export function CollectionsPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const venues = useVenueOptions();
-  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const [month, setMonth] = useState('');
   const [page, setPage] = useState(1);
-  const [cursorsByPage, setCursorsByPage] = useState<(string | null)[]>([null]);
-  const [exporting, setExporting] = useState<'page' | 'range' | null>(null);
+  const [exporting, setExporting] = useState<'page' | 'month' | null>(null);
   const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<BookingStatus | 'all'>('all');
-  const [detail, setDetail] = useState<PaymentLedgerEntry | null>(null);
+  const [detail, setDetail] = useState<MonthlyReportBooking | null>(null);
 
-  const listFilters = useMemo(
+  const detailQuery = useQuery({
+    queryKey: establishmentKeys.detail(establishmentId),
+    queryFn: () => fetchEstablishment(establishmentId),
+    enabled: Boolean(establishmentId),
+    retry: shouldRetry,
+  });
+
+  const timeZone = detailQuery.data?.timezone ?? 'America/Bogota';
+  // Un mes futuro no es elegible: el selector nunca pasa del mes local actual.
+  const currentMonthKey = currentMonth(dateInTimeZone(timeZone));
+  const selectedMonth = month || currentMonthKey;
+
+  /**
+   * El resumen y la lista del mes los calcula el servidor
+   * (`GET /establishments/:id/reports/monthly`): mismas cifras que la API,
+   * descuentos incluidos. El portal no rearma totales desde el recaudo.
+   */
+  const reportQuery = useQuery({
+    queryKey: monthlyReportKeys.monthly(establishmentId, selectedMonth),
+    queryFn: () => fetchMonthlyReport(establishmentId, selectedMonth),
+    enabled: Boolean(establishmentId),
+    retry: shouldRetry,
+  });
+
+  const report = reportQuery.data;
+  const currency = report?.period.currency ?? detailQuery.data?.currency ?? 'COP';
+
+  const filters = useMemo(
     () => ({
       paymentMethod: paymentFilter === 'all' ? undefined : paymentFilter,
       status: statusFilter === 'all' ? undefined : statusFilter,
@@ -247,127 +218,60 @@ export function CollectionsPage() {
     [paymentFilter, statusFilter],
   );
 
-  const activeCursor = cursorsByPage[page - 1] ?? undefined;
-  const recaudo = useEstablishmentRecaudo(establishmentId, range, listFilters, {
-    limit: PAGE_SIZE,
-    cursor: activeCursor,
-  });
-  const {
-    view,
-    from,
-    to,
-    periodQuery,
-    rangeInvalid,
-    establishmentQuery,
-    recaudoQuery,
-    isInitialPending,
-    isRecaudoLoading,
-    isRecaudoFetching,
-    isRecaudoPlaceholder,
-  } = recaudo;
-
-  const timeZone = establishmentQuery.data?.timezone ?? 'America/Bogota';
-  const today = dateInTimeZone(timeZone);
-  const currentMonthKey = currentMonth(today);
-  const monthValue = month || (range ? '' : currentMonthKey);
-
-  // Clientes fieles: se calcula con todos los movimientos del rango, no con la
-  // página visible. Solo cuentan las reservas no canceladas y su valor final.
-  const loyalQuery = useQuery({
-    queryKey: ['payments', 'recaudo-all', establishmentId, from, to],
-    queryFn: () => fetchAllRecaudoMovements(establishmentId, { from, to }),
-    enabled: Boolean(establishmentId) && !rangeInvalid,
-    retry: shouldRetry,
-  });
-  const loyalCustomers = useMemo(
-    () => buildLoyalCustomers(loyalQuery.data ?? [], 10),
-    [loyalQuery.data],
+  const filtered = useMemo(
+    () => filterReportBookings(report?.bookings ?? [], filters),
+    [report?.bookings, filters],
   );
 
-  const totalsPending = isRecaudoLoading;
-  const tableRows = totalsPending ? [] : view.movements;
-  const hasMore = recaudoQuery.data?.hasMore ?? false;
-  const rangeStart = tableRows.length ? (page - 1) * PAGE_SIZE + 1 : 0;
-  const rangeEnd = (page - 1) * PAGE_SIZE + tableRows.length;
+  const loyal = useMemo(
+    () => loyalCustomers(report?.bookings ?? [], 10),
+    [report?.bookings],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedMonth, establishmentId, paymentFilter, statusFilter]);
+
+  const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const hasMore = page * PAGE_SIZE < filtered.length;
+  const rangeStart = pageRows.length ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const rangeEnd = (page - 1) * PAGE_SIZE + pageRows.length;
 
   const venueOptions = useMemo(() => {
     const options = [...venues.options];
-    const current = establishmentQuery.data;
+    const current = detailQuery.data;
     if (current && !options.some((option) => option.id === current.id)) {
       options.unshift({ id: current.id, name: current.name });
     }
     return options;
-  }, [establishmentQuery.data, venues.options]);
+  }, [detailQuery.data, venues.options]);
 
-  useEffect(() => {
-    setPage(1);
-    setCursorsByPage([null]);
-  }, [from, to, establishmentId, paymentFilter, statusFilter]);
-
-  useEffect(() => {
-    const next = recaudoQuery.data?.nextCursor ?? null;
-    if (!recaudoQuery.data?.hasMore || !next) return;
-    setCursorsByPage((current) => {
-      if (current[page] === next) return current;
-      const copy = [...current];
-      copy[page] = next;
-      return copy;
-    });
-  }, [recaudoQuery.data, page]);
-
-  function applyMonth(nextMonth: string) {
-    if (!nextMonth) {
-      setMonth('');
-      setRange(null);
-      return;
-    }
-    const capped = nextMonth > currentMonthKey ? currentMonthKey : nextMonth;
-    setMonth(capped);
-    setRange({
-      from: `${capped}-01`,
-      to: capped === currentMonthKey ? today : monthEnd(capped),
-    });
-  }
-
-  function setManualRange(next: { from: string; to: string }) {
-    setMonth('');
-    setRange(next);
-  }
-
-  async function exportExcel(mode: 'page' | 'range') {
-    if (totalsPending || isRecaudoPlaceholder) return;
+  async function exportExcel(mode: 'page' | 'month') {
+    if (!report) return;
     setExporting(mode);
     try {
-      // El rango completo ya lo trae «Clientes fieles»; se reutiliza para no
-      // duplicar la descarga de todas las páginas del periodo.
-      const movements =
-        mode === 'page'
-          ? tableRows
-          : loyalQuery.data && !loyalQuery.isFetching
-            ? loyalQuery.data
-            : await fetchAllRecaudoMovements(establishmentId, periodQuery);
-      if (!movements.length) {
+      const bookings = mode === 'page' ? pageRows : filtered;
+      if (!bookings.length) {
         toast.error({
           title: 'Sin movimientos',
           message: 'No hay reservas que exportar con los filtros actuales.',
         });
         return;
       }
-      const rows = ledgerMovementRows(movements, view.timezone);
-      const summary = recaudoSummaryFromLedger(movements);
-      const nombre = establishmentQuery.data?.name ?? 'sede';
+      const rows = reportMovementRows(bookings);
+      const nombre = detailQuery.data?.name ?? 'sede';
       const suffix = mode === 'page' ? `pagina-${page}` : 'completo';
       await downloadRecaudoXlsx(
         rows,
-        summary,
-        `recaudo-${slugify(nombre)}-${view.periodFrom}-${view.periodTo}-${suffix}.xlsx`,
+        recaudoSummaryFromReport(report.summary),
+        `recaudo-${slugify(nombre)}-${report.period.from}-${report.period.to}-${suffix}.xlsx`,
       );
       toast.success({
         title: 'Excel listo',
         message:
           mode === 'page'
             ? `Se exportaron ${rows.length} reservas de esta página.`
-            : `Se exportaron ${rows.length} reservas del periodo filtrado.`,
+            : `Se exportaron ${rows.length} reservas del mes filtrado.`,
       });
     } catch (error) {
       toast.error({
@@ -379,21 +283,25 @@ export function CollectionsPage() {
     }
   }
 
-  if (isInitialPending) {
+  if (detailQuery.isPending || reportQuery.isPending) {
     return <FullPageLoader label="Cargando el recaudo…" />;
   }
 
-  if (recaudo.error) {
+  const error = detailQuery.error ?? reportQuery.error;
+  if (error) {
     return (
       <div className="app-shell">
         <AppHeader />
         <main className="app-main">
-          <Alert error={recaudo.error} />
+          <Alert error={error} />
           <div className="inline-actions">
             <button
               className="button button-ghost button-compact"
               type="button"
-              onClick={() => void recaudo.refetch()}
+              onClick={() => {
+                void detailQuery.refetch();
+                void reportQuery.refetch();
+              }}
             >
               Reintentar
             </button>
@@ -403,12 +311,9 @@ export function CollectionsPage() {
     );
   }
 
-  const totals = view.totalsByPaymentMethod;
-  const currency = view.currency;
-  const periodTitle =
-    monthValue && monthValue === from.slice(0, 7)
-      ? formatMonthTitle(`${monthValue}-01`)
-      : `${view.periodFrom} a ${view.periodTo}`;
+  const summary = recaudoSummaryFromReport(report!.summary);
+  const periodTitle = formatMonthTitle(`${report!.month}-01`);
+  const isUpdating = reportQuery.isFetching && !reportQuery.isPending;
 
   return (
     <div className="app-shell">
@@ -421,34 +326,30 @@ export function CollectionsPage() {
               <h2>Recaudo</h2>
               <p>
                 Resumen mensual y movimientos de{' '}
-                {establishmentQuery.data?.name ?? 'la sede'}. Los valores
-                cancelados no suman.
+                {detailQuery.data?.name ?? 'la sede'}. Los valores cancelados no
+                suman.
               </p>
             </div>
             <div className="recaudo-head-meta">
-              <span className="pill pill-muted">
-                {formatMonthTitle(`${from.slice(0, 7)}-01`)}
-              </span>
+              <span className="pill pill-muted">{periodTitle}</span>
               <span className="recaudo-head-period">
-                {view.periodFrom} a {view.periodTo}
+                {report!.period.from} a {report!.period.to}
               </span>
-              <span className="recaudo-head-count">
-                {totalsPending ? '…' : `${view.collectedCount} reservas`}
-              </span>
+              <span className="recaudo-head-count">{summary.revenueCount} reservas</span>
             </div>
           </header>
 
-          <section className="dash-card report-filters" aria-labelledby="filters-title">
+          <section
+            className="dash-card report-filters"
+            aria-labelledby="filters-title"
+          >
             <div className="dash-card-head">
               <h2 id="filters-title">Filtros</h2>
-              {range && (
+              {selectedMonth !== currentMonthKey && (
                 <button
                   className="button button-ghost button-compact"
                   type="button"
-                  onClick={() => {
-                    setMonth('');
-                    setRange(null);
-                  }}
+                  onClick={() => setMonth('')}
                 >
                   Mes actual
                 </button>
@@ -476,27 +377,15 @@ export function CollectionsPage() {
                 <span>Mes</span>
                 <input
                   type="month"
-                  value={monthValue}
+                  value={selectedMonth}
                   max={currentMonthKey}
-                  onChange={(event) => applyMonth(event.target.value)}
-                />
-              </label>
-              <label className="filter-field">
-                <span>Desde</span>
-                <input
-                  type="date"
-                  value={from}
-                  max={to}
-                  onChange={(event) => setManualRange({ from: event.target.value, to })}
-                />
-              </label>
-              <label className="filter-field">
-                <span>Hasta</span>
-                <input
-                  type="date"
-                  value={to}
-                  min={from}
-                  onChange={(event) => setManualRange({ from, to: event.target.value })}
+                  onChange={(event) =>
+                    setMonth(
+                      event.target.value > currentMonthKey
+                        ? currentMonthKey
+                        : event.target.value,
+                    )
+                  }
                 />
               </label>
               <label className="filter-field">
@@ -532,11 +421,6 @@ export function CollectionsPage() {
                 </select>
               </label>
             </div>
-            {rangeInvalid && (
-              <p className="filter-warning">
-                La fecha inicial no puede ser posterior a la final.
-              </p>
-            )}
           </section>
 
           <section className="dash-card" aria-labelledby="summary-title">
@@ -547,84 +431,75 @@ export function CollectionsPage() {
             <div
               className="report-summary"
               aria-label="Totales por tipo de pago"
-              aria-busy={totalsPending || isRecaudoFetching || undefined}
+              aria-busy={isUpdating || undefined}
             >
               <article className="report-card report-card-total">
                 <p className="eyebrow">Total recaudado</p>
                 <strong>
-                  {totalsPending ? '—' : formatMoney(view.collectedMinor, currency)}
+                  {formatMoney(report!.summary.nonCancelled.amountMinor, currency)}
                 </strong>
-                <span>
-                  {totalsPending
-                    ? 'Calculando…'
-                    : `${view.collectedCount} reservas que suman`}
-                </span>
+                <span>{summary.revenueCount} reservas que suman</span>
               </article>
               <article className="report-card">
                 <p className="eyebrow">Efectivo</p>
                 <strong>
-                  {totalsPending ? '—' : formatMoney(totals.cash.totalMinor, currency)}
+                  {formatMoney(
+                    report!.summary.nonCancelled.byPaymentMethod.cash.amountMinor,
+                    currency,
+                  )}
                 </strong>
-                <span>{totalsPending ? '—' : `${totals.cash.count} reservas`}</span>
+                <span>{summary.cashCount} reservas</span>
               </article>
               <article className="report-card">
                 <p className="eyebrow">Transferencia</p>
                 <strong>
-                  {totalsPending
-                    ? '—'
-                    : formatMoney(totals.transfer.totalMinor, currency)}
+                  {formatMoney(
+                    report!.summary.nonCancelled.byPaymentMethod.transfer.amountMinor,
+                    currency,
+                  )}
                 </strong>
-                <span>
-                  {totalsPending ? '—' : `${totals.transfer.count} reservas`}
-                </span>
+                <span>{summary.transferCount} reservas</span>
               </article>
               <article className="report-card">
                 <p className="eyebrow">Tarjeta</p>
                 <strong>
-                  {totalsPending ? '—' : formatMoney(totals.card.totalMinor, currency)}
+                  {formatMoney(
+                    report!.summary.nonCancelled.byPaymentMethod.card.amountMinor,
+                    currency,
+                  )}
                 </strong>
-                <span>{totalsPending ? '—' : `${totals.card.count} reservas`}</span>
+                <span>{summary.cardCount} reservas</span>
               </article>
               <article className="report-card report-card-muted">
                 <p className="eyebrow">Canceladas</p>
                 <strong>
-                  {totalsPending ? '—' : formatMoney(view.cancelledMinor, currency)}
+                  {formatMoney(report!.summary.cancelled.amountMinor, currency)}
                 </strong>
-                <span>
-                  {totalsPending
-                    ? '—'
-                    : `${view.cancelledCount} reservas no suman`}
-                </span>
+                <span>{summary.cancelledCount} reservas no suman</span>
               </article>
             </div>
-            {isRecaudoFetching && !totalsPending ? (
-              <p className="filter-warning">Actualizando totales…</p>
+            {isUpdating ? (
+              <p className="filter-warning">Actualizando el resumen…</p>
             ) : null}
           </section>
 
           <section
             className="dash-card"
             aria-labelledby="bookings-title"
-            aria-busy={totalsPending || isRecaudoFetching || undefined}
+            aria-busy={isUpdating || undefined}
           >
             <div className="dash-card-head">
-              <h2 id="bookings-title">Reservas del periodo</h2>
+              <h2 id="bookings-title">Reservas del mes</h2>
               <div className="panel-heading-actions">
                 <span className="pill pill-muted">
-                  {totalsPending
-                    ? '…'
-                    : `${rangeStart}–${rangeEnd}${hasMore ? '+' : ''}`}
+                  {rangeStart}–{rangeEnd}
+                  {hasMore ? '+' : ''}
                 </span>
                 <button
                   type="button"
                   className="button button-ghost button-compact"
                   onClick={() => void exportExcel('page')}
-                  disabled={
-                    totalsPending ||
-                    isRecaudoPlaceholder ||
-                    !tableRows.length ||
-                    Boolean(exporting)
-                  }
+                  disabled={!pageRows.length || Boolean(exporting)}
                 >
                   <DownloadGlyph />
                   {exporting === 'page' ? 'Generando…' : 'Excel (página)'}
@@ -632,24 +507,20 @@ export function CollectionsPage() {
                 <button
                   type="button"
                   className="button button-primary button-compact"
-                  onClick={() => void exportExcel('range')}
-                  disabled={totalsPending || isRecaudoPlaceholder || Boolean(exporting)}
+                  onClick={() => void exportExcel('month')}
+                  disabled={Boolean(exporting)}
                 >
                   <DownloadGlyph />
-                  {exporting === 'range' ? 'Generando…' : 'Excel (todo el rango)'}
+                  {exporting === 'month' ? 'Generando…' : 'Excel (todo el mes)'}
                 </button>
               </div>
             </div>
 
-            {isRecaudoFetching && !totalsPending ? (
+            {isUpdating ? (
               <p className="filter-warning">Actualizando listado…</p>
             ) : null}
 
-            {totalsPending ? (
-              <div className="empty-state-inline">
-                <p>Cargando reservas del periodo…</p>
-              </div>
-            ) : tableRows.length === 0 ? (
+            {pageRows.length === 0 ? (
               <div className="empty-state-inline">
                 <p>No hay reservas con los filtros seleccionados.</p>
                 <Link
@@ -679,47 +550,43 @@ export function CollectionsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {tableRows.map((movement) => (
+                    {pageRows.map((booking) => (
                       <tr
-                        key={movement.bookingId}
+                        key={booking.id}
                         className={
-                          movement.status === 'cancelled'
+                          booking.status === 'cancelled'
                             ? 'report-row-cancelled'
                             : undefined
                         }
                       >
-                        <td>{formatDay(movement.startsAt, view.timezone)}</td>
-                        <td>{movement.espacio.name}</td>
+                        <td>{formatDayLabel(booking.date)}</td>
+                        <td>{booking.space.name}</td>
                         <td>
-                          {formatTime(movement.startsAt, view.timezone)} –{' '}
-                          {formatTime(movement.endsAt, view.timezone)}
+                          {booking.startTime} – {booking.endTime}
                         </td>
-                        <td>
-                          {movement.jugador.displayName?.trim() ||
-                            'Cliente del establecimiento'}
-                        </td>
+                        <td>{customerLabel(booking.customer)}</td>
                         <td className="report-money">
-                          {formatMoney(movement.totalMinor, movement.currency)}
+                          {formatMoney(booking.finalMinor, booking.currency)}
                         </td>
                         <td>
                           <span
-                            className={`badge ${PAYMENT_BADGES[movement.paymentMethod]}`}
+                            className={`badge ${PAYMENT_BADGES[booking.paymentMethod]}`}
                           >
-                            {PAYMENT_LABELS[movement.paymentMethod]}
+                            {PAYMENT_LABELS[booking.paymentMethod]}
                           </span>
                         </td>
                         <td>
-                          <span className={`badge ${STATUS_BADGES[movement.status]}`}>
-                            {STATUS_LABELS[movement.status]}
+                          <span className={`badge ${STATUS_BADGES[booking.status]}`}>
+                            {STATUS_LABELS[booking.status]}
                           </span>
                         </td>
                         <td className="recaudo-detail-col">
                           <button
                             type="button"
                             className="content-icon-btn"
-                            aria-label={`Detalle de la reserva ${movement.publicCode}`}
+                            aria-label={`Detalle de la reserva ${booking.publicCode}`}
                             title="Ver detalle"
-                            onClick={() => setDetail(movement)}
+                            onClick={() => setDetail(booking)}
                           >
                             <EyeGlyph />
                           </button>
@@ -731,7 +598,7 @@ export function CollectionsPage() {
               </div>
             )}
 
-            {!totalsPending && tableRows.length > 0 && (
+            {filtered.length > PAGE_SIZE && (
               <div className="report-pager">
                 <span>
                   Mostrando {rangeStart}–{rangeEnd}
@@ -742,7 +609,7 @@ export function CollectionsPage() {
                     type="button"
                     className="button button-ghost button-compact"
                     onClick={() => setPage(page - 1)}
-                    disabled={page <= 1 || isRecaudoFetching}
+                    disabled={page <= 1}
                   >
                     Anterior
                   </button>
@@ -751,7 +618,7 @@ export function CollectionsPage() {
                     type="button"
                     className="button button-ghost button-compact"
                     onClick={() => setPage(page + 1)}
-                    disabled={!hasMore || isRecaudoFetching}
+                    disabled={!hasMore}
                   >
                     Siguiente
                   </button>
@@ -768,40 +635,21 @@ export function CollectionsPage() {
               <span className="odash-muted">{periodTitle}</span>
             </div>
             <p className="odash-muted recaudo-help">
-              Por cantidad de reservas no canceladas y valor acumulado en el
-              periodo.
+              Por cantidad de reservas no canceladas y valor acumulado en el mes.
             </p>
 
-            {loyalQuery.isPending ? (
-              <p className="inline-meta" role="status">
-                Cargando clientes…
-              </p>
-            ) : loyalQuery.isError ? (
-              <div className="empty-state-inline">
-                <p>No pudimos cargar los clientes del periodo.</p>
-                <button
-                  type="button"
-                  className="button button-ghost button-compact"
-                  onClick={() => void loyalQuery.refetch()}
-                  disabled={loyalQuery.isFetching}
-                >
-                  Reintentar
-                </button>
-              </div>
-            ) : loyalCustomers.length === 0 ? (
+            {loyal.length === 0 ? (
               <p className="inline-meta">
-                Todavía no hay clientes con reservas no canceladas en el periodo.
+                Todavía no hay clientes con reservas no canceladas en el mes.
               </p>
             ) : (
               <ol className="recaudo-loyal-list">
-                {loyalCustomers.map((customer, index) => (
-                  <li key={customer.playerId}>
+                {loyal.map((customer, index) => (
+                  <li key={customer.customerId}>
                     <span className="recaudo-loyal-rank" aria-hidden="true">
                       {index + 1}
                     </span>
-                    <strong>
-                      {customer.displayName || 'Cliente del establecimiento'}
-                    </strong>
+                    <strong>{customerLabel(customer)}</strong>
                     <span>
                       {customer.bookingsCount}{' '}
                       {customer.bookingsCount === 1 ? 'reserva' : 'reservas'}
@@ -815,16 +663,12 @@ export function CollectionsPage() {
         </section>
       </main>
 
-      <MovementDetailDialog
-        movement={detail}
-        timeZone={view.timezone}
-        onClose={() => setDetail(null)}
-      />
+      <MovementDetailDialog movement={detail} onClose={() => setDetail(null)} />
 
       <footer className="app-footer">
         <span>Panel del establecimiento · Recaudo</span>
         <Link className="text-link" to={`/panel/${establishmentId}/espacios`}>
-          Espacios
+          Volver a espacios
         </Link>
       </footer>
     </div>
@@ -833,16 +677,13 @@ export function CollectionsPage() {
 
 function MovementDetailDialog({
   movement,
-  timeZone,
   onClose,
 }: {
-  movement: PaymentLedgerEntry | null;
-  timeZone: string;
+  movement: MonthlyReportBooking | null;
   onClose: () => void;
 }) {
   if (!movement) return null;
-  const discount = movementDiscountMinor(movement);
-  const original = movementOriginalMinor(movement);
+  const discount = minorValue(movement.discountMinor);
 
   return (
     <ContentDialog open labelledBy="recaudo-detail-title" onClose={onClose}>
@@ -863,29 +704,25 @@ function MovementDetailDialog({
       <dl className="recaudo-detail-list">
         <div>
           <dt>Cancha</dt>
-          <dd>{movement.espacio.name}</dd>
+          <dd>{movement.space.name}</dd>
         </div>
         <div>
           <dt>Fecha</dt>
-          <dd>{formatLongDay(movement.startsAt, timeZone)}</dd>
+          <dd>{formatLongDayLabel(movement.date)}</dd>
         </div>
         <div>
           <dt>Horario</dt>
           <dd>
-            {formatTime(movement.startsAt, timeZone)} –{' '}
-            {formatTime(movement.endsAt, timeZone)}
+            {movement.startTime} – {movement.endTime}
           </dd>
         </div>
         <div>
           <dt>Cliente</dt>
-          <dd>
-            {movement.jugador.displayName?.trim() ||
-              'Cliente del establecimiento'}
-          </dd>
+          <dd>{customerLabel(movement.customer)}</dd>
         </div>
         <div>
           <dt>Valor original</dt>
-          <dd>{formatMoney(original, movement.currency)}</dd>
+          <dd>{formatMoney(movement.originalMinor, movement.currency)}</dd>
         </div>
         <div>
           <dt>Descuento</dt>
@@ -894,7 +731,7 @@ function MovementDetailDialog({
         <div>
           <dt>Valor final</dt>
           <dd>
-            <strong>{formatMoney(movement.totalMinor, movement.currency)}</strong>
+            <strong>{formatMoney(movement.finalMinor, movement.currency)}</strong>
           </dd>
         </div>
         <div>
@@ -913,12 +750,6 @@ function MovementDetailDialog({
             </span>
           </dd>
         </div>
-        {movement.cancelledAt && (
-          <div>
-            <dt>Cancelada</dt>
-            <dd>{formatLongDay(movement.cancelledAt, timeZone)}</dd>
-          </div>
-        )}
       </dl>
       {discount === 0n && (
         <p className="recaudo-detail-note">
@@ -929,4 +760,3 @@ function MovementDetailDialog({
     </ContentDialog>
   );
 }
-

@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
   fetchEstablishment: vi.fn(),
-  fetchPaymentsRecaudo: vi.fn(),
-  fetchAllRecaudoMovements: vi.fn(),
+  fetchMonthlyReport: vi.fn(),
+  fetchAdminEstablishments: vi.fn(),
   downloadRecaudoXlsx: vi.fn(),
   memberships: [] as Array<{ id: string; name: string; status: string }>,
 }));
@@ -15,12 +15,12 @@ const api = vi.hoisted(() => ({
 vi.mock('../api/establishments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/establishments')>()),
   fetchEstablishment: api.fetchEstablishment,
+  fetchAdminEstablishments: api.fetchAdminEstablishments,
 }));
 
-vi.mock('../api/payments', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../api/payments')>()),
-  fetchPaymentsRecaudo: api.fetchPaymentsRecaudo,
-  fetchAllRecaudoMovements: api.fetchAllRecaudoMovements,
+vi.mock('../api/monthlyReport', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/monthlyReport')>()),
+  fetchMonthlyReport: api.fetchMonthlyReport,
 }));
 
 vi.mock('../dashboard/exportMovements', async (importOriginal) => ({
@@ -53,110 +53,121 @@ vi.mock('../auth/AuthProvider', () => ({
 }));
 
 import { ApiError } from '../api/client';
-import type { BookingStatus, PaymentMethod } from '../api/bookings';
-import type {
-  ListPaymentsQuery,
-  PaymentLedgerEntry,
-  PaymentsRecaudoResponse,
-} from '../api/payments';
+import type { MonthlyReportBooking, MonthlyReportResponse } from '../api/monthlyReport';
 import { ToastProvider } from '../components/ToastProvider';
+import { currentMonth, dateInTimeZone } from '../dashboard/venueTime';
 import { CollectionsPage } from './CollectionsPage';
 
 afterEach(cleanup);
 
-const FROM = '2026-12-01';
-const TO = '2026-12-10';
+/** Mes actual local de la sede: el mismo que la página elige por defecto. */
+const NOW_MONTH = currentMonth(dateInTimeZone('America/Bogota'));
 
-function movement(
+function previousMonth(month: string): string {
+  const [year, value] = month.split('-').map(Number);
+  const date = new Date(Date.UTC(year!, value! - 1, 1));
+  date.setUTCMonth(date.getUTCMonth() - 1);
+  return date.toISOString().slice(0, 7);
+}
+
+const PREV_MONTH = previousMonth(NOW_MONTH);
+
+function booking(
+  month: string,
+  index: number,
   id: string,
-  day: string,
-  status: BookingStatus,
-  paymentMethod: PaymentMethod,
-  totalMinor: string,
-  name: string,
-): PaymentLedgerEntry {
+  status: MonthlyReportBooking['status'],
+  paymentMethod: MonthlyReportBooking['paymentMethod'],
+  finalMinor: string,
+  customerName: string,
+  extra: Partial<MonthlyReportBooking> = {},
+): MonthlyReportBooking {
+  const date = `${month}-${String(index).padStart(2, '0')}`;
   return {
-    bookingId: id,
+    id,
     publicCode: `R-${id}`,
-    espacio: { id: 'space-1', name: 'Cancha Norte' },
-    jugador: { id: `player-${id}`, displayName: name },
-    startsAt: `${day}T15:00:00.000Z`,
-    endsAt: `${day}T16:00:00.000Z`,
-    status,
+    space: { id: 'space-1', name: 'Cancha Norte' },
+    date,
+    startTime: '18:00',
+    endTime: '19:00',
+    startsAt: `${date}T23:00:00.000Z`,
+    endsAt: `${date}T00:00:00.000Z`,
+    customer: {
+      id: `player-${customerName}`,
+      displayName: customerName,
+      email: `${customerName.replace(/\s+/g, '.')}@example.test`,
+    },
+    originalMinor: finalMinor,
+    discountMinor: '0',
+    finalMinor,
     paymentMethod,
-    totalMinor,
+    status,
     currency: 'COP',
-    cancelledAt: status === 'cancelled' ? `${day}T16:00:00.000Z` : null,
+    ...extra,
   };
 }
 
-const movements: PaymentLedgerEntry[] = [
-  ...Array.from({ length: 10 }, (_, index) =>
-    movement(
-      `cash-${index + 1}`,
-      '2026-12-05',
-      'confirmed',
-      'cash',
-      '1000000',
-      `Cliente ${String(index + 1).padStart(2, '0')}`,
-    ),
-  ),
-  movement('cash-11', '2026-12-06', 'confirmed', 'cash', '1000000', 'Cliente 11'),
-  movement('transfer-12', '2026-12-05', 'completed', 'transfer', '500000', 'Cliente 12'),
-  movement('cancelled-13', '2026-12-05', 'cancelled', 'card', '700000', 'Cliente 13'),
-];
-
-function totalsFor(rows: readonly PaymentLedgerEntry[]) {
-  const totals = {
-    cash: { count: 0, totalMinor: 0 },
-    transfer: { count: 0, totalMinor: 0 },
-    card: { count: 0, totalMinor: 0 },
-  };
-  for (const row of rows) {
-    if (row.status === 'cancelled') continue;
-    const bucket = totals[row.paymentMethod];
-    bucket.count += 1;
-    bucket.totalMinor += Number(row.totalMinor);
-  }
-  return {
-    cash: { count: totals.cash.count, totalMinor: String(totals.cash.totalMinor) },
-    transfer: {
-      count: totals.transfer.count,
-      totalMinor: String(totals.transfer.totalMinor),
-    },
-    card: { count: totals.card.count, totalMinor: String(totals.card.totalMinor) },
-  };
-}
-
-function filteredRows(query: ListPaymentsQuery): PaymentLedgerEntry[] {
-  return movements.filter(
-    (row) =>
-      (!query.status || row.status === query.status) &&
-      (!query.paymentMethod || row.paymentMethod === query.paymentMethod),
-  );
-}
-
-function recaudoResponse(query: ListPaymentsQuery): PaymentsRecaudoResponse {
-  const rows = filteredRows(query);
-  const start = query.cursor ? 12 : 0;
-  const page = rows.slice(start, start + 12);
-  const cancelled = rows.filter((row) => row.status === 'cancelled');
-  const hasMore = start + 12 < rows.length;
-  return {
-    from: query.from ?? FROM,
-    to: query.to ?? TO,
-    timezone: 'America/Bogota',
-    currency: 'COP',
-    totalsByPaymentMethod: totalsFor(rows),
-    cancelledInRange: {
-      count: cancelled.length,
-      totalMinor: String(
-        cancelled.reduce((sum, row) => sum + Number(row.totalMinor), 0),
+/**
+ * Respuesta del endpoint con el desglose ya calculado por el servidor: las no
+ * canceladas (cualquier estado distinto de `cancelled`, `no_show` incluido) por
+ * método con su valor final y las canceladas aparte con su valor original. La
+ * prueba no rearma esas cifras: las escribe como las devuelve la API.
+ */
+function reportFor(
+  month: string,
+  overrides: Partial<MonthlyReportResponse> = {},
+): MonthlyReportResponse {
+  const bookings: MonthlyReportBooking[] = [
+    booking(month, 3, 'cancelled-13', 'cancelled', 'card', '700000', 'Cliente 13'),
+    ...Array.from({ length: 11 }, (_, index) =>
+      booking(
+        month,
+        4 + index,
+        `cash-${index + 1}`,
+        'confirmed',
+        'cash',
+        '1000000',
+        `Cliente ${String(index + 1).padStart(2, '0')}`,
+        index === 4
+          ? { originalMinor: '1100000', discountMinor: '100000' }
+          : {},
       ),
+    ),
+    booking(month, 15, 'transfer-12', 'completed', 'transfer', '500000', 'Cliente 12'),
+    booking(month, 16, 'card-14', 'no_show', 'card', '300000', 'Cliente 14'),
+    booking(month, 17, 'cash-1b', 'confirmed', 'cash', '1000000', 'Cliente 01'),
+  ];
+
+  return {
+    month,
+    period: {
+      from: `${month}-01`,
+      to: `${month}-31`,
+      timezone: 'America/Bogota',
+      currency: 'COP',
     },
-    movements: page,
-    nextCursor: hasMore ? 'page-2' : null,
-    hasMore,
+    summary: {
+      nonCancelled: {
+        count: 14,
+        amountMinor: '12800000',
+        byPaymentMethod: {
+          cash: { count: 12, amountMinor: '12000000' },
+          transfer: { count: 1, amountMinor: '500000' },
+          card: { count: 1, amountMinor: '300000' },
+        },
+      },
+      cancelled: {
+        count: 1,
+        amountMinor: '700000',
+        byPaymentMethod: {
+          cash: { count: 0, amountMinor: '0' },
+          transfer: { count: 0, amountMinor: '0' },
+          card: { count: 1, amountMinor: '700000' },
+        },
+      },
+    },
+    bookings,
+    ...overrides,
   };
 }
 
@@ -186,7 +197,10 @@ function renderPage(initialEntry = '/panel/est-1/recaudo') {
       <ToastProvider>
         <MemoryRouter initialEntries={[initialEntry]}>
           <Routes>
-            <Route path="/panel/:establishmentId/recaudo" element={<CollectionsPage />} />
+            <Route
+              path="/panel/:establishmentId/recaudo"
+              element={<CollectionsPage />}
+            />
           </Routes>
         </MemoryRouter>
       </ToastProvider>
@@ -194,224 +208,214 @@ function renderPage(initialEntry = '/panel/est-1/recaudo') {
   );
 }
 
-async function renderWithRange() {
+async function renderWithData() {
   renderPage();
   await screen.findByRole('heading', { name: 'Recaudo' });
-  fireEvent.change(screen.getByLabelText('Desde'), { target: { value: FROM } });
-  fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: TO } });
-  await waitFor(() => {
-    expect(screen.getAllByText(`${FROM} a ${TO}`).length).toBeGreaterThan(0);
-  });
-  await screen.findAllByText('Cliente 01');
+  await table();
 }
 
 beforeEach(() => {
-  api.fetchEstablishment.mockReset();
-  api.fetchPaymentsRecaudo.mockReset();
-  api.fetchAllRecaudoMovements.mockReset();
-  api.downloadRecaudoXlsx.mockReset();
-  api.memberships = [{ id: 'est-1', name: 'Club Norte', status: 'active' }];
-
-  api.fetchEstablishment.mockImplementation((id: string) =>
+  vi.clearAllMocks();
+  api.memberships = [
+    { id: 'est-1', name: 'Cancha Norte', status: 'active' },
+    { id: 'est-2', name: 'Club Sur', status: 'active' },
+  ];
+  api.fetchEstablishment.mockImplementation((establishmentId: string) =>
     Promise.resolve({
-      id,
-      name: id === 'est-2' ? 'Club Sur' : 'Club Norte',
-      slug: 'club',
+      id: establishmentId,
+      name: establishmentId === 'est-2' ? 'Club Sur' : 'Cancha Norte',
+      slug: 'sede',
       timezone: 'America/Bogota',
       currency: 'COP',
       status: 'active',
-      address: 'Calle 1',
-      phone: null,
-      email: null,
-      description: null,
-      policies: null,
       createdAt: '2026-01-01T00:00:00.000Z',
     }),
   );
-  api.fetchPaymentsRecaudo.mockImplementation(
-    (_id: string, query: ListPaymentsQuery) => Promise.resolve(recaudoResponse(query)),
+  api.fetchMonthlyReport.mockImplementation((_id: string, month: string) =>
+    Promise.resolve(reportFor(month ?? NOW_MONTH)),
   );
-  api.fetchAllRecaudoMovements.mockResolvedValue(movements);
   api.downloadRecaudoXlsx.mockResolvedValue(undefined);
 });
 
-describe('CollectionsPage (Recaudo)', () => {
-  it('pinta totales, movimientos y el conteo del periodo', async () => {
-    await renderWithRange();
+describe('CollectionsPage (Recaudo mensual)', () => {
+  it('pinta el resumen que devuelve el servidor, sin recalcularlo', async () => {
+    await renderWithData();
 
-    expect(screen.getByText('12 reservas')).toBeTruthy();
-    expect(table().getByText('Cliente 01')).toBeTruthy();
-    expect(table().queryByText('Cliente 13')).toBeNull();
+    expect(api.fetchMonthlyReport).toHaveBeenCalledWith('est-1', NOW_MONTH);
 
-    expect(card('Total recaudado').getByText(money(11_500_000))).toBeTruthy();
-    expect(card('Total recaudado').getByText('12 reservas que suman')).toBeTruthy();
-    expect(card('Efectivo').getByText(money(11_000_000))).toBeTruthy();
-    expect(card('Efectivo').getByText('11 reservas')).toBeTruthy();
+    expect(card('Total recaudado').getByText(money(12_800_000))).toBeTruthy();
+    expect(card('Total recaudado').getByText('14 reservas que suman')).toBeTruthy();
+    expect(card('Efectivo').getByText(money(12_000_000))).toBeTruthy();
     expect(card('Transferencia').getByText(money(500_000))).toBeTruthy();
+    // `no_show` suma para la API: la tarjeta solo puede salir del resumen.
+    expect(card('Tarjeta').getByText(money(300_000))).toBeTruthy();
     expect(card('Canceladas').getByText(money(700_000))).toBeTruthy();
     expect(card('Canceladas').getByText('1 reservas no suman')).toBeTruthy();
   });
 
-  it('pagina de 12 en 12 y reinicia al cambiar filtros', async () => {
-    await renderWithRange();
+  it('lista las reservas del mes, incluidas las canceladas', async () => {
+    await renderWithData();
 
-    expect(screen.getByText('1–12+')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Anterior' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    const rows = table().getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(12);
+
+    const cancelled = rows[0]!;
+    expect(within(cancelled).getByText('Cancha Norte')).toBeTruthy();
+    expect(within(cancelled).getByText('18:00 – 19:00')).toBeTruthy();
+    expect(within(cancelled).getByText('Cliente 13')).toBeTruthy();
+    expect(within(cancelled).getByText(money(700_000))).toBeTruthy();
+    expect(within(cancelled).getByText('Tarjeta')).toBeTruthy();
+    expect(within(cancelled).getByText('Cancelada')).toBeTruthy();
+    expect(cancelled.className).toContain('report-row-cancelled');
+  });
+
+  it('pagina sobre el mes y filtra la lista sin tocar el resumen', async () => {
+    await renderWithData();
 
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
 
+    await waitFor(() => expect(table().getByText('Cliente 12')).toBeTruthy());
+    expect(table().queryByText('Cliente 13')).toBeNull();
+    expect(screen.getByText('13–15')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Estado'), {
+      target: { value: 'cancelled' },
+    });
+
     await waitFor(() => expect(table().getByText('Cliente 13')).toBeTruthy());
-    expect(screen.getByText('13–13')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Siguiente' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect((screen.getByRole('button', { name: 'Anterior' }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(table().queryByText('Cliente 12')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Siguiente' })).toBeNull();
+    expect(card('Total recaudado').getByText(money(12_800_000))).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'cash' } });
 
-    await waitFor(() => {
-      expect(api.fetchPaymentsRecaudo).toHaveBeenLastCalledWith(
-        'est-1',
-        expect.objectContaining({ paymentMethod: 'cash', cursor: undefined }),
-      );
-    });
-    await waitFor(() => expect(table().getByText('Cliente 11')).toBeTruthy());
-    expect(table().queryByText('Cliente 12')).toBeNull();
-
-    fireEvent.change(screen.getByLabelText('Pago'), { target: { value: 'all' } });
-    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'cancelled' } });
-
-    await waitFor(() => {
-      expect(api.fetchPaymentsRecaudo).toHaveBeenLastCalledWith(
-        'est-1',
-        expect.objectContaining({ status: 'cancelled' }),
-      );
-    });
-    await waitFor(() => expect(table().getByText('Cliente 13')).toBeTruthy());
-    expect(table().queryByText('Cliente 01')).toBeNull();
-  });
-
-  it('exporta la página visible y el rango completo', async () => {
-    await renderWithRange();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Excel (página)' }));
-
-    await waitFor(() => expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(1));
-    const [pageRows, , pageName] = api.downloadRecaudoXlsx.mock.calls[0]!;
-    expect(pageRows).toHaveLength(12);
-    expect(pageName).toBe(
-      'recaudo-club-norte-2026-12-01-2026-12-10-pagina-1.xlsx',
+    await waitFor(() =>
+      expect(screen.getByText(/No hay reservas con los filtros/)).toBeTruthy(),
     );
-    expect(await screen.findByText('Se exportaron 12 reservas de esta página.')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Excel (todo el rango)' }));
-
-    // Una llamada alimenta «Clientes fieles» al montar y otra exporta el rango.
-    await waitFor(() => expect(api.fetchAllRecaudoMovements).toHaveBeenCalledTimes(2));
-    expect(api.fetchAllRecaudoMovements).toHaveBeenLastCalledWith(
-      'est-1',
-      expect.objectContaining({ from: FROM, to: TO }),
-    );
-    await waitFor(() => expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(2));
-    const [rangeRows, , rangeName] = api.downloadRecaudoXlsx.mock.calls[1]!;
-    expect(rangeRows).toHaveLength(13);
-    expect(rangeName).toBe('recaudo-club-norte-2026-12-01-2026-12-10-completo.xlsx');
-    expect(
-      await screen.findByText('Se exportaron 13 reservas del periodo filtrado.'),
-    ).toBeTruthy();
-  });
-
-  it('avisa del rango inválido y no consulta el recaudo', async () => {
-    await renderWithRange();
-    api.fetchPaymentsRecaudo.mockClear();
-
-    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-15' } });
-
-    expect(
-      await screen.findByText('La fecha inicial no puede ser posterior a la final.'),
-    ).toBeTruthy();
-    expect(screen.getByText('No hay reservas con los filtros seleccionados.')).toBeTruthy();
-    expect(api.fetchPaymentsRecaudo).not.toHaveBeenCalled();
-  });
-
-  it('muestra el error de carga y reintenta', async () => {
-    api.fetchPaymentsRecaudo.mockRejectedValueOnce(
-      new ApiError(400, { status: 400, code: 'BAD_REQUEST', message: 'No disponible' }),
-    );
-
-    renderPage();
-
-    expect(await screen.findByText('No disponible')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
-
-    expect((await screen.findAllByText('Cliente 01')).length).toBeGreaterThan(0);
-  });
-
-  it('cambia de sede con el selector de membresías', async () => {
-    api.memberships = [
-      { id: 'est-1', name: 'Club Norte', status: 'active' },
-      { id: 'est-2', name: 'Club Sur', status: 'active' },
-    ];
-
-    await renderWithRange();
-    expect(screen.getAllByText(/Club Norte/).length).toBeGreaterThan(0);
-
-    fireEvent.change(screen.getByLabelText('Establecimiento'), { target: { value: 'est-2' } });
-
-    await waitFor(() => expect(api.fetchEstablishment).toHaveBeenCalledWith('est-2'));
-    expect((await screen.findAllByText(/Club Sur/)).length).toBeGreaterThan(0);
   });
 
   it('consulta el mes elegido y no permite meses futuros', async () => {
-    await renderWithRange();
+    await renderWithData();
 
     const monthInput = screen.getByLabelText('Mes') as HTMLInputElement;
-    expect(monthInput.max).toBe('2026-12');
+    expect(monthInput.max).toBe(NOW_MONTH);
+    expect(monthInput.value).toBe(NOW_MONTH);
 
-    fireEvent.change(monthInput, { target: { value: '2026-11' } });
+    fireEvent.change(monthInput, { target: { value: PREV_MONTH } });
 
-    await waitFor(() => {
-      expect(api.fetchPaymentsRecaudo).toHaveBeenLastCalledWith(
-        'est-1',
-        expect.objectContaining({ from: '2026-11-01', to: '2026-11-30' }),
-      );
-    });
+    await waitFor(() =>
+      expect(api.fetchMonthlyReport).toHaveBeenLastCalledWith('est-1', PREV_MONTH),
+    );
+
+    // Un mes futuro se recorta al actual antes de consultar: la API nunca
+    // recibe un mes que no sea elegible.
+    fireEvent.change(monthInput, { target: { value: 'PENDING' } });
+    fireEvent.change(monthInput, { target: { value: '2099-01' } });
+
+    await waitFor(() => expect(api.fetchMonthlyReport).toHaveBeenCalledTimes(2));
+    expect(api.fetchMonthlyReport).not.toHaveBeenCalledWith('est-1', '2099-01');
+    expect(api.fetchMonthlyReport).not.toHaveBeenCalledWith('est-1', 'PENDING');
   });
 
-  it('abre el detalle con valor original, descuento, final, método y estado', async () => {
-    await renderWithRange();
+  it('muestra el detalle con cancha, fecha, horario, cliente, original, descuento, final, método y estado', async () => {
+    await renderWithData();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Detalle de la reserva R-cash-5' }),
+    );
+
+    const dialog = await screen.findByRole('dialog', {
+      name: /Detalle del recaudo/,
+    });
+    expect(within(dialog).getByText('Cancha Norte')).toBeTruthy();
+    expect(within(dialog).getByText('18:00 – 19:00')).toBeTruthy();
+    expect(within(dialog).getByText('Cliente 05')).toBeTruthy();
+    expect(within(dialog).getByText('Valor original')).toBeTruthy();
+    expect(within(dialog).getByText(money(1_100_000))).toBeTruthy();
+    expect(within(dialog).getByText(money(100_000))).toBeTruthy();
+    expect(within(dialog).getByText(money(1_000_000))).toBeTruthy();
+    expect(within(dialog).getByText('Método de pago')).toBeTruthy();
+    expect(within(dialog).getByText('Efectivo')).toBeTruthy();
+    expect(within(dialog).getByText('Confirmada')).toBeTruthy();
+  });
+
+  it('explica el descuento vacío cuando la API no lo reporta', async () => {
+    await renderWithData();
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Detalle de la reserva R-cash-1' }),
     );
 
-    const dialog = await screen.findByRole('dialog', { name: /Detalle del recaudo/ });
-    expect(within(dialog).getByText('Cancha Norte')).toBeTruthy();
-    expect(within(dialog).getByText('Valor original')).toBeTruthy();
-    expect(within(dialog).getByText('Descuento')).toBeTruthy();
-    expect(within(dialog).getByText('Valor final')).toBeTruthy();
-    expect(within(dialog).getByText('Método de pago')).toBeTruthy();
-    expect(within(dialog).getByText('Efectivo')).toBeTruthy();
-    expect(within(dialog).getByText('Confirmada')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', {
+      name: /Detalle del recaudo/,
+    });
+    expect(within(dialog).getByText('—')).toBeTruthy();
     expect(
       within(dialog).getByText(/La API no reporta descuentos en esta reserva/),
     ).toBeTruthy();
   });
 
   it('calcula clientes fieles por cantidad y valor sin canceladas', async () => {
-    await renderWithRange();
+    await renderWithData();
 
     const heading = await screen.findByRole('heading', { name: /Clientes fieles/ });
     const section = heading.closest('section') as HTMLElement;
 
     expect(within(section).queryByText('Cliente 13')).toBeNull();
     expect(within(section).getByText('Cliente 01')).toBeTruthy();
-    expect(within(section).getAllByText(money(1_000_000)).length).toBeGreaterThan(0);
-    expect(within(section).getAllByText('1 reserva').length).toBeGreaterThan(0);
+    expect(within(section).getByText('2 reservas')).toBeTruthy();
+    expect(within(section).getAllByText(money(2_000_000)).length).toBeGreaterThan(0);
+  });
+
+  it('exporta la página visible y el mes completo con el resumen de la API', async () => {
+    await renderWithData();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Excel (página)' }));
+
+    await waitFor(() => expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(1));
+    const [pageRows, pageSummary] = api.downloadRecaudoXlsx.mock.calls[0]!;
+    expect(pageRows).toHaveLength(12);
+    expect(pageSummary).toEqual(
+      expect.objectContaining({ total: 128_000, cancelled: 7_000 }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Excel (todo el mes)' }));
+
+    await waitFor(() => expect(api.downloadRecaudoXlsx).toHaveBeenCalledTimes(2));
+    const [monthRows, , monthName] = api.downloadRecaudoXlsx.mock.calls[1]!;
+    expect(monthRows).toHaveLength(15);
+    expect(monthName).toContain('cancha-norte');
+    expect(api.fetchMonthlyReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('cambia de sede con el selector de membresías', async () => {
+    await renderWithData();
+
+    fireEvent.change(screen.getByLabelText('Establecimiento'), {
+      target: { value: 'est-2' },
+    });
+
+    await waitFor(() =>
+      expect(api.fetchMonthlyReport).toHaveBeenLastCalledWith('est-2', NOW_MONTH),
+    );
+    expect((await screen.findAllByText(/Club Sur/)).length).toBeGreaterThan(0);
+  });
+
+  it('muestra el error del reporte y permite reintentar', async () => {
+    api.fetchMonthlyReport.mockRejectedValueOnce(
+      new ApiError(403, {
+        status: 403,
+        code: 'REPORT_FORBIDDEN',
+        message: 'El resumen mensual está disponible solo para el dueño de la sede.',
+      }),
+    );
+
+    renderPage();
+
+    expect(await screen.findByText(/solo para el dueño de la sede/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    await waitFor(() => expect(table().getByText('Cliente 01')).toBeTruthy());
   });
 });
