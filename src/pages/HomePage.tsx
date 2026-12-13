@@ -14,6 +14,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
 import { ageLabel } from '../credits/creditModel';
 import { dateInTimeZone } from '../dashboard/venueTime';
+import { safeImageUrl } from '../lib/geo';
 import { localTimeZone } from '../lib/localTimeZone';
 import logo from '../assets/logo.png';
 
@@ -90,6 +91,12 @@ export function HomePage() {
   const birthDate = formatBirthDate(current.birthDate);
   const today = dateInTimeZone(localTimeZone());
   const age = ageLabel(current.birthDate, today);
+  /**
+   * La foto es un dato del usuario: se pinta solo si es una URL http(s) válida.
+   * Un `avatarUrl` manipulado (`javascript:`, `data:`, host ajeno con
+   * credenciales) se descarta y la ficha cae al inicial en vez de cargarlo.
+   */
+  const avatarSrc = safeImageUrl(current.avatarUrl);
 
   /**
    * La foto la reemplaza el propio cliente: se firma la carga, el archivo va
@@ -113,7 +120,11 @@ export function HomePage() {
     setPhotoProblem(null);
     setPhotoNotice(null);
     try {
-      const avatarUrl = await replaceAvatar(file);
+      const uploaded = await replaceAvatar(file);
+      const avatarUrl = safeImageUrl(uploaded);
+      if (!avatarUrl) {
+        throw new Error('La API devolvió una foto con una URL no válida.');
+      }
       queryClient.setQueryData(['me'], (previous: typeof current | undefined) =>
         previous ? { ...previous, avatarUrl } : previous,
       );
@@ -223,10 +234,10 @@ export function HomePage() {
               API
             </a>
             <div className="user-chip">
-              {current.avatarUrl ? (
+              {avatarSrc ? (
                 <img
                   className="avatar"
-                  src={current.avatarUrl}
+                  src={avatarSrc}
                   alt=""
                   referrerPolicy="no-referrer"
                 />
@@ -269,10 +280,10 @@ export function HomePage() {
             </div>
 
             <div className="profile-photo">
-              {current.avatarUrl ? (
+              {avatarSrc ? (
                 <img
                   className="profile-photo-image"
-                  src={current.avatarUrl}
+                  src={avatarSrc}
                   alt={`Foto de ${displayName}`}
                   referrerPolicy="no-referrer"
                 />
