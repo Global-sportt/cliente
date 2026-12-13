@@ -8,6 +8,7 @@ import {
   bookingKeys,
   fetchEstablishmentBookings,
 } from '../../api/bookings';
+import { createCreditFromBooking, creditKeys } from '../../api/credits';
 import {
   createTenantBooking,
   updateBookingStatus,
@@ -18,6 +19,9 @@ import {
   type PaymentMethod,
 } from '../../api/venue';
 import { ReservationPaymentMethods } from '../../components/dashboard/ReservationPaymentMethods';
+import { usePermissions } from '../../auth/usePermissions';
+import { creditErrorMessage } from '../../credits/creditErrors';
+import { isBookingCreditable, newIdempotencyKey } from '../../credits/creditModel';
 import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
 import {
   mockCreateBooking,
@@ -78,6 +82,33 @@ export function ReservationsPage() {
   const [mockListRevision, setMockListRevision] = useState(0);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
   const flowMock = paymentFlowMockEnabled();
+  const permissions = usePermissions(data.establishmentId ?? undefined);
+  const canOpenCredit = permissions.requirePermission('credit:manage', {
+    scope: 'tenant',
+  });
+
+  // Abrir la cuenta por cobrar desde la reserva: la API toma el total de la
+  // reserva y el portal sólo envía `bookingId` con clave de idempotencia.
+  const openCredit = useMutation({
+    mutationFn: (bookingId: string) =>
+      createCreditFromBooking(tenantId, bookingId, newIdempotencyKey()),
+    onSuccess: (credit) => {
+      void queryClient.invalidateQueries({
+        queryKey: creditKeys.listPrefix(tenantId),
+      });
+      queryClient.setQueryData(creditKeys.detail(tenantId, credit.id), credit);
+      toast.success({
+        title: 'Crédito abierto',
+        message: `Cuenta por cobrar por ${formatMinor(credit.balanceMinor)}. Ya está en Cartera.`,
+      });
+    },
+    onError: (error) => {
+      toast.error({
+        title: 'No se pudo abrir el crédito',
+        message: creditErrorMessage(error),
+      });
+    },
+  });
   const activeListCursor = listCursorsByPage[listPage - 1] ?? undefined;
 
   useEffect(() => {
@@ -750,6 +781,16 @@ export function ReservationsPage() {
         customers={customers}
         establishmentId={data.establishmentId}
         statusPending={statusChange.isPending}
+        creditAction={
+          data.establishmentId && selected && canOpenCredit
+            ? isBookingCreditable(selected.status)
+              ? {
+                  onOpen: () => openCredit.mutate(selected.id),
+                  pending: openCredit.isPending,
+                }
+              : { disabled: true }
+            : undefined
+        }
       />
     </section>
   );

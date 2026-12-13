@@ -31,6 +31,10 @@ export interface Booking {
   lastPaymentLinkEmailAt?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Extensión de `/me/bookings/:id` (contrato §7); opcional hasta el rollout. */
+  establishment?: { id: string; name: string; timezone: string };
+  space?: { id: string; name: string };
+  paymentStatus?: 'pending' | 'paid' | 'refunded' | 'not_required';
 }
 
 export interface BookingListQuery {
@@ -72,6 +76,18 @@ export const fetchEstablishmentBooking = (
 
 export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
   request<Booking>(`/me/bookings/${encodeURIComponent(bookingId)}`);
+
+export const myBookingKeys = {
+  list: (limit: number) => ['my-bookings', limit] as const,
+};
+
+/** Reservas propias del cliente autenticado (`GET /me/bookings`). */
+export async function fetchMyBookings(
+  limit = 50,
+): Promise<PaginatedBookings> {
+  const raw = await request<unknown>('/me/bookings', { params: { limit } });
+  return normalizePaginatedBookings(raw);
+}
 
 /** Acepta la respuesta paginada nueva o un array legacy (rollout/rollback de API). */
 export function normalizePaginatedBookings(data: unknown): PaginatedBookings {

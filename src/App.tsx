@@ -24,6 +24,7 @@ import { JoinPage } from './pages/public/JoinPage';
 import { LegalPage } from './pages/public/LegalPage';
 import { UseAppPage } from './pages/public/UseAppPage';
 import { CalendarPage } from './pages/dashboard/CalendarPage';
+import { ChatInboxPage } from './pages/dashboard/ChatInboxPage';
 import { CodigosPage } from './pages/dashboard/CodigosPage';
 import { CourtsPage } from './pages/dashboard/CourtsPage';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
@@ -34,9 +35,13 @@ import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
 import { CreditsPage } from './pages/dashboard/CreditsPage';
+import { CreditLedgerPage } from './pages/dashboard/CreditLedgerPage';
 import { ReservationsPage } from './pages/dashboard/ReservationsPage';
 import { SettingsPage } from './pages/dashboard/SettingsPage';
 import { BookingPaymentReturnPage } from './pages/BookingPaymentReturnPage';
+import { ClientBookingsPage } from './pages/ClientBookingsPage';
+import { ClientBookingDetailPage } from './pages/ClientBookingDetailPage';
+import { ClientChatPage } from './pages/ClientChatPage';
 import { PublicBookingPaymentPage } from './pages/PublicBookingPaymentPage';
 
 export default function App() {
@@ -74,6 +79,15 @@ export default function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route path="/cuenta" element={<HomePage />} />
+        <Route path="/cuenta/reservas" element={<ClientBookingsPage />} />
+        <Route
+          path="/cuenta/reservas/:bookingId"
+          element={<ClientBookingDetailPage />}
+        />
+        <Route
+          path="/cuenta/chat/:establishmentId"
+          element={<ClientChatPage />}
+        />
 
         <Route
           path="/panel/:establishmentId"
@@ -101,11 +115,13 @@ export default function App() {
             <Route path="/panel/establecimientos" element={<EstablecimientosPage />} />
             <Route path="/panel/canchas" element={<CourtsPage />} />
             <Route path="/panel/reservas" element={<ReservationsPage />} />
+            <Route path="/panel/chat" element={<ChatInboxPage />} />
             <Route path="/panel/notificaciones" element={<NotificationsPage />} />
             <Route path="/panel/noticias" element={<NoticiasPage />} />
             <Route path="/panel/promociones" element={<PromocionesPage />} />
             <Route path="/panel/codigos" element={<CodigosPage />} />
             <Route path="/panel/creditos" element={<CreditsPage />} />
+            <Route path="/panel/cartera" element={<CreditLedgerPage />} />
             <Route path="/panel/calendario" element={<CalendarPage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />
             <Route path="/panel/configuracion" element={<SettingsPage />} />

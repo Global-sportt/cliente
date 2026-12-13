@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   updateBookingStatus: vi.fn(),
   fetchSpaceAvailability: vi.fn(),
   fetchEstablishmentBookings: vi.fn(),
+  createCreditFromBooking: vi.fn(),
+  permissions: { creditManage: true },
   data: {} as Record<string, unknown>,
 }));
 
@@ -31,6 +33,18 @@ vi.mock('../../api/establishments', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/establishments')>();
   return { ...actual, fetchSpaceAvailability: api.fetchSpaceAvailability };
 });
+
+vi.mock('../../api/credits', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/credits')>();
+  return { ...actual, createCreditFromBooking: api.createCreditFromBooking };
+});
+
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({
+    requirePermission: (code: string) =>
+      code === 'credit:manage' ? api.permissions.creditManage : true,
+  }),
+}));
 
 vi.mock('../../dashboard/useVenueContext', () => ({
   useVenueContext: () => ({ venues: [], establishmentId: 'est-1' }),
@@ -277,6 +291,43 @@ describe('ReservationsPage', () => {
     );
     expect(await screen.findByText('La reserva R-1 cambió de estado.')).toBeTruthy();
     expect(within(screen.getByRole('dialog')).getByText('Confirmada')).toBeTruthy();
+  });
+
+  it('abre la cuenta por cobrar desde una reserva confirmada', async () => {
+    api.createCreditFromBooking.mockResolvedValue({
+      id: 'cr-1',
+      balanceMinor: '4500000',
+    });
+
+    renderPage();
+    fireEvent.click((await screen.findByText('R-2')).closest('button')!);
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Abrir cuenta por cobrar' }),
+    );
+
+    await waitFor(() =>
+      expect(api.createCreditFromBooking).toHaveBeenCalledWith(
+        'est-1',
+        'bk-2',
+        expect.any(String),
+      ),
+    );
+    expect(await screen.findByText(/Ya está en Cartera/)).toBeTruthy();
+  });
+
+  it('no ofrece crédito para una reserva pendiente de pago', async () => {
+    renderPage();
+    fireEvent.click((await screen.findByText('R-1')).closest('button')!);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).queryByRole('button', { name: 'Abrir cuenta por cobrar' }),
+    ).toBeNull();
+    expect(
+      within(dialog).getByText(/Solo una reserva confirmada/),
+    ).toBeTruthy();
   });
 
   it('crea una reserva en efectivo con cancha, cliente y franja libre', async () => {

@@ -8969,3 +8969,822 @@ a.odash-action:hover {
   height: 16px;
   margin-top: 2px;
 }
+
+/* === Chat cliente ↔ sede (cu-chat) === */
+
+.chat-page {
+  display: grid;
+  gap: 18px;
+  width: min(1120px, 100%);
+}
+
+.chat-page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.chat-page-head h1 {
+  margin: 2px 0 6px;
+  color: var(--blue-deep);
+  font-family: var(--display);
+  font-size: clamp(26px, 3.4vw, 36px);
+  letter-spacing: -0.02em;
+}
+
+.chat-page-head p {
+  max-width: 62ch;
+  margin: 0;
+  color: var(--muted);
+}
+
+.chat-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.chat-context {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.chat-context-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.chat-context-head h3 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 16px;
+}
+
+.chat-context-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.chat-context-grid dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+
+/* ── Cartera de créditos de clientes ─────────────────────────────────────── */
+
+}
+.credit-ledger-page {
+  gap: 16px;
+}
+
+.credit-filters form {
+  display: grid;
+  gap: 14px;
+}
+
+.credit-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.credit-filters .filter-field {
+  min-width: 0;
+}
+
+.credit-filter-actions {
+  justify-content: flex-end;
+}
+
+.credit-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.credit-summary-item {
+  display: grid;
+  gap: 4px;
+}
+
+.credit-summary-item span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.chat-context-grid dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.chat-context-empty {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.chat-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue-deep);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.chat-status-cancelled,
+.chat-status-expired,
+.chat-status-no_show,
+.chat-status-closed {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.chat-status-confirmed,
+.chat-status-checked_in,
+.chat-status-open {
+  background: var(--lime-soft);
+  color: #3f6b00;
+}
+
+.chat-readonly {
+  margin: 0;
+  padding: 12px 14px;
+  border-left: 4px solid var(--warning);
+  border-radius: 10px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.chat-messages {
+  display: grid;
+  gap: 10px;
+  max-height: min(48vh, 520px);
+  margin: 0;
+  padding: 14px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  list-style: none;
+}
+
+.chat-message {
+  display: grid;
+  gap: 4px;
+  max-width: min(78%, 640px);
+  padding: 10px 14px;
+  border-radius: 16px 16px 16px 4px;
+  background: #f1f6fb;
+}
+
+.chat-message-own {
+  justify-self: end;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--blue-soft);
+}
+
+.chat-message-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chat-message-meta strong {
+  color: var(--blue-deep);
+}
+
+.chat-message-body {
+  margin: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-message-read {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
+
+.chat-empty {
+  margin: 0;
+  padding: 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.chat-composer {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.chat-composer label {
+  color: var(--blue-deep);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.chat-composer textarea {
+  width: 100%;
+  min-height: 84px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.chat-composer textarea:focus-visible {
+  outline: 3px solid rgba(8, 124, 193, 0.35);
+  outline-offset: 1px;
+}
+
+.chat-composer-foot {
+  display: flex;
+
+}
+.credit-summary-item strong {
+  color: var(--ink);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-summary-balance strong {
+  color: var(--danger);
+}
+
+.credit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chat-composer-hint {
+
+}
+.credit-toolbar-count {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.credit-table-wrap {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.credit-table td {
+  vertical-align: top;
+}
+
+.credit-cell-doc {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.credit-when,
+.credit-schedule {
+  display: block;
+  white-space: nowrap;
+}
+
+.credit-schedule {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chat-composer-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chat-inbox-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-filter-chip {
+  padding: 7px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink-soft);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.chat-filter-chip[aria-pressed='true'] {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+
+.chat-filter-chip:focus-visible,
+.chat-thread-item:focus-visible,
+.chat-booking-card:focus-visible,
+.chat-composer button:focus-visible {
+  outline: 3px solid rgba(8, 124, 193, 0.35);
+  outline-offset: 2px;
+}
+
+.chat-inbox-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.chat-inbox-list-panel,
+.chat-inbox-detail {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.chat-thread-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-thread-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: #f7fafd;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-thread-item:hover {
+  border-color: var(--line-strong);
+}
+
+.chat-thread-item.is-selected {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.chat-thread-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.chat-thread-main strong {
+  color: var(--blue-deep);
+}
+
+.chat-thread-main > span {
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-thread-context {
+  color: var(--muted) !important;
+  font-size: 12px !important;
+}
+
+.chat-thread-side {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chat-unread {
+  display: inline-grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: #fff;
+  font-weight: 800;
+}
+
+.chat-inbox-thread-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chat-inbox-thread-head h3 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 18px;
+}
+
+.chat-inbox-thread-head p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.chat-booking-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.chat-booking-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-booking-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+}
+
+.chat-booking-card:hover {
+  border-color: var(--blue);
+}
+
+.chat-booking-main,
+.chat-booking-side {
+  display: grid;
+  gap: 3px;
+}
+
+.chat-booking-main strong {
+  color: var(--blue-deep);
+}
+
+.chat-booking-main span,
+.chat-booking-side > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.chat-booking-side {
+  justify-items: end;
+  text-align: right;
+}
+
+.chat-booking-link {
+  color: var(--blue) !important;
+  font-weight: 800;
+}
+
+.chat-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.chat-filter input {
+  width: 18px;
+  height: 18px;
+}
+
+@media (max-width: 900px) {
+  .chat-inbox-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .chat-page-head {
+    flex-direction: column;
+  }
+
+  .chat-message {
+    max-width: 92%;
+  }
+}
+
+@media (max-width: 620px) {
+  .chat-booking-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .chat-booking-side {
+    justify-items: start;
+    text-align: left;
+
+}
+}
+.credit-row-selected {
+  background: #eef4ff;
+}
+
+.credit-row-actions {
+  text-align: right;
+}
+
+.credit-detail {
+  margin-top: 8px;
+}
+
+.credit-detail-head {
+  align-items: flex-start;
+}
+
+.credit-detail-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.credit-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.credit-detail-main {
+  display: grid;
+  gap: 18px;
+}
+
+.credit-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.credit-totals > div {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #f8fbfd;
+}
+
+.credit-totals dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.credit-totals dd {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-total-zero {
+  border-color: #bfe3cb !important;
+  background: #f1fbf4 !important;
+}
+
+.credit-total-zero dd {
+  color: #15803d;
+}
+
+.credit-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.credit-history-head h3,
+.credit-payment-form h3,
+.credit-close-box h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.credit-payments td,
+.credit-payments th {
+  padding: 10px 12px;
+}
+
+.credit-closed-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.credit-payment-form,
+.credit-close-box {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px dashed var(--line-strong);
+}
+
+.credit-payment-fields {
+  display: grid;
+  grid-template-columns: minmax(140px, 180px) minmax(140px, 180px) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.credit-payment-fields .filter-field {
+  min-width: 0;
+}
+
+.credit-payment-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.credit-payment-actions {
+  flex-wrap: wrap;
+}
+
+.credit-close-box p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.customer-profile {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: #f8fbfd;
+}
+
+.customer-profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.customer-profile-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.customer-profile-main {
+  display: grid;
+  gap: 14px;
+}
+
+.customer-photo-wrap {
+  display: grid;
+  justify-items: start;
+}
+
+.customer-photo {
+  display: grid;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #e7eef7;
+  border: 1px solid var(--line-strong);
+}
+
+.customer-photo-fallback {
+  place-items: center;
+  color: var(--ink-soft);
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.customer-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.customer-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.customer-facts dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-size: 14px;
+  word-break: break-word;
+}
+
+.customer-photo-actions {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.customer-photo-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .credit-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .credit-payment-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .credit-filter-actions {
+    justify-content: stretch;
+  }
+
+  .credit-filter-actions .button {
+    flex: 1 1 140px;
+  }
+}
+
+@media (max-width: 640px) {
+  .credit-toolbar {
+    align-items: stretch;
+  }
+
+  .credit-toolbar .button {
+    width: 100%;
+  }
+
+  .credit-summary-item strong {
+    font-size: 18px;
+  }
+}
