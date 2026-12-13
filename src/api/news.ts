@@ -1,4 +1,4 @@
-import { ApiError, request } from './client';
+import { ApiError, request, requestForCurrentSession } from './client';
 
 /**
  * Noticias de `api-cu-planes`.
@@ -121,44 +121,53 @@ export function normalizeNewsPage(data: unknown): NewsPage {
   };
 }
 
-/** Noticias generales de la plataforma (`GET /news`). */
+/**
+ * Noticias generales de la plataforma (`GET /news`).
+ *
+ * Es una ruta con sesión: la petición viaja con la versión de sesión que la
+ * inició, así una respuesta que llega después de cambiar de cuenta no se
+ * pinta en el panel de la cuenta nueva.
+ */
 export async function fetchGeneralNews(
   query: NewsListQuery = {},
 ): Promise<NewsPage> {
   return normalizeNewsPage(
-    await request<unknown>('/news', {
+    await requestForCurrentSession<unknown>('/news', {
       params: { limit: query.limit, cursor: query.cursor },
     }),
   );
 }
 
-/** Noticias de una sede (`GET /establishments/:id/news`). */
+/** Noticias de una sede (`GET /establishments/:id/news`), ligada a la sesión. */
 export async function fetchVenueNews(
   establishmentId: string,
   query: NewsListQuery = {},
 ): Promise<NewsPage> {
   return normalizeNewsPage(
-    await request<unknown>(
+    await requestForCurrentSession<unknown>(
       `/establishments/${encodeURIComponent(establishmentId)}/news`,
       { params: { limit: query.limit, cursor: query.cursor } },
     ),
   );
 }
 
-/** Noticia general publicada por el Maestro (`POST /news`). */
+/** Noticia general publicada por el Maestro (`POST /news`), ligada a la sesión. */
 export async function publishGeneralNews(input: NewsInput): Promise<NewsItem> {
   return toCreated(
-    await request<unknown>('/news', { method: 'POST', data: input }),
+    await requestForCurrentSession<unknown>('/news', {
+      method: 'POST',
+      data: input,
+    }),
   );
 }
 
-/** Noticia de una sede (`POST /establishments/:id/news`). */
+/** Noticia de una sede (`POST /establishments/:id/news`), ligada a la sesión. */
 export async function publishVenueNews(
   establishmentId: string,
   input: NewsInput,
 ): Promise<NewsItem> {
   return toCreated(
-    await request<unknown>(
+    await requestForCurrentSession<unknown>(
       `/establishments/${encodeURIComponent(establishmentId)}/news`,
       { method: 'POST', data: input },
     ),

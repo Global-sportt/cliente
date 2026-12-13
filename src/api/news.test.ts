@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it } from 'vitest';
-import { ApiError } from './client';
+import { ApiError, login, logout } from './client';
+import { PREVIEW_USER } from '../auth/routePreview';
 import {
   fetchGeneralNews,
   fetchPublicNews,
@@ -179,6 +180,42 @@ describe('noticias: transporte', () => {
       status: 404,
       code: 'NEWS_NOT_FOUND',
     });
+  });
+});
+
+describe('noticias: sesión', () => {
+  it('descarta la noticia publicada si la cuenta cambia mientras la API responde', async () => {
+    let account = 'first';
+    transport = installTransport(async ({ url, method }) => {
+      const path = url ?? '';
+      if (path === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: account }, accessToken: account },
+        };
+      }
+      if (path === '/auth/logout') return { status: 204 };
+      if (path === '/news' && method === 'post') {
+        account = 'second';
+        await login('second@example.test', 'password');
+        return { status: 201, data: { ...panelItem, establishmentId: null } };
+      }
+      throw new Error(`Solicitud inesperada: ${path}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      await expect(
+        publishGeneralNews({ title: 'Aviso', body: 'Contenido' }),
+      ).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/news',
+        '/auth/login',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 });
 
