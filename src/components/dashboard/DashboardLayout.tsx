@@ -5,23 +5,10 @@ import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
+import { PANEL_SECTIONS } from '../../auth/panelAccess';
+import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
 import { routesPreviewOpen } from '../../auth/routePreview';
-
-const NAV = [
-  { to: '/panel', label: 'Dashboard', end: true, icon: 'home' },
-  { to: '/panel/establecimientos', label: 'Mis Establecimientos', icon: 'store' },
-  { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
-  { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
-  { to: '/panel/notificaciones', label: 'Notificaciones', icon: 'bell' },
-  { to: '/panel/noticias', label: 'Noticias', icon: 'news' },
-  { to: '/panel/promociones', label: 'Promociones', icon: 'tag' },
-  { to: '/panel/codigos', label: 'Códigos Promocionales', icon: 'ticket' },
-  { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
-  { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
-  { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
-  { to: '/panel/configuracion', label: 'Configuración', icon: 'settings' },
-] as const;
 
 function initials(name: string, email: string): string {
   const source = name.trim() || email;
@@ -40,6 +27,16 @@ export function DashboardLayout() {
       ? pickedVenueId
       : (venues[0]?.id ?? null);
   const permissions = usePermissions(establishmentId ?? undefined);
+  const capabilities = useCapabilities(establishmentId ?? undefined);
+  const accessReady = !permissions.isLoading && !capabilities.isLoading;
+  const visibleNav = PANEL_SECTIONS.filter(
+    (item) =>
+      accessReady &&
+      permissions.requirePermission(item.permission, {
+        scope: item.scope ?? 'tenant',
+      }) &&
+      (!item.capability || capabilities.hasCapability(item.capability)),
+  );
   const recaudoPath =
     establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
       ? `/panel/${establishmentId}/recaudo`
@@ -113,11 +110,11 @@ export function DashboardLayout() {
           <img src={logo} alt="" />
         </NavLink>
         <nav className="dash-nav" aria-label="Panel del propietario">
-          {NAV.map((item) => (
+          {visibleNav.map((item) => (
             <NavLink
-              key={item.to}
-              to={item.to}
-              end={'end' in item ? item.end : false}
+              key={item.path}
+              to={item.path}
+              end={item.end ?? false}
               className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
               onClick={() => setNavOpen(false)}
             >
@@ -207,7 +204,7 @@ export function DashboardLayout() {
                   <NavLink to="/panel/configuracion" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Configuración
                   </NavLink>
-                  <NavLink to="/" role="menuitem" onClick={() => setMenuOpen(false)}>
+                  <NavLink to="/cuenta" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Mi cuenta
                   </NavLink>
                   <button type="button" role="menuitem" onClick={() => void signOut()}>
