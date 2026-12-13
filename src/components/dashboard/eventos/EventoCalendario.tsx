@@ -1,0 +1,345 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { shouldRetry } from '../../../api/client';
+import {
+  apiMessage,
+  establishmentKeys,
+  fetchSpaces,
+} from '../../../api/establishments';
+import {
+  createScheduleBlock,
+  deleteScheduleBlock,
+  eventosKeys,
+  fetchCalendar,
+  fetchMatches,
+  scheduleConflict,
+  type Competition,
+  type ScheduleConflict,
+} from '../../../api/eventos';
+import { Alert } from '../../Alert';
+import { useToast } from '../../ToastProvider';
+import {
+  blockRange,
+  buildBlockInput,
+  conflictMessage,
+  formatBlockRange,
+  type BlockFormErrors,
+} from '../../../eventos/model';
+
+interface VenueOption {
+  id: string;
+  name: string;
+}
+
+function competitionVenues(competition: Competition): VenueOption[] {
+  const venues = (competition.venues ?? []).map((venue) => ({
+    id: venue.establishmentId,
+    name: venue.name,
+  }));
+  if (venues.length === 0) {
+    return [{ id: competition.establishmentId, name: 'Sede principal' }];
+  }
+  return venues;
+}
+
+/**
+ * Calendario de bloques de la competencia.
+ *
+ * Un bloque es una cancha ocupada de verdad: la API crea una reserva con la
+ * restricción de no solapamiento. Si la franja choca, el 409 trae el detalle y
+ * el formulario se conserva tal cual para corregir la hora o la cancha.
+ */
+export function EventoCalendario({
+  establishmentId,
+  competition,
+  canManage,
+}: {
+  establishmentId: string;
+  competition: Competition;
+  canManage: boolean;
+}) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const venues = useMemo(() => competitionVenues(competition), [competition]);
+  const [venueId, setVenueId] = useState(venues[0]?.id ?? '');
+  const [spaceId, setSpaceId] = useState('');
+  const [matchId, setMatchId] = useState('');
+  const [date, setDate] = useState('');
+  const [startsAt, setStartsAt] = useState('10:00');
+  const [endsAt, setEndsAt] = useState('11:30');
+  const [errors, setErrors] = useState<BlockFormErrors>({});
+  const [conflict, setConflict] = useState<ScheduleConflict | null>(null);
+  const [error, setError] = useState<unknown>(null);
+
+  useEffect(() => {
+    setVenueId(venues[0]?.id ?? '');
+  }, [venues]);
+
+  const spaces = useQueries({
+    queries: venues.map((venue) => ({
+      queryKey: establishmentKeys.spaces(venue.id),
+      queryFn: () => fetchSpaces(venue.id),
+      retry: shouldRetry,
+    })),
+  });
+  const venueSpaces =
+    spaces[venues.findIndex((venue) => venue.id === venueId)]?.data ?? [];
+
+  useEffect(() => {
+    setSpaceId('');
+  }, [venueId]);
+
+  const calendar = useQuery({
+    queryKey: eventosKeys.calendar(establishmentId, competition.id),
+    queryFn: () => fetchCalendar(establishmentId, competition.id, {}),
+    retry: (failureCount, failure) => {
+      // 404: la rama de la API con bloques aún no está desplegada.
+      if (failure && typeof failure === 'object' && 'status' in failure) {
+        if ((failure as { status?: number }).status === 404) return false;
+      }
+      return shouldRetry(failureCount, failure);
+    },
+  });
+
+  const matches = useQuery({
+    queryKey: eventosKeys.matches(establishmentId, competition.id),
+    queryFn: () => fetchMatches(establishmentId, competition.id, { status: 'scheduled' }),
+    retry: shouldRetry,
+  });
+
+  const scheduledMatchIds = useMemo(
+    () => new Set((calendar.data ?? []).map((block) => block.match.id)),
+    [calendar.data],
+  );
+  const availableMatches = useMemo(
+    () => (matches.data ?? []).filter((match) => !scheduledMatchIds.has(match.id)),
+    [matches.data, scheduledMatchIds],
+  );
+
+  const create = useMutation({
+    mutationFn: () => {
+      const built = buildBlockInput({
+        matchId,
+        establishmentId: venueId,
+        spaceId,
+        date,
+        startsAt,
+        endsAt,
+      });
+      if (!built.input) throw new Error('block-invalid');
+      return createScheduleBlock(establishmentId, competition.id, matchId, built.input);
+    },
+    onSuccess: async () => {
+      setConflict(null);
+      setError(null);
+      setMatchId('');
+      await queryClient.invalidateQueries({
+        queryKey: eventosKeys.calendar(establishmentId, competition.id),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: eventosKeys.matches(establishmentId, competition.id),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: eventosKeys.competition(establishmentId, competition.id),
+      });
+      toast.success({
+        title: 'Bloque reservado',
+        message: 'La cancha quedó ocupada en el calendario.',
+      });
+    },
+    onError: (failure) => {
+      const detail = scheduleConflict(failure);
+      if (detail) {
+        // Los datos del formulario se quedan como están: solo se explica el choque.
+        setConflict(detail);
+        setError(null);
+        return;
+      }
+      setConflict(null);
+      setError(failure);
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: (blockId: string) =>
+      deleteScheduleBlock(establishmentId, competition.id, blockId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: eventosKeys.calendar(establishmentId, competition.id),
+      });
+      toast.success({ title: 'Bloque liberado', message: 'La cancha volvió a estar libre.' });
+    },
+    onError: (failure) => setError(failure),
+  });
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setConflict(null);
+    const built = buildBlockInput({
+      matchId,
+      establishmentId: venueId,
+      spaceId,
+      date,
+      startsAt,
+      endsAt,
+    });
+    setErrors(built.errors);
+    if (!built.input) return;
+    create.mutate();
+  }
+
+  const rangeValid = Boolean(blockRange(date, startsAt, endsAt));
+
+  return (
+    <div>
+      {canManage ? (
+        <form className="dash-card evento-inline-form" onSubmit={submit} noValidate>
+          <h3 className="content-card-title">Nuevo bloque</h3>
+          <p className="content-field-hint">
+            Sede, cancha, fecha y rango del partido. Si la franja se solapa, tus datos
+            se conservan para corregir.
+          </p>
+          <div className="content-field-row">
+            <label className="content-field">
+              <span>Partido</span>
+              <select value={matchId} onChange={(event) => setMatchId(event.target.value)}>
+                <option value="">Elige partido</option>
+                {availableMatches.map((match) => (
+                  <option key={match.id} value={match.id}>
+                    {match.id.slice(0, 8)} · {match.scheduledAt ? 'programado' : 'sin fecha'}
+                  </option>
+                ))}
+              </select>
+              {errors.matchId ? <span className="field-error">{errors.matchId}</span> : null}
+            </label>
+            <label className="content-field">
+              <span>Sede</span>
+              <select value={venueId} onChange={(event) => setVenueId(event.target.value)}>
+                {venues.map((venue) => (
+                  <option key={venue.id} value={venue.id}>
+                    {venue.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="content-field">
+              <span>Cancha</span>
+              <select value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>
+                <option value="">Elige cancha</option>
+                {venueSpaces.map((space) => (
+                  <option key={space.id} value={space.id}>
+                    {space.name}
+                  </option>
+                ))}
+              </select>
+              {errors.spaceId ? <span className="field-error">{errors.spaceId}</span> : null}
+            </label>
+          </div>
+          <div className="content-field-row">
+            <label className="content-field">
+              <span>Fecha</span>
+              <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+              {errors.date ? <span className="field-error">{errors.date}</span> : null}
+            </label>
+            <label className="content-field">
+              <span>Inicio</span>
+              <input
+                type="time"
+                value={startsAt}
+                onChange={(event) => setStartsAt(event.target.value)}
+              />
+            </label>
+            <label className="content-field">
+              <span>Fin</span>
+              <input
+                type="time"
+                value={endsAt}
+                onChange={(event) => setEndsAt(event.target.value)}
+              />
+            </label>
+          </div>
+          {errors.range ? (
+            <p className="field-error" role="alert">
+              {errors.range}
+            </p>
+          ) : null}
+          {conflict ? (
+            <div className="alert" role="alert">
+              <p>{conflictMessage(conflict)}</p>
+              <p className="content-field-hint">
+                Cambia la hora, la fecha o la cancha; lo que ya escribiste sigue aquí.
+              </p>
+            </div>
+          ) : null}
+          {error ? <Alert error={error} /> : null}
+          <div className="content-actions">
+            <button
+              type="submit"
+              className="button button-primary button-compact"
+              disabled={create.isPending || !rangeValid}
+            >
+              {create.isPending ? 'Reservando…' : 'Reservar bloque'}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {calendar.isPending ? (
+        <p className="content-empty">Cargando el calendario…</p>
+      ) : calendar.isError ? (
+        <p className="content-empty">
+          No pudimos cargar el calendario de bloques: {apiMessage(calendar.error)}
+        </p>
+      ) : (calendar.data ?? []).length === 0 ? (
+        <p className="content-empty">No hay bloques reservados para esta competencia.</p>
+      ) : (
+        <div className="content-table-wrap">
+          <table className="content-table" aria-label="Bloques del calendario">
+            <thead>
+              <tr>
+                <th scope="col">Franja</th>
+                <th scope="col">Sede</th>
+                <th scope="col">Cancha</th>
+                <th scope="col">Partido</th>
+                <th scope="col">Duración</th>
+                {canManage ? (
+                  <th scope="col">
+                    <span className="content-visually-hidden">Acciones</span>
+                  </th>
+                ) : null}
+              </tr>
+            </thead>
+            <tbody>
+              {(calendar.data ?? []).map((block) => (
+                <tr key={block.id}>
+                  <td>
+                    <strong>{formatBlockRange(block.startsAt, block.endsAt)}</strong>
+                  </td>
+                  <td>{block.establishment.name}</td>
+                  <td>{block.space.name}</td>
+                  <td>
+                    {block.match.homeName} vs {block.match.awayName}
+                  </td>
+                  <td>{block.durationMinutes} min</td>
+                  {canManage ? (
+                    <td>
+                      <button
+                        type="button"
+                        className="button button-ghost button-compact"
+                        onClick={() => remove.mutate(block.id)}
+                        disabled={remove.isPending}
+                      >
+                        Liberar
+                      </button>
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
