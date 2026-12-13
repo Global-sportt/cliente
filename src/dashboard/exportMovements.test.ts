@@ -57,6 +57,8 @@ function ledgerEntry(
     jugador: { id: 'u1', displayName: 'Ana' },
     startsAt: '2026-11-10T15:00:00.000Z',
     endsAt: '2026-11-10T16:00:00.000Z',
+    // El ledger envía el descuento siempre (`'0'` sin código).
+    discountMinor: '0',
     currency: 'COP',
     cancelledAt: null,
     ...overrides,
@@ -76,7 +78,8 @@ function booking(overrides: Partial<Booking>): Booking {
     status: 'confirmed',
     paymentMethod: 'cash',
     totalMinor: '9000000',
-    currency: 'COP',
+    discountMinor: '0',
+        currency: 'COP',
     expiresAt: null,
     createdAt: '2026-12-01T12:00:00.000Z',
     updatedAt: '2026-12-01T12:00:00.000Z',
@@ -97,6 +100,7 @@ describe('recaudoSummaryFromLedger', () => {
         status: 'confirmed',
         paymentMethod: 'cash',
         totalMinor: '10000',
+        discountMinor: '0',
         currency: 'COP',
         cancelledAt: null,
       },
@@ -110,6 +114,7 @@ describe('recaudoSummaryFromLedger', () => {
         status: 'cancelled',
         paymentMethod: 'cash',
         totalMinor: '5000',
+        discountMinor: '0',
         currency: 'COP',
         cancelledAt: '2026-11-09T12:00:00.000Z',
       },
@@ -183,6 +188,7 @@ describe('movementRowsFromLedger', () => {
           status: 'confirmed',
           paymentMethod: 'transfer',
           totalMinor: '5000000',
+          discountMinor: '0',
           currency: 'COP',
           cancelledAt: null,
         },
@@ -195,8 +201,38 @@ describe('movementRowsFromLedger', () => {
       client: 'Ana',
       payment: 'Transferencia',
       amount: 50000,
+      // Sin descuento, el original y el cobrado coinciden.
+      discount: 0,
+      baseAmount: 50000,
       code: 'BK1',
     });
+  });
+
+  it('conserva el descuento del ledger para distinguir original de cobrado', () => {
+    const [row] = movementRowsFromLedger(
+      [
+        {
+          bookingId: 'b9',
+          publicCode: 'BK9',
+          espacio: { id: 's1', name: 'Cancha Norte' },
+          jugador: { id: 'u9', displayName: 'Ana' },
+          startsAt: '2026-12-05T23:30:00.000Z',
+          endsAt: '2026-12-06T00:30:00.000Z',
+          status: 'confirmed',
+          paymentMethod: 'cash',
+          totalMinor: '4500000',
+          discountMinor: '500000',
+          currency: 'COP',
+          cancelledAt: null,
+        },
+      ],
+      'America/Bogota',
+    );
+
+    // 4.500.000 cobrados con 500.000 de descuento: el original no se pierde.
+    expect(row.amount).toBe(45000);
+    expect(row.discount).toBe(5000);
+    expect(row.baseAmount).toBe(50000);
   });
 });
 

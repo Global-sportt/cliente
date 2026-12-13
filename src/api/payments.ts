@@ -28,7 +28,14 @@ export interface PaymentLedgerEntry {
   endsAt: string;
   status: BookingStatus;
   paymentMethod: PaymentMethod;
+  /** Importe cobrado (ya descontado), en unidades menores como string. */
   totalMinor: string;
+  /**
+   * Descuento guardado en la reserva, en unidades menores como string; el
+   * importe original es `totalMinor + discountMinor`. Sin descuento llega
+   * `'0'`, nunca ausente: el recaudo distingue original de cobrado.
+   */
+  discountMinor: string;
   currency: string;
   cancelledAt: string | null;
 }

@@ -389,6 +389,19 @@ export function ReportsPage() {
                   <small>{closedByLabel(item.closedByUserId)}</small>
                 </span>
                 <span>{formatMinor(item.totalMinor)}</span>
+                {/* Turnos agregados por la API en el cierre: se muestran tal
+                    como llegan (total, ajustes y abiertos), sin recalcular. */}
+                <span className="dash-close-shifts">
+                  {Number(item.shiftsCount ?? 0)} turno
+                  {Number(item.shiftsCount ?? 0) === 1 ? '' : 's'} ·{' '}
+                  {formatMinor(item.shiftsTotalMinor ?? '0')} · ajustes{' '}
+                  {formatMinor(item.shiftAdjustmentsMinor ?? '0')}
+                  {Number(item.openShiftsCount ?? 0) > 0
+                    ? ` · ${Number(item.openShiftsCount)} abierto${
+                        Number(item.openShiftsCount) === 1 ? '' : 's'
+                      }`
+                    : ''}
+                </span>
                 <div className="dash-close-actions">
                   <em>{item.reopenedAt ? 'Reabierto' : 'Cerrado'}</em>
                   <button
@@ -617,7 +630,15 @@ function MovementsDialog({
                       <td>{row.client}</td>
                       <td>{row.status}</td>
                       <td>{row.payment}</td>
-                      <td>{formatMinor(Math.round(row.amount * 100))}</td>
+                      <td>
+                        {formatMinor(Math.round(row.amount * 100))}
+                        {row.discount > 0 ? (
+                          <small className="report-discount-note">
+                            {' '}
+                            antes {formatMinor(Math.round(row.baseAmount * 100))}
+                          </small>
+                        ) : null}
+                      </td>
                       <td>{row.code}</td>
                     </tr>
                   ))}

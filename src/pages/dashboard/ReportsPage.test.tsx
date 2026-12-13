@@ -107,7 +107,8 @@ function booking(
     status,
     paymentMethod,
     totalMinor: '4500000',
-    currency: 'COP',
+    discountMinor: '0',
+        currency: 'COP',
     expiresAt: null,
     createdAt: '2026-11-30T12:00:00.000Z',
     updatedAt: '2026-11-30T12:00:00.000Z',
@@ -169,6 +170,12 @@ const dayCloses: DayClose[] = [
     noShowCount: 1,
     cancelledCount: 1,
     totalMinor: '241000000',
+    // Agregado de turnos que envía `day-close.service.ts`: dos turnos, con
+    // ajustes negativos y ninguno abierto al cerrar.
+    shiftsCount: 2,
+    shiftsTotalMinor: '20000000',
+    shiftAdjustmentsMinor: '-200000',
+    openShiftsCount: 0,
     currency: 'COP',
     spaceTotals: [],
   },
@@ -424,6 +431,7 @@ describe('ReportsPage', () => {
       status: 'confirmed',
       paymentMethod: 'cash',
       totalMinor: '4500000',
+      discountMinor: '0',
       currency: 'COP',
       cancelledAt: null,
     };
@@ -452,6 +460,39 @@ describe('ReportsPage', () => {
     expect(courts).not.toContain('Cancha Norte');
   });
 
+  it('muestra el descuento del ledger y los turnos del cierre sin perder importes', async () => {
+    perms.canViewRecaudo = true;
+    const entry: PaymentLedgerEntry = {
+      bookingId: 'ledger-2',
+      publicCode: 'L-2',
+      espacio: { id: 'space-9', name: 'Cancha Ledger' },
+      jugador: { id: 'player-9', displayName: 'Cliente Ledger' },
+      startsAt: '2026-12-04T15:00:00.000Z',
+      endsAt: '2026-12-04T16:00:00.000Z',
+      status: 'confirmed',
+      paymentMethod: 'cash',
+      // 45.000 cobrados sobre 50.000: el original viaja en `discountMinor`.
+      totalMinor: '4500000',
+      discountMinor: '500000',
+      currency: 'COP',
+      cancelledAt: null,
+    };
+    api.fetchLedger.mockResolvedValue([entry]);
+
+    renderPage();
+
+    // El cierre del fixture trae el agregado de turnos de `day-close.service.ts`.
+    expect(screen.getByText(/2 turnos ·.*ajustes/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ver en pantalla' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/antes/i)).toBeTruthy();
+    const amountCell = within(dialog).getByText(/antes/i).closest('td');
+    expect(amountCell?.textContent).toContain('45.000');
+    expect(amountCell?.textContent).toContain('50.000');
+  });
+
   it('muestra el error del ledger y se recupera al reintentar', async () => {
     perms.canViewRecaudo = true;
     const entry: PaymentLedgerEntry = {
@@ -464,6 +505,7 @@ describe('ReportsPage', () => {
       status: 'confirmed',
       paymentMethod: 'cash',
       totalMinor: '4500000',
+      discountMinor: '0',
       currency: 'COP',
       cancelledAt: null,
     };

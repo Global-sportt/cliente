@@ -149,6 +149,13 @@ export function reportMovementRows(
       statusCode: booking.status,
       paymentMethod: booking.paymentMethod,
       amount: Number(minorValue(booking.finalMinor)) / 100,
+      // El reporte mensual trae el descuento de cada reserva: el importe
+      // original (`baseMinor`) se conserva para el export y el detalle.
+      discount: Number(minorValue(booking.discountMinor)) / 100,
+      baseAmount:
+        (Number(minorValue(booking.finalMinor)) +
+          Number(minorValue(booking.discountMinor))) /
+        100,
       currency: booking.currency,
       code: booking.publicCode,
     }));

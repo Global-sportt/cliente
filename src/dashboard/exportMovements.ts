@@ -21,6 +21,10 @@ export interface MovementRow {
   paymentMethod: PaymentMethod;
   /** Unidades mayores (la API envía menores como string decimal). */
   amount: number;
+  /** Descuento aplicado, en unidades mayores; `0` si no hubo código. */
+  discount: number;
+  /** Importe original (antes del descuento), en unidades mayores. */
+  baseAmount: number;
   currency: string;
   code: string;
 }
@@ -83,6 +87,11 @@ export function movementRows(
         statusCode: booking.status,
         paymentMethod: booking.paymentMethod,
         amount: Number(booking.totalMinor) / 100,
+        // La reserva trae `discountMinor` cuando aplicó un código; el importe
+        // original se reconstruye sumándolo al cobrado.
+        discount: Number(booking.discountMinor ?? 0) / 100,
+        baseAmount:
+          (Number(booking.totalMinor) + Number(booking.discountMinor ?? 0)) / 100,
         currency: booking.currency,
         code: booking.publicCode,
       };
@@ -126,6 +135,10 @@ export function movementRowsFromLedger(
         statusCode: entry.status,
         paymentMethod: entry.paymentMethod,
         amount: Number(entry.totalMinor) / 100,
+        // `discountMinor` viaja siempre (`'0'` sin código): el ledger conserva
+        // el importe original y el cobrado, sin recalcular nada en el cliente.
+        discount: Number(entry.discountMinor) / 100,
+        baseAmount: (Number(entry.totalMinor) + Number(entry.discountMinor)) / 100,
         currency: entry.currency,
         code: entry.publicCode,
       };

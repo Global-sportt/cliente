@@ -147,6 +147,14 @@ export interface DayClose {
   noShowCount: number;
   cancelledCount: number;
   totalMinor: string;
+  /** Turnos agregados al cierre (los que la sede tenía ese día). */
+  shiftsCount: number;
+  /** Total cobrado en turnos, en unidades menores como string. */
+  shiftsTotalMinor: string;
+  /** Ajustes manuales de esos turnos (pueden ser negativos). */
+  shiftAdjustmentsMinor: string;
+  /** Turnos que seguían abiertos al cerrar el día. */
+  openShiftsCount: number;
   currency: string;
   spaceTotals: DayCloseSpaceTotal[];
 }
