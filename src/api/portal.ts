@@ -1,5 +1,6 @@
 import { ApiError, request, requestForCurrentSession } from './client';
 import type { CreatedEstablishment } from './establishments';
+import { contentFingerprint } from '../lib/fingerprint';
 
 /**
  * Alta de sede desde el portal. El wizard nunca crea la cuenta por separado:
@@ -52,6 +53,27 @@ export interface OwnerOnboardingResult {
 
 export const PORTAL_ESTABLISHMENT_IDEMPOTENCY_PREFIX = 'establishment-onboarding-v1';
 
+/**
+ * La clave cubre el cuerpo exacto: repetir los mismos datos devuelve el alta
+ * original, pero corregir cualquier campo (aunque el slug se mantenga) usa otra
+ * clave en vez de provocar un 409 por reutilizar la clave con otros datos.
+ */
+export function establishmentIdempotencyKey(
+  input: PortalEstablishmentInput,
+): string {
+  return [
+    PORTAL_ESTABLISHMENT_IDEMPOTENCY_PREFIX,
+    input.slug,
+    contentFingerprint({
+      name: input.name,
+      slug: input.slug,
+      timezone: input.timezone,
+      currency: input.currency,
+      transferKey: input.transferKey,
+    }),
+  ].join(':');
+}
+
 /** Dueño nuevo + primera sede en una sola petición. */
 export function onboardOwner(input: OwnerOnboardingInput): Promise<OwnerOnboardingResult> {
   return request<OwnerOnboardingResult>('/portal/owner-onboarding', {
@@ -66,11 +88,12 @@ export function onboardOwner(input: OwnerOnboardingInput): Promise<OwnerOnboardi
  */
 export function createPortalEstablishment(
   input: PortalEstablishmentInput,
+  idempotencyKey: string = establishmentIdempotencyKey(input),
 ): Promise<CreatedEstablishment> {
   return requestForCurrentSession<CreatedEstablishment>('/portal/establishments', {
     method: 'POST',
     headers: {
-      'Idempotency-Key': `${PORTAL_ESTABLISHMENT_IDEMPOTENCY_PREFIX}:${input.slug}`,
+      'Idempotency-Key': idempotencyKey,
     },
     data: input,
   });
@@ -105,4 +128,13 @@ export function isIdempotencyKeyReused(error: unknown): boolean {
     error.status === 409 &&
     error.code === 'IDEMPOTENCY_KEY_REUSED'
   );
+}
+
+/**
+ * La petición salió con una sesión que ya no es la actual (otra cuenta entró,
+ * o el usuario salió). La respuesta no debe adoptarse ni mostrarse: pertenece
+ * a la sesión anterior.
+ */
+export function isSessionChanged(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'SESSION_CHANGED';
 }

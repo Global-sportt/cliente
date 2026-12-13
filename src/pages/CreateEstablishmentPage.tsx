@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ApiError, login as apiLogin } from '../api/client';
+import { ApiError, currentSessionVersion, login as apiLogin } from '../api/client';
 import {
   establishmentKeys,
   type MyEstablishment,
@@ -12,6 +12,7 @@ import {
   createPortalEstablishment,
   isAccountAlreadyExists,
   isIdempotencyKeyReused,
+  isSessionChanged,
   isSlugTaken,
   onboardOwner,
   type OwnerOnboardingResult,
@@ -27,7 +28,12 @@ import { FullPageLoader } from '../components/FullPageLoader';
 import { RegisterUserLayout } from '../components/RegisterUserLayout';
 import { selectEstablishment } from '../dashboard/activeVenue';
 import {
-  clearEstablishmentDraft,
+  establishmentAttemptFor,
+  clearEstablishmentAttempt,
+} from '../lib/onboardingAttempt';
+import {
+  adoptEstablishmentDraft,
+  clearEstablishmentDraftIfCurrent,
   readEstablishmentDraft,
   saveEstablishmentDraft,
 } from '../lib/onboardingDraft';
@@ -82,7 +88,11 @@ export function CreateEstablishmentPage() {
 
   if (status === 'loading') return <FullPageLoader />;
   if (status === 'restore-error') return <SessionRestoreError />;
-  if (status === 'authenticated' && user) return <VenueForSession user={user} />;
+  // `key` por cuenta: al cambiar de sesión en la misma pestaña el asistente se
+  // reinicia y no conserva ni muestra el formulario de la cuenta anterior.
+  if (status === 'authenticated' && user) {
+    return <VenueForSession key={user.id} user={user} />;
+  }
   return <NewOwnerWizard />;
 }
 
@@ -94,8 +104,16 @@ function VenueForSession({ user }: { user: PublicUser }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { memberships, isLoading, error, refetch } = useMemberships();
-  const [initialDraft] = useState(() => readEstablishmentDraft());
+  const [initialDraft] = useState(() => adoptEstablishmentDraft(user.id));
   const [problem, setProblem] = useState<unknown>(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const {
     register,
@@ -120,18 +138,29 @@ function VenueForSession({ user }: { user: PublicUser }) {
 
   const onSubmit = handleSubmit(async (values) => {
     setProblem(null);
-    // El borrador también cubre el abandono: al volver, los mismos datos y la
-    // misma clave de idempotencia recuperan el resultado original.
-    saveEstablishmentDraft(values);
+    // El intento guarda cuerpo y clave exactos de esta cuenta: si la respuesta
+    // se pierde, reintentar recupera el alta original en vez de duplicarla.
+    const attempt = establishmentAttemptFor(user.id, values);
+    saveEstablishmentDraft(attempt.input, user.id);
     try {
-      const created = await createPortalEstablishment(values);
-      clearEstablishmentDraft();
+      const created = await createPortalEstablishment(
+        attempt.input,
+        attempt.idempotencyKey,
+      );
+      clearEstablishmentAttempt(user.id);
+      // Solo se borra el borrador que se envió: una respuesta anterior no puede
+      // borrar un borrador nuevo.
+      clearEstablishmentDraftIfCurrent(attempt.input, user.id);
+      if (!alive.current) return;
       await queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
       selectEstablishment(created.id);
       // `navigate` puede devolver una promesa (router de datos): se espera para
       // no dejar la navegación sin manejar dentro del flujo de creación.
       await navigate('/panel', { replace: true });
     } catch (failure) {
+      // La respuesta pertenece a una sesión que ya no es la actual: no se
+      // adopta ni se muestra a la cuenta que ahora usa la pestaña.
+      if (!alive.current || isSessionChanged(failure)) return;
       if (isSlugTaken(failure) || isIdempotencyKeyReused(failure)) {
         setError('slug', {
           message: slugConflictMessage(failure),
@@ -168,6 +197,7 @@ function VenueForSession({ user }: { user: PublicUser }) {
           errors={errors}
           slugTouched={slugTouched}
           onSlugInput={() => setSlugTouched(true)}
+          disabled={isSubmitting}
         />
 
         <div className="register-user-callout" role="note">
@@ -270,6 +300,14 @@ function NewOwnerWizard() {
     result: OwnerOnboardingResult;
     email: string;
   } | null>(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const venueForm = useForm<OwnerEstablishmentValues>({
     resolver: zodResolver(ownerEstablishmentSchema),
@@ -310,6 +348,9 @@ function NewOwnerWizard() {
     setProblem(null);
     setDuplicate(false);
 
+    const submitted = draft;
+    const sessionAtSubmit = currentSessionVersion();
+
     try {
       const result = await onboardOwner({
         user: {
@@ -318,19 +359,30 @@ function NewOwnerWizard() {
           displayName: values.displayName,
           password: values.password,
         },
-        establishment: { ...draft },
+        establishment: { ...submitted },
       });
-      clearEstablishmentDraft();
+      // Solo se borra el borrador enviado: una respuesta tarde no borra uno
+      // nuevo, ni deja datos de esta cuenta en la clave anónima para otra.
+      clearEstablishmentDraftIfCurrent(submitted);
+
+      // Respuesta abandonada: si el usuario salió de la página o la sesión
+      // cambió (otra cuenta entró, se cerró sesión), no se inicia sesión con
+      // las credenciales de este alta ni se muestra su correo.
+      if (!alive.current) return;
+      if (currentSessionVersion() !== sessionAtSubmit) return;
 
       // La API puede exigir verificar el correo antes de abrir sesión. Cuando
       // el login funciona, el usuario entra directo al panel con su sede.
       if (await tryLogin(values.email, values.password)) {
+        if (!alive.current) return;
         selectEstablishment(result.establishment.id);
         await navigate('/panel', { replace: true });
         return;
       }
+      if (!alive.current) return;
       setCreated({ result, email: values.email });
     } catch (failure) {
+      if (!alive.current) return;
       if (isAccountAlreadyExists(failure)) {
         setDuplicate(true);
         setProblem(
@@ -440,7 +492,13 @@ function NewOwnerWizard() {
         </form>
       ) : (
         <>
-          {draft && <DraftSummary draft={draft} onEdit={editVenue} />}
+          {draft && (
+            <DraftSummary
+              draft={draft}
+              onEdit={editVenue}
+              disabled={accountForm.formState.isSubmitting}
+            />
+          )}
 
           <form className="register-user-form" onSubmit={submitAccount} noValidate>
             <h2 className="onboarding-heading">Tu cuenta</h2>
@@ -585,11 +643,13 @@ function VenueFields({
   errors,
   slugTouched,
   onSlugInput,
+  disabled = false,
 }: {
   register: ReturnType<typeof useForm<OwnerEstablishmentValues>>['register'];
   errors: EstablishmentErrors;
   slugTouched: boolean;
   onSlugInput: () => void;
+  disabled?: boolean;
 }) {
   return (
     <>
@@ -603,6 +663,7 @@ function VenueFields({
         type="text"
         placeholder="Ej. Cancha Norte"
         required
+        disabled={disabled}
         error={errors.name?.message}
         {...register('name')}
       />
@@ -618,6 +679,7 @@ function VenueFields({
         autoComplete="off"
         placeholder="cancha-norte"
         required
+        disabled={disabled}
         hint={
           slugTouched
             ? 'Solo minúsculas, números y guiones.'
@@ -638,6 +700,7 @@ function VenueFields({
           type="text"
           placeholder="America/Bogota"
           required
+          disabled={disabled}
           error={errors.timezone?.message}
           {...register('timezone')}
         />
@@ -652,6 +715,7 @@ function VenueFields({
           placeholder="COP"
           maxLength={3}
           required
+          disabled={disabled}
           error={errors.currency?.message}
           {...register('currency')}
         />
@@ -668,6 +732,7 @@ function VenueFields({
         autoComplete="off"
         placeholder="Dato bancario o referencia (4 a 120 caracteres)"
         required
+        disabled={disabled}
         error={errors.transferKey?.message}
         {...register('transferKey')}
       />
@@ -678,9 +743,11 @@ function VenueFields({
 function DraftSummary({
   draft,
   onEdit,
+  disabled = false,
 }: {
   draft: OwnerEstablishmentValues;
   onEdit: () => void;
+  disabled?: boolean;
 }) {
   return (
     <section className="onboarding-summary" aria-label="Resumen de la sede">
@@ -698,7 +765,12 @@ function DraftSummary({
           {draft.timezone} · {draft.currency}
         </strong>
       </div>
-      <button type="button" className="text-link" onClick={onEdit}>
+      <button
+        type="button"
+        className="text-link"
+        onClick={onEdit}
+        disabled={disabled}
+      >
         Editar sede
       </button>
     </section>

@@ -9,8 +9,15 @@ import {
  * Solo guarda los datos públicos de la sede (nombre, slug, zona, moneda y
  * llave). Nunca persiste cédula, correo ni contraseña: esos campos viven en el
  * formulario y se pierden al recargar, a propósito.
+ *
+ * Sin sesión vive en la clave anónima: es el traspaso intencional que sobrevive
+ * al login. Con sesión vive en una clave por cuenta, de modo que los datos de
+ * un alta autenticada de una cuenta nunca se muestren ni se reenvíen a otra
+ * que use la misma pestaña.
  */
 export const ONBOARDING_DRAFT_KEY = 'globalsport.onboarding.establishment.v1';
+
+export const ONBOARDING_OWNER_DRAFT_PREFIX = `${ONBOARDING_DRAFT_KEY}.owner.`;
 
 type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -24,14 +31,19 @@ function draftStorage(): DraftStorage | null {
   }
 }
 
-/** Devuelve el borrador solo si sigue siendo una sede válida. */
-export function readEstablishmentDraft(): OwnerEstablishmentValues | null {
-  const storage = draftStorage();
-  if (!storage) return null;
+function draftKey(ownerUserId?: string | null): string {
+  return ownerUserId
+    ? `${ONBOARDING_OWNER_DRAFT_PREFIX}${ownerUserId}`
+    : ONBOARDING_DRAFT_KEY;
+}
 
+function readDraftAt(
+  storage: DraftStorage,
+  key: string,
+): OwnerEstablishmentValues | null {
   let raw: string | null;
   try {
-    raw = storage.getItem(ONBOARDING_DRAFT_KEY);
+    raw = storage.getItem(key);
   } catch {
     return null;
   }
@@ -45,28 +57,89 @@ export function readEstablishmentDraft(): OwnerEstablishmentValues | null {
   }
 }
 
-/** Guarda y devuelve el borrador normalizado; descarta claves desconocidas. */
-export function saveEstablishmentDraft(
+function writeDraftAt(
+  storage: DraftStorage,
+  key: string,
   values: OwnerEstablishmentValues,
 ): OwnerEstablishmentValues {
   const normalized = ownerEstablishmentSchema.parse(values);
-  const storage = draftStorage();
-  if (storage) {
-    try {
-      storage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(normalized));
-    } catch {
-      /* sin almacenamiento el wizard sigue funcionando en memoria */
-    }
+  try {
+    storage.setItem(key, JSON.stringify(normalized));
+  } catch {
+    /* sin almacenamiento el wizard sigue funcionando en memoria */
   }
   return normalized;
 }
 
-export function clearEstablishmentDraft(): void {
-  const storage = draftStorage();
-  if (!storage) return;
+function removeDraftAt(storage: DraftStorage, key: string): void {
   try {
-    storage.removeItem(ONBOARDING_DRAFT_KEY);
+    storage.removeItem(key);
   } catch {
     /* nada que limpiar */
   }
+}
+
+/** Devuelve el borrador solo si sigue siendo una sede válida. */
+export function readEstablishmentDraft(
+  ownerUserId?: string | null,
+): OwnerEstablishmentValues | null {
+  const storage = draftStorage();
+  if (!storage) return null;
+  return readDraftAt(storage, draftKey(ownerUserId));
+}
+
+/** Guarda y devuelve el borrador normalizado; descarta claves desconocidas. */
+export function saveEstablishmentDraft(
+  values: OwnerEstablishmentValues,
+  ownerUserId?: string | null,
+): OwnerEstablishmentValues {
+  const storage = draftStorage();
+  if (!storage) return ownerEstablishmentSchema.parse(values);
+  return writeDraftAt(storage, draftKey(ownerUserId), values);
+}
+
+export function clearEstablishmentDraft(ownerUserId?: string | null): void {
+  const storage = draftStorage();
+  if (!storage) return;
+  removeDraftAt(storage, draftKey(ownerUserId));
+}
+
+/**
+ * Borra el borrador solo si sigue guardado exactamente lo que se envió: una
+ * respuesta que llega tarde no puede borrar un borrador nuevo del usuario.
+ */
+export function clearEstablishmentDraftIfCurrent(
+  values: OwnerEstablishmentValues,
+  ownerUserId?: string | null,
+): void {
+  const storage = draftStorage();
+  if (!storage) return;
+  const key = draftKey(ownerUserId);
+  const stored = readDraftAt(storage, key);
+  if (!stored) return;
+  const submitted = ownerEstablishmentSchema.parse(values);
+  if (JSON.stringify(stored) !== JSON.stringify(submitted)) return;
+  removeDraftAt(storage, key);
+}
+
+/**
+ * Primer borrador de la cuenta autenticada.
+ *
+ * Consume el borrador anónimo — el traspaso intencional tras iniciar sesión — y
+ * lo mueve a la clave de la cuenta. Se elimina siempre de la clave anónima para
+ * que otra cuenta en la misma pestaña no lo vea.
+ */
+export function adoptEstablishmentDraft(
+  ownerUserId: string,
+): OwnerEstablishmentValues | null {
+  const storage = draftStorage();
+  if (!storage) return null;
+
+  const own = readDraftAt(storage, draftKey(ownerUserId));
+  const anonymous = readDraftAt(storage, ONBOARDING_DRAFT_KEY);
+  if (anonymous) removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
+
+  if (own) return own;
+  if (!anonymous) return null;
+  return writeDraftAt(storage, draftKey(ownerUserId), anonymous);
 }
