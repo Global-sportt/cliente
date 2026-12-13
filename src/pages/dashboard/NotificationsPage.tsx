@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   bookingNoticeKeys,
@@ -7,6 +7,7 @@ import {
 } from '../../api/bookingNotices';
 import { shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
+import { useAuth } from '../../auth/AuthProvider';
 import { BookingNoticeDialog } from '../../components/dashboard/BookingNoticeDialog';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import {
@@ -14,11 +15,27 @@ import {
   STATUS_LABEL,
 } from '../../dashboard/bookingView';
 import { formatMinor } from '../../dashboard/model';
+import {
+  markNoticeRead,
+  noticeReadSnapshot,
+  readNoticeIds,
+  subscribeNoticeRead,
+} from '../../dashboard/noticeReadState';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { formatSchedule } from '../../dashboard/venueTime';
 
 export function NotificationsPage() {
   const data = useVenueData();
+  const { user } = useAuth();
+  const readVersion = useSyncExternalStore(
+    subscribeNoticeRead,
+    noticeReadSnapshot,
+    noticeReadSnapshot,
+  );
+  const readIds = useMemo(
+    () => readNoticeIds(data.establishmentId, user?.id),
+    [data.establishmentId, user?.id, readVersion],
+  );
   const [selected, setSelected] = useState<BookingNotice | null>(null);
 
   // Un aviso pertenece a una sede: al cambiarla, el diálogo anterior deja de
@@ -26,6 +43,13 @@ export function NotificationsPage() {
   useEffect(() => {
     setSelected(null);
   }, [data.establishmentId]);
+
+  const openNotice = (notice: BookingNotice) => {
+    // Se marca al abrir, no al recibir: el historial no se borra y el aviso
+    // sigue visible aunque la sede apague la notificación al Dueño.
+    markNoticeRead(data.establishmentId, user?.id, notice.id);
+    setSelected(notice);
+  };
 
   const notices = useQuery({
     queryKey: bookingNoticeKeys.list(data.establishmentId ?? 'none'),
@@ -113,8 +137,18 @@ export function NotificationsPage() {
 
       {canRenderList && notices.isSuccess && notices.data.length > 0 ? (
         <ul className="dash-notice-list">
+          {/* El listado es el historial que devuelve la API: no se filtra por
+              el estado actual de la reserva ni por la opción de notificar al
+              Dueño. Un aviso de una reserva ya cancelada o de una sede que
+              apagó la opción sigue visible. */}
           {notices.data.map((notice) => {
             const status = statusByBooking.get(notice.bookingId);
+            const kind = notice.kind ?? 'created';
+            const title =
+              kind === 'cancelled' ? 'Reserva cancelada' : 'Reserva nueva';
+            // `readAt` es la fuente definitiva cuando la API la publique; el
+            // estado local cubre el contrato actual, que aún no la devuelve.
+            const unread = !readIds.has(notice.id) && !notice.recipient.readAt;
             const schedule = formatSchedule(
               notice.startsAt,
               notice.endsAt,
@@ -125,14 +159,17 @@ export function NotificationsPage() {
               <li key={notice.id}>
                 <button
                   type="button"
-                  className="dash-notice"
-                  onClick={() => setSelected(notice)}
+                  className={`dash-notice${unread ? ' is-unread' : ''}`}
+                  aria-label={`${unread ? 'Aviso sin leer: ' : ''}${title} · ${notice.space.name}`}
+                  onClick={() => openNotice(notice)}
                 >
                   <span className="dash-notice-icon" aria-hidden="true">
                     <BellGlyph />
                   </span>
                   <span className="dash-notice-body">
-                    <strong>Reserva nueva · {notice.space.name}</strong>
+                    <strong>
+                      {title} · {notice.space.name}
+                    </strong>
                     <span>{schedule.schedule}</span>
                     <span>
                       {notice.client.displayName?.trim() || 'Jugador'} ·{' '}
@@ -141,6 +178,9 @@ export function NotificationsPage() {
                     </span>
                   </span>
                   <span className="dash-notice-side">
+                    {unread ? (
+                      <span className="dash-pill dash-pill-ok">Nuevo</span>
+                    ) : null}
                     {status ? (
                       <span
                         className={

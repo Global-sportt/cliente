@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BookingNotice } from '../../api/bookingNotices';
 import { installTransport } from '../../api/testTransport';
@@ -69,12 +70,14 @@ function renderDialog(onClose = vi.fn()) {
   render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <BookingNoticeDialog
-          notice={notice}
-          establishmentId="est-1"
-          timeZone="America/Bogota"
-          onClose={onClose}
-        />
+        <MemoryRouter>
+          <BookingNoticeDialog
+            notice={notice}
+            establishmentId="est-1"
+            timeZone="America/Bogota"
+            onClose={onClose}
+          />
+        </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );

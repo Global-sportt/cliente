@@ -6,11 +6,19 @@ export type BookingNoticeStatus = 'delivered' | 'failed';
 export type BookingNoticeRecipientRole = 'staff' | 'owner';
 
 /**
+ * Hecho que origina el aviso: la creación y la cancelación de una reserva son
+ * avisos distintos. El campo es opcional para tolerar una API que aún no lo
+ * publica; sin él se asume `created`.
+ */
+export type BookingNoticeKind = 'created' | 'cancelled';
+
+/**
  * Aviso interno de reserva que la API entrega al Administrador de la sede y,
  * si la sede lo activa, al Dueño. No es la notificación del jugador.
  */
 export interface BookingNotice {
   id: string;
+  kind?: BookingNoticeKind;
   status: BookingNoticeStatus;
   attempts: number;
   failureReason: string | null;
@@ -28,6 +36,7 @@ export interface BookingNotice {
   recipient: {
     role: BookingNoticeRecipientRole;
     status: BookingNoticeStatus;
+    readAt?: string | null;
   };
   createdAt: string;
 }

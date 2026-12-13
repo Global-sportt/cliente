@@ -40,6 +40,16 @@ vi.mock('../../dashboard/useVenueData', () => ({
   useVenueData: () => api.data,
 }));
 
+const resolve = vi.hoisted(() => ({ resolveEstablishmentBooking: vi.fn() }));
+
+vi.mock('../../api/resolveBooking', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/resolveBooking')>();
+  return {
+    ...actual,
+    resolveEstablishmentBooking: resolve.resolveEstablishmentBooking,
+  };
+});
+
 import { ToastProvider } from '../../components/ToastProvider';
 import { ApiError } from '../../api/client';
 import { ReservationsPage } from './ReservationsPage';
@@ -156,11 +166,11 @@ function baseData(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderPage() {
+function renderPage(path = '/panel/est-1/reservas') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/panel/est-1/reservas']}>
+      <MemoryRouter initialEntries={[path]}>
         <ToastProvider>
           <ReservationsPage />
         </ToastProvider>
@@ -375,5 +385,13 @@ describe('ReservationsPage', () => {
     renderPage();
 
     expect(await screen.findByText('sin conexión')).toBeTruthy();
+  });
+
+  it('abre la reserva enlazada desde un aviso aunque no esté en la página', async () => {
+    resolve.resolveEstablishmentBooking.mockResolvedValue(booking(11, 'cancelled'));
+    renderPage('/panel/est-1/reservas?reserva=bk-11');
+
+    expect(await screen.findByText('Detalle de la reserva · R-11')).toBeTruthy();
+    expect(resolve.resolveEstablishmentBooking).toHaveBeenCalledWith('est-1', 'bk-11');
   });
 });
