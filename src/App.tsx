@@ -21,6 +21,8 @@ import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { EstablecimientosPage } from './pages/dashboard/EstablecimientosPage';
 import { NoticiasPage } from './pages/dashboard/NoticiasPage';
 import { NotificationsPage } from './pages/dashboard/NotificationsPage';
+import { ShiftsPage } from './pages/dashboard/ShiftsPage';
+import { TeamPage } from './pages/dashboard/TeamPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
@@ -73,6 +75,8 @@ export default function App() {
             <Route path="/panel/establecimientos" element={<EstablecimientosPage />} />
             <Route path="/panel/canchas" element={<CourtsPage />} />
             <Route path="/panel/reservas" element={<ReservationsPage />} />
+            <Route path="/panel/operacion" element={<ShiftsPage />} />
+            <Route path="/panel/equipo" element={<TeamPage />} />
             <Route path="/panel/notificaciones" element={<NotificationsPage />} />
             <Route path="/panel/noticias" element={<NoticiasPage />} />
             <Route path="/panel/promociones" element={<PromocionesPage />} />
