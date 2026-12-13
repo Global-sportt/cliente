@@ -21,3 +21,28 @@ export function canOverrideOpenShifts(options: {
 }): boolean {
   return options.hasUpdatePermission;
 }
+
+/** Sede y fecha que viajan a `closeDay` / `reopenDay`. */
+export interface DayCloseTarget {
+  establishmentId: string;
+  date: string;
+}
+
+/**
+ * Destino del override tras un 409 de turnos abiertos.
+ *
+ * El conflicto pertenece a la petición que falló: se devuelve su sede y fecha
+ * solo mientras la pantalla siga mostrando esa misma jornada. Si el dueño
+ * cambió de sede o de día mientras la petición estaba en vuelo, no se ofrece el
+ * override —cerraría otra jornada— ni se repite el aviso de la anterior.
+ */
+export function openShiftsConflictTarget(
+  error: unknown,
+  attempted: DayCloseTarget | undefined,
+  current: DayCloseTarget | null,
+): DayCloseTarget | null {
+  if (!isOpenShiftsConflict(error) || !attempted || !current) return null;
+  if (attempted.establishmentId !== current.establishmentId) return null;
+  if (attempted.date !== current.date) return null;
+  return attempted;
+}
