@@ -57,10 +57,10 @@ describe('safeImageUrl', () => {
 });
 
 describe('venueDistanceLabel', () => {
-  it('formatea la distancia enviada por el servicio', () => {
-    expect(venueDistanceLabel(0.35)).toBe('350 m');
-    expect(venueDistanceLabel(3.24)).toBe('3,2 km');
-    expect(venueDistanceLabel(12)).toBe('12 km');
+  it('formatea la distancia en metros enviada por el servicio', () => {
+    expect(venueDistanceLabel(350)).toBe('350 m');
+    expect(venueDistanceLabel(3240)).toBe('3,2 km');
+    expect(venueDistanceLabel(12000)).toBe('12 km');
   });
 
   it('no inventa distancia si falta o es inválida', () => {

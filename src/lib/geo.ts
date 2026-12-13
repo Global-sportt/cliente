@@ -57,29 +57,29 @@ export function safeImageUrl(value: string | null | undefined): string | null {
 }
 
 /**
- * Etiqueta de distancia. Devuelve `null` si el servicio no envió un número
- * válido: el portal no inventa distancias cuando falta la ubicación.
+ * Etiqueta de distancia en metros. Devuelve `null` si el servicio no envió un
+ * número válido: el portal no inventa distancias cuando falta la ubicación.
  */
 export function venueDistanceLabel(
-  distanceKm: number | null | undefined,
+  distanceMeters: number | null | undefined,
 ): string | null {
   if (
-    typeof distanceKm !== 'number' ||
-    !Number.isFinite(distanceKm) ||
-    distanceKm < 0
+    typeof distanceMeters !== 'number' ||
+    !Number.isFinite(distanceMeters) ||
+    distanceMeters < 0
   ) {
     return null;
   }
 
-  if (distanceKm < 1) {
-    const meters = Math.max(0, Math.round((distanceKm * 1000) / 50) * 50);
+  if (distanceMeters < 1000) {
+    const meters = Math.max(0, Math.round(distanceMeters / 50) * 50);
     return `${meters} m`;
   }
 
   const formatted = new Intl.NumberFormat('es-CO', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 1,
-  }).format(distanceKm);
+  }).format(distanceMeters / 1000);
   return `${formatted} km`;
 }
 
