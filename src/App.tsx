@@ -42,6 +42,7 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/registro" element={<RegisterPage />} />
       <Route path="/registro/establecimiento" element={<RegisterEstablishmentPage />} />
+      <Route path="/crear-establecimiento" element={<RegisterEstablishmentPage />} />
       <Route path="/recuperar" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />

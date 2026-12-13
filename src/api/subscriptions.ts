@@ -1,4 +1,4 @@
-import { ApiError, requestForCurrentSession } from './client';
+import { ApiError, request, requestForCurrentSession } from './client';
 
 /**
  * Planes y suscripción de una sede.
@@ -279,6 +279,90 @@ export async function fetchPlanCatalog(): Promise<PlanCatalog> {
     throw contractError(
       'PLAN_CATALOG_CONTRACT_INVALID',
       'La API devolvió un catálogo de planes vacío.',
+    );
+  }
+
+  return {
+    currency: readString(data.currency) ?? 'COP',
+    periodicities: Array.isArray(data.periodicities)
+      ? data.periodicities.filter(
+          (item): item is Periodicity =>
+            typeof item === 'string' && PERIODICITIES.has(item),
+        )
+      : [...PLAN_PERIODICITIES],
+    plans,
+  };
+}
+
+/** Oferta del catálogo público `GET /public/plans`. */
+export interface PublicPlanBenefit {
+  capability: string;
+  label: string;
+}
+
+export interface PublicPlanOffer {
+  id: string;
+  name: string;
+  /** `null` en Free: la capa gratuita no se cobra. */
+  prices: PlanPrices | null;
+  benefits: PublicPlanBenefit[];
+}
+
+export interface PublicPlanCatalog {
+  currency: string;
+  periodicities: Periodicity[];
+  plans: PublicPlanOffer[];
+}
+
+function normalizePublicPlan(raw: unknown): PublicPlanOffer | null {
+  if (!isRecord(raw)) return null;
+  const id = readString(raw.id);
+  const name = readString(raw.name);
+  if (!id || !name) return null;
+
+  const benefits = Array.isArray(raw.benefits)
+    ? raw.benefits.flatMap((item) => {
+        if (!isRecord(item)) return [];
+        const capability = readString(item.capability);
+        const label = readString(item.label);
+        return capability && label ? [{ capability, label }] : [];
+      })
+    : [];
+
+  return {
+    id,
+    name,
+    prices: raw.prices === null ? null : normalizePrices(raw.prices),
+    benefits,
+  };
+}
+
+/**
+ * Catálogo público de planes (`GET /public/plans`).
+ *
+ * Sin sesión: la API publica la misma oferta comercial que
+ * `/subscriptions/plans` sin datos internos (`tier`, `limits`) ni de la sede.
+ * El portal muestra los precios por periodicidad y las prestaciones tal como
+ * llegan; no calcula importes ni deriva límites que la API no envía.
+ */
+export async function fetchPublicPlanCatalog(): Promise<PublicPlanCatalog> {
+  const data = await request<unknown>('/public/plans', { skipAuthRefresh: true });
+
+  if (!isRecord(data) || !Array.isArray(data.plans)) {
+    throw contractError(
+      'PUBLIC_PLAN_CATALOG_CONTRACT_INVALID',
+      'La API devolvió un catálogo público de planes inválido.',
+    );
+  }
+
+  const plans = data.plans
+    .map(normalizePublicPlan)
+    .filter((item): item is PublicPlanOffer => item !== null);
+
+  if (plans.length === 0) {
+    throw contractError(
+      'PUBLIC_PLAN_CATALOG_CONTRACT_INVALID',
+      'La API devolvió un catálogo público de planes vacío.',
     );
   }
 
@@ -660,4 +744,5 @@ export const subscriptionKeys = {
   subscription: (establishmentId?: string) =>
     ['establishment', establishmentId ?? null, 'subscription'] as const,
   catalog: () => ['plans', 'catalog'] as const,
+  publicCatalog: () => ['plans', 'public-catalog'] as const,
 };
