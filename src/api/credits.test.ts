@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { login, logout } from './client';
+import { PREVIEW_USER } from '../auth/routePreview';
 import {
   createCreditFromBooking,
   fetchCredits,
@@ -64,6 +66,38 @@ describe('créditos API', () => {
     transport.restore();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('cancela la descarga del XLSX si la sesión se cierra mientras viaja', async () => {
+    transport.setHandler(async ({ url }) => {
+      const path = url ?? '';
+      if (path === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: 'first' }, accessToken: 'first' },
+        };
+      }
+      if (path === '/auth/logout') return { status: 204 };
+      if (path === '/establishments/est-1/credits/export') {
+        await logout();
+        return { status: 200, data: new Blob(['xlsx']) };
+      }
+      throw new Error(`Solicitud inesperada: ${path}`);
+    });
+
+    await login('first@example.test', 'password');
+    try {
+      await expect(fetchCreditsExport('est-1')).rejects.toMatchObject({
+        code: 'SESSION_CHANGED',
+      });
+      expect(transport.requests.map(({ url }) => url)).toEqual([
+        '/auth/login',
+        '/establishments/est-1/credits/export',
+        '/auth/logout',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 
   it('mapea el deudor anidado y el estado paid a cerrado', () => {
