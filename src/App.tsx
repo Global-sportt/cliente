@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router-dom';
 import { OwnerRoute } from './auth/OwnerRoute';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
+import { PublicLayout } from './components/public/PublicLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { CollectionsPage } from './pages/CollectionsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
@@ -14,6 +15,14 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SpacesPage } from './pages/SpacesPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
+import { AboutPage } from './pages/public/AboutPage';
+import { ContactPage } from './pages/public/ContactPage';
+import { CreateEstablishmentRedirect } from './pages/public/CreateEstablishmentRedirect';
+import { FaqPage } from './pages/public/FaqPage';
+import { HowItWorksPage } from './pages/public/HowItWorksPage';
+import { JoinPage } from './pages/public/JoinPage';
+import { LegalPage } from './pages/public/LegalPage';
+import { UseAppPage } from './pages/public/UseAppPage';
 import { CalendarPage } from './pages/dashboard/CalendarPage';
 import { CodigosPage } from './pages/dashboard/CodigosPage';
 import { CourtsPage } from './pages/dashboard/CourtsPage';
@@ -43,6 +52,26 @@ export default function App() {
       <Route path="/pagar/reserva/:bookingId" element={<PublicBookingPaymentPage />} />
       <Route path="/reservas/:bookingId" element={<BookingPaymentReturnPage />} />
       <Route path="/" element={<RootPage />} />
+
+      <Route element={<PublicLayout />}>
+        <Route path="/quienes-somos" element={<AboutPage />} />
+        <Route path="/como-funciona" element={<HowItWorksPage />} />
+        <Route path="/unete" element={<JoinPage />} />
+        <Route path="/faq" element={<FaqPage />} />
+        <Route path="/contacto" element={<ContactPage />} />
+        <Route path="/usar-la-app" element={<UseAppPage />} />
+        <Route path="/terminos" element={<LegalPage slug="terminos" />} />
+        <Route path="/privacidad" element={<LegalPage slug="privacidad" />} />
+        <Route
+          path="/tratamiento-de-datos"
+          element={<LegalPage slug="tratamiento-de-datos" />}
+        />
+        <Route path="/pagos" element={<LegalPage slug="pagos" />} />
+        <Route path="/cancelaciones" element={<LegalPage slug="cancelaciones" />} />
+      </Route>
+
+      {/* URL pública del CTA; el asistente de alta sigue viviendo en el portal. */}
+      <Route path="/crear-establecimiento" element={<CreateEstablishmentRedirect />} />
 
       <Route element={<ProtectedRoute />}>
         <Route path="/cuenta" element={<HomePage />} />
