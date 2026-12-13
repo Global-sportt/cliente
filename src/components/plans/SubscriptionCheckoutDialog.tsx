@@ -80,10 +80,25 @@ export function SubscriptionCheckoutDialog({
   });
 
   const pendingPayment = useMutation({
-    mutationFn: () => startPendingPayment(establishmentId),
+    mutationFn: async () => {
+      const session = await startPendingPayment(establishmentId);
+      // El botón promete reabrir el checkout: sin abrirlo no hay forma de pagar.
+      await (openCheckout ?? openDavipayCheckout)(session);
+      return session;
+    },
     onSuccess: (session) => {
       setCheckout(session);
+      setProviderError(null);
       onVerifying?.();
+    },
+    onError: (error) => {
+      // Sin período pendiente la API responde con su propio error; si lo que
+      // falló fue abrir el checkout, se avisa sin declarar un cobro.
+      setProviderError(
+        error instanceof Error && !('status' in error)
+          ? 'No se pudo abrir el checkout del proveedor. Inténtalo de nuevo.'
+          : null,
+      );
     },
   });
 
@@ -152,6 +167,11 @@ export function SubscriptionCheckoutDialog({
               {pendingPayment.isError && (
                 <p className="dash-form-error" role="alert">
                   {apiMessage(pendingPayment.error)}
+                </p>
+              )}
+              {providerError && (
+                <p className="dash-form-error" role="alert">
+                  {providerError}
                 </p>
               )}
             </>

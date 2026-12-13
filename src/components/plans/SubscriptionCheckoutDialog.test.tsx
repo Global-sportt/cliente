@@ -119,4 +119,26 @@ describe('SubscriptionCheckoutDialog', () => {
     expect(screen.getByRole('status').textContent).toContain('no publica precio');
     expect(screen.queryByRole('button', { name: 'Continuar al pago' })).toBeNull();
   });
+
+  it('reabrir el pago vuelve a abrir el checkout del proveedor', async () => {
+    const { openCheckout } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a abrir el pago' }));
+
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/el proveedor confirma el pago/i)).toBeTruthy();
+    expect(screen.queryByText(/pago confirmado/i)).toBeNull();
+  });
+
+  it('avisa si el checkout no se puede abrir sin declarar el cobro', async () => {
+    const openCheckout = vi.fn().mockRejectedValue(new Error('ventana bloqueada'));
+    renderDialog({ openCheckout });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+
+    expect(await screen.findByText(/No se pudo abrir el checkout/i)).toBeTruthy();
+    expect(screen.queryByText(/pago confirmado/i)).toBeNull();
+  });
 });
