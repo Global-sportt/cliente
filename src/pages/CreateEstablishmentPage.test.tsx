@@ -9,6 +9,11 @@ const auth = vi.hoisted(() => ({
   status: 'anonymous' as 'anonymous' | 'authenticated' | 'loading',
   user: null as null | { id: string; email: string; displayName: string },
 }));
+const sessionClock = vi.hoisted(() => ({ version: 0 }));
+vi.mock('../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/client')>();
+  return { ...actual, currentSessionVersion: () => sessionClock.version };
+});
 const membershipsState = vi.hoisted(() => ({
   current: {
     memberships: [] as Array<{
@@ -32,9 +37,21 @@ vi.mock('../auth/useMemberships', () => ({
 }));
 
 import type { AuthSession } from '../api/types';
+import { establishmentIdempotencyKey } from '../api/portal';
+import type { TransportReply } from '../api/testTransport';
 import { useActiveEstablishmentId } from '../dashboard/activeVenue';
-import { ONBOARDING_DRAFT_KEY, saveEstablishmentDraft } from '../lib/onboardingDraft';
+import {
+  ONBOARDING_DRAFT_KEY,
+  readEstablishmentDraft,
+  saveEstablishmentDraft,
+} from '../lib/onboardingDraft';
 import { CreateEstablishmentPage } from './CreateEstablishmentPage';
+
+const OTHER_USER = {
+  id: 'u-9',
+  email: 'bruno@example.com',
+  displayName: 'Bruno Díaz',
+};
 
 const OWNER_USER = {
   id: 'u-1',
@@ -113,6 +130,7 @@ function defaultHandler(overrides: TransportHandler): TransportHandler {
 beforeEach(() => {
   auth.status = 'anonymous';
   auth.user = null;
+  sessionClock.version = 0;
   membershipsState.current = {
     memberships: [],
     isLoading: false,
@@ -478,7 +496,7 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
     expect(transport.requests.filter((request) => request.method === 'post')).toHaveLength(
       0,
     );
-    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+    expect(readEstablishmentDraft('u-1')).not.toBeNull();
 
     // Sólo el envío final crea la sede, y una sola vez.
     fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
@@ -520,7 +538,11 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
     );
     expect(posts).toHaveLength(1);
     expect(posts[0].headers.get('Idempotency-Key')).toBe(
-      'establishment-onboarding-v1:sede-nueva',
+      establishmentIdempotencyKey({
+        ...draft,
+        name: 'Sede Nueva',
+        slug: 'sede-nueva',
+      }),
     );
     expect(JSON.parse(String(posts[0].data))).toEqual({
       ...draft,
@@ -556,7 +578,7 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
       await screen.findByText('Ese identificador ya está en uso. Elige otro.'),
     ).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Datos de la sede' })).toBeTruthy();
-    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+    expect(readEstablishmentDraft('u-1')).not.toBeNull();
   });
 
   it('marca el slug cuando la API reutiliza la clave con otros datos', async () => {
@@ -582,7 +604,7 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
       ),
     ).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Datos de la sede' })).toBeTruthy();
-    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).not.toBeNull();
+    expect(readEstablishmentDraft('u-1')).not.toBeNull();
   });
 
   it('avisa cuando no puede cargar los roles y deja crear la sede igualmente', () => {
@@ -597,5 +619,260 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
 
     expect(screen.getByText('No pudimos cargar tus roles y sedes.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Crear sede' })).toBeTruthy();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Sesión, abandono y respuestas que llegan tarde                      */
+/* ------------------------------------------------------------------ */
+
+function deferredReply(): {
+  promise: Promise<TransportReply>;
+  resolve: (reply: TransportReply) => void;
+} {
+  let resolve!: (reply: TransportReply) => void;
+  const promise = new Promise<TransportReply>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function ownerDraft(userId: string) {
+  return readEstablishmentDraft(userId);
+}
+
+function createdVenue(id: string) {
+  return {
+    id,
+    name: 'Sede Nueva',
+    slug: 'sede-nueva',
+    defaultSpace: CREATED.establishment.defaultSpace,
+  };
+}
+
+describe('CreateEstablishmentPage · respuestas abandonadas', () => {
+  beforeEach(() => {
+    auth.status = 'authenticated';
+    auth.user = OWNER_USER;
+  });
+
+  it('no muestra ni reenvía el alta de una cuenta a otra en la misma pestaña', async () => {
+    const pending = deferredReply();
+    transport.setHandler((request) =>
+      request.url === '/portal/establishments' ? pending.promise : { status: 500 },
+    );
+    renderWizard();
+
+    fillVenue({ name: 'Sede de Ana', slug: 'sede-de-ana' });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+
+    await waitFor(() => expect(ownerDraft('u-1')?.name).toBe('Sede de Ana'));
+
+    // Otra cuenta entra en la misma pestaña: el asistente se reinicia vacío.
+    cleanup();
+    auth.user = OTHER_USER;
+    renderWizard();
+
+    const nameInput = screen.getByLabelText(
+      /Nombre del establecimiento/,
+    ) as HTMLInputElement;
+    expect(nameInput.value).toBe('');
+    expect(screen.queryByDisplayValue('Sede de Ana')).toBeNull();
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
+    expect(ownerDraft('u-9')).toBeNull();
+
+    // La respuesta de la cuenta anterior llega ahora: no se adopta para nadie.
+    pending.resolve({ status: 201, data: createdVenue('est-ana') });
+    await waitFor(() =>
+      expect(transport.requests.filter((request) => request.method === 'post')).toHaveLength(1),
+    );
+
+    expect((screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value).toBe(
+      '',
+    );
+    expect(screen.queryByText('panel general')).toBeNull();
+  });
+
+  it('no borra con una respuesta anterior el borrador nuevo de la cuenta', async () => {
+    const pending = deferredReply();
+    transport.setHandler((request) =>
+      request.url === '/portal/establishments' ? pending.promise : { status: 500 },
+    );
+    renderWizard();
+
+    fillVenue({ name: 'Sede de Ana', slug: 'sede-de-ana' });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    await waitFor(() => expect(ownerDraft('u-1')?.name).toBe('Sede de Ana'));
+
+    cleanup();
+    saveEstablishmentDraft({ ...draft, name: 'Sede Nueva', slug: 'sede-nueva' }, 'u-1');
+    renderWizard();
+
+    pending.resolve({ status: 201, data: createdVenue('est-ana') });
+    await waitFor(() =>
+      expect(transport.requests.filter((request) => request.method === 'post')).toHaveLength(1),
+    );
+
+    expect(ownerDraft('u-1')?.name).toBe('Sede Nueva');
+    expect((screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value).toBe(
+      'Sede Nueva',
+    );
+  });
+
+  it('reintenta el alta sin respuesta con la misma clave y el mismo cuerpo', async () => {
+    let attempts = 0;
+    transport.setHandler((request) => {
+      if (request.url !== '/portal/establishments') return { status: 500 };
+      attempts += 1;
+      return attempts === 1
+        ? { error: 'timeout' }
+        : { status: 201, data: createdVenue('est-replay') };
+    });
+    renderWizard();
+
+    fillVenue();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    expect(await screen.findByText(/La solicitud tardó demasiado/)).toBeTruthy();
+
+    // Vuelve al alta antes de que el panel la adopte y reintenta igual.
+    cleanup();
+    renderWizard();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+
+    expect(await screen.findByText('panel general')).toBeTruthy();
+    const posts = transport.requests.filter(
+      (request) => request.url === '/portal/establishments',
+    );
+    expect(posts).toHaveLength(2);
+    expect(posts[1].headers.get('Idempotency-Key')).toBe(
+      posts[0].headers.get('Idempotency-Key'),
+    );
+    expect(String(posts[1].data)).toBe(String(posts[0].data));
+  });
+
+  it('estrena clave en vez de reutilizarla con un cuerpo distinto', async () => {
+    transport.setHandler((request) =>
+      request.url === '/portal/establishments' ? { error: 'timeout' } : { status: 500 },
+    );
+    renderWizard();
+
+    fillVenue();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    expect(await screen.findByText(/La solicitud tardó demasiado/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/Llave de transferencias/), {
+      target: { value: 'llave-distinta-2026' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    await waitFor(() =>
+      expect(
+        transport.requests.filter((request) => request.url === '/portal/establishments'),
+      ).toHaveLength(2),
+    );
+
+    const posts = transport.requests.filter(
+      (request) => request.url === '/portal/establishments',
+    );
+    const firstBody = JSON.parse(String(posts[0].data));
+    const secondBody = JSON.parse(String(posts[1].data));
+    expect(secondBody.slug).toBe(firstBody.slug);
+    expect(secondBody.name).toBe(firstBody.name);
+    expect(secondBody.transferKey).not.toBe(firstBody.transferKey);
+    expect(posts[1].headers.get('Idempotency-Key')).not.toBe(
+      posts[0].headers.get('Idempotency-Key'),
+    );
+  });
+
+  it('bloquea editar la sede mientras se envía', async () => {
+    const pending = deferredReply();
+    transport.setHandler((request) =>
+      request.url === '/portal/establishments' ? pending.promise : { status: 500 },
+    );
+    renderWizard();
+
+    fillVenue();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).disabled,
+      ).toBe(true),
+    );
+
+    pending.resolve({ status: 201, data: createdVenue('est-lock') });
+    expect(await screen.findByText('panel general')).toBeTruthy();
+  });
+});
+
+describe('CreateEstablishmentPage · alta anónima abandonada', () => {
+  it('no inicia sesión si la respuesta de alta llega después de salir', async () => {
+    const pending = deferredReply();
+    transport.setHandler(defaultHandler((request) =>
+      request.url === '/portal/owner-onboarding' ? pending.promise : { status: 500 },
+    ));
+    renderWizard();
+    await goToAccount();
+    fillAccount();
+
+    submitAccount();
+    await waitFor(() => expect(portalPosts()).toHaveLength(1));
+
+    cleanup();
+    pending.resolve({ status: 201, data: CREATED });
+    await waitFor(() => expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull());
+
+    expect(transport.requests.some((request) => request.url === '/auth/login')).toBe(false);
+  });
+
+  it('no inicia sesión con el alta abandonada cuando la sesión cambió', async () => {
+    const pending = deferredReply();
+    transport.setHandler(defaultHandler((request) =>
+      request.url === '/portal/owner-onboarding' ? pending.promise : { status: 500 },
+    ));
+    renderWizard();
+    await goToAccount();
+    fillAccount();
+
+    submitAccount();
+    await waitFor(() => expect(portalPosts()).toHaveLength(1));
+
+    // Otra cuenta entra en la pestaña mientras el alta sigue sin respuesta.
+    sessionClock.version += 1;
+    pending.resolve({ status: 201, data: CREATED });
+
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Tu cuenta' })).toBeTruthy(),
+    );
+    expect(transport.requests.some((request) => request.url === '/auth/login')).toBe(false);
+    expect(
+      screen.queryByRole('heading', { name: 'Revisa el correo del propietario' }),
+    ).toBeNull();
+    expect(window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)).toBeNull();
+    expect(JSON.stringify(window.sessionStorage)).not.toMatch(
+      /frase-segura|1012345678|camila@example/,
+    );
+  });
+
+  it('bloquea editar la sede mientras se crea la cuenta', async () => {
+    const pending = deferredReply();
+    transport.setHandler(defaultHandler((request) =>
+      request.url === '/portal/owner-onboarding' ? pending.promise : { status: 500 },
+    ));
+    renderWizard();
+    await goToAccount();
+    fillAccount();
+
+    submitAccount();
+
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Editar sede' }) as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+
+    pending.resolve({ status: 201, data: CREATED });
+    expect(
+      await screen.findByRole('heading', { name: 'Revisa el correo del propietario' }),
+    ).toBeTruthy();
   });
 });

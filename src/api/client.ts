@@ -113,6 +113,15 @@ function clearLocalSession(): void {
   sessionListener?.(null);
 }
 
+/**
+ * Versión actual de la sesión. Cambia al entrar, salir o cambiar de cuenta:
+ * un flujo asíncrono compara esta marca antes de tocar la sesión o adoptar
+ * datos de otra cuenta.
+ */
+export function currentSessionVersion(): number {
+  return sessionVersion;
+}
+
 export function readCookie(name: string): string | undefined {
   const prefix = `${name}=`;
   for (const part of document.cookie.split(";")) {
