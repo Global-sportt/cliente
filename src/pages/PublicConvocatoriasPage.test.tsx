@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../api/client';
 import type { Booking } from '../api/bookings';
 import type { Call } from '../api/calls';
 import { PublicConvocatoriasPage } from './PublicConvocatoriasPage';
@@ -11,11 +12,12 @@ const state = vi.hoisted(() => ({
   auth: 'authenticated' as 'authenticated' | 'anonymous',
   canLaunch: true,
   canCreate: true,
-  planKnown: true,
+  planError: null as null | 403 | 500,
   calls: [] as Call[],
 }));
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const capabilitiesRefetch = vi.hoisted(() => vi.fn());
 
 const api = vi.hoisted(() => ({
   fetchCalls: vi.fn(),
@@ -31,18 +33,27 @@ vi.mock('../auth/AuthProvider', () => ({
 }));
 vi.mock('../auth/useCapabilities', () => ({
   useCapabilities: () => ({
-    context: state.planKnown
-      ? {
-          establishmentId: 'est-1',
-          plan: { id: 'premium', name: 'Premium' },
-          permissions: {},
-          capabilities: state.canLaunch ? ['convocatorias.lanzar'] : [],
-        }
-      : null,
+    context:
+      state.planError === null
+        ? {
+            establishmentId: 'est-1',
+            plan: { id: 'premium', name: 'Premium' },
+            permissions: {},
+            capabilities: state.canLaunch ? ['convocatorias.lanzar'] : [],
+          }
+        : null,
     requireCapability: (code: string) =>
       state.canLaunch && code === 'convocatorias.lanzar',
     isLoading: false,
-    error: state.planKnown ? null : new Error('403'),
+    error:
+      state.planError === null
+        ? null
+        : new ApiError(state.planError, {
+            status: state.planError,
+            code: 'PLAN',
+            message: 'No disponible',
+          }),
+    refetch: capabilitiesRefetch,
   }),
 }));
 vi.mock('../auth/usePermissions', () => ({
@@ -120,8 +131,9 @@ beforeEach(() => {
   state.auth = 'authenticated';
   state.canLaunch = true;
   state.canCreate = true;
-  state.planKnown = true;
+  state.planError = null;
   state.calls = [];
+  capabilitiesRefetch.mockReset();
   api.fetchCalls.mockReset();
   api.createCall.mockReset();
   api.joinCall.mockReset();
@@ -288,8 +300,8 @@ describe('convocatorias públicas', () => {
     expect(full.disabled).toBe(true);
   });
 
-  it('sigue ofreciendo el formulario si no pudo leer el plan y la API decide', async () => {
-    state.planKnown = false;
+  it('sigue ofreciendo el formulario si el jugador no puede leer el plan (403) y la API decide', async () => {
+    state.planError = 403;
     renderPage();
 
     fireEvent.change(await screen.findByLabelText('Reserva'), {
@@ -298,6 +310,25 @@ describe('convocatorias públicas', () => {
 
     expect(await screen.findByLabelText('Descripción')).toBeTruthy();
     expect(screen.getByText(/No pudimos leer el plan de esta sede/)).toBeTruthy();
+  });
+
+  it('no monta el formulario si el plan no se pudo verificar (500) y ofrece reintentar', async () => {
+    state.planError = 500;
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Reserva'), {
+      target: { value: booking.id },
+    });
+
+    expect(
+      await screen.findByText(/La API respondió con un error al leer el plan/),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText('Descripción')).toBeNull();
+    // La página no se rompe: las convocatorias ajenas siguen visibles.
+    expect(screen.getByRole('heading', { name: 'Lanzar convocatoria' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar plan' }));
+    expect(capabilitiesRefetch).toHaveBeenCalled();
   });
 
   it('no bloquea la adhesión a una convocatoria ajena cuando el plan no incluye lanzarlas', async () => {

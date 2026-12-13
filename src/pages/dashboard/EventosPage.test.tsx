@@ -126,13 +126,35 @@ describe('EventosPage', () => {
     expect(screen.getByText(/no incluye la capacidad/)).toBeTruthy();
   });
 
-  it('deja decidir a la API cuando la capacidad aún no se publica', () => {
-    state.capabilities = { snapshot: undefined, hasCapability: () => false };
+  it('no ofrece el alta cuando el endpoint de capacidades no existe (404)', () => {
+    state.capabilities = {
+      snapshot: null,
+      contractMissing: true,
+      unverified: true,
+      hasCapability: () => false,
+    };
 
     renderPage();
 
     const create = screen.getByRole('button', { name: /Nueva competencia/ }) as HTMLButtonElement;
-    expect(create.disabled).toBe(false);
+    expect(create.disabled).toBe(true);
+  });
+
+  it('no ofrece el alta si no se pudo verificar el plan (500) y conserva el histórico', () => {
+    state.capabilities = {
+      snapshot: null,
+      contractMissing: false,
+      unverified: true,
+      hasCapability: () => false,
+    };
+
+    renderPage();
+
+    const create = screen.getByRole('button', { name: /Nueva competencia/ }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    expect(screen.getByText(/No pudimos verificar el plan de esta sede/)).toBeTruthy();
+    // La lectura no es una denegación: el histórico y los filtros siguen.
+    expect(screen.getByText('Copa de Verano')).toBeTruthy();
   });
 
   it('explica la falta de permiso de lectura', () => {

@@ -71,6 +71,13 @@ export function useCapabilities(establishmentId?: string | null, enabled = true)
       strict &&
       query.error instanceof ApiError &&
       query.error.status === 404,
+    /**
+     * No hay decisión de plan verificable: el contrato no se pudo leer (404 del
+     * endpoint o un fallo transitorio 5xx). En modo estricto una capacidad no
+     * acreditada no habilita la pantalla ni sus controles, y el error es
+     * recuperable con `refetch`.
+     */
+    unverified: enabled && strict && query.error !== null,
     isLoading:
       enabled && strict && hasVenue && status === 'authenticated'
         ? query.isPending

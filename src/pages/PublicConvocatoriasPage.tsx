@@ -11,7 +11,7 @@ import {
   createCall,
   joinCall,
 } from '../api/calls';
-import { shouldRetry } from '../api/client';
+import { ApiError, shouldRetry } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
 import { useCapabilities } from '../auth/useCapabilities';
 import { usePermissions } from '../auth/usePermissions';
@@ -92,11 +92,17 @@ function Launcher({ now }: { now: number }) {
   // capacidades puede responder 403: en ese caso no se conoce el plan y la
   // decisión queda en el servidor (`CAPABILITY_DENIED`). Si el contexto sí se
   // pudo leer, se oculta el formulario para no ofrecer una acción imposible.
+  // Un 5xx al leer el plan no acredita la capacidad: el formulario no se monta
+  // y el aviso es recuperable. Un 403 (el jugador no es miembro de la sede) sí
+  // deja decidir a la API, que responde `CAPABILITY_DENIED` al lanzar.
+  const capabilityUnavailable =
+    capabilities.error instanceof ApiError && capabilities.error.status >= 500;
   const capabilityKnown = Boolean(capabilities.context);
   const missingPlan =
     capabilities.contractMissing ||
+    capabilityUnavailable ||
     (capabilityKnown && !capabilities.requireCapability('convocatorias.lanzar'));
-  const unknownCapability = Boolean(capabilities.error);
+  const unknownCapability = Boolean(capabilities.error) && !capabilityUnavailable;
 
   const checking = Boolean(selected) && (capabilities.isLoading || permissions.isLoading);
   const missingPermission =
@@ -224,6 +230,23 @@ function Launcher({ now }: { now: number }) {
             <p className="dash-empty">
               Tu grupo no tiene permiso para lanzar convocatorias.
             </p>
+          ) : null}
+
+          {capabilityUnavailable ? (
+            <>
+              <p className="dash-empty">
+                La API respondió con un error al leer el plan de esta sede, así que
+                no mostramos el formulario: no podemos confirmar que incluya
+                convocatorias.
+              </p>
+              <button
+                type="button"
+                className="button button-ghost button-compact"
+                onClick={() => void capabilities.refetch()}
+              >
+                Reintentar plan
+              </button>
+            </>
           ) : null}
 
           {unknownCapability && !missingPermission ? (

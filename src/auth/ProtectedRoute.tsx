@@ -137,14 +137,15 @@ export function PermissionRoute({
   const missingPermission = !permissions.requirePermission(permission, {
     scope,
   });
-  // Solo bloquea una ausencia comprobada en el plan de la sede. Si el contexto
-  // no se pudo leer, la capacidad queda sin decidir y la API responde. La
-  // excepción es el 404 del endpoint: no es un fallo transitorio sino la
-  // ausencia del contrato, así que en modo estricto tampoco habilita la ruta.
+  // Una capacidad no acreditada no abre la ruta: ni el plan la excluye (contexto
+  // leído) ni el contrato no se pudo leer (404 sin publicar o 5xx transitorio).
+  // Sin verificación no se montan los `children`; el error se recupera con
+  // `Reintentar`. Una ruta sin `capability` no depende de esta lectura.
   const capabilityKnown = capabilities.context !== null;
+  const capabilityUnverified = Boolean(capability) && capabilities.unverified;
   const missingCapability =
     Boolean(capability) &&
-    (capabilities.contractMissing ||
+    (capabilityUnverified ||
       (capabilityKnown && !capabilities.hasCapability(capability!)));
 
   if (membershipBlocked || missingPermission || missingCapability) {
@@ -152,7 +153,15 @@ export function PermissionRoute({
       <AccessDeniedPage
         permission={permission}
         capability={missingCapability ? capability : undefined}
-        capabilityUnverified={Boolean(capability) && capabilities.contractMissing}
+        capabilityUnverified={capabilityUnverified}
+        capabilityUnverifiedReason={
+          capabilities.contractMissing ? 'not-published' : 'unavailable'
+        }
+        onRetry={
+          capabilityUnverified && !capabilities.contractMissing
+            ? () => void capabilities.refetch()
+            : undefined
+        }
         scope={scope}
         membershipStatus={permissions.membershipStatus}
       />

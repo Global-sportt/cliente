@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthSession } from './api/types';
@@ -226,9 +226,10 @@ describe('rutas del panel con permiso y capacidad de la sede', () => {
     expect(screen.queryByRole('link', { name: /^Eventos$/ })).toBeNull();
   });
 
-  it('no inventa una decisión si el endpoint de capacidades falla (500)', async () => {
-    // 500: fallo transitorio, no ausencia del contrato; la API sigue siendo la
-    // autoridad y el menú no concede de más (habilita solo lo ya concedido).
+  it('no monta la vista con capacidad cuando el plan no se pudo verificar (500)', async () => {
+    // 500: no hay decisión de plan verificable. La capacidad queda sin acreditar,
+    // así que la vista no se monta ni el menú ofrece el enlace; el aviso es
+    // recuperable (la API sigue siendo la autoridad).
     state.capabilities = {
       status: 500,
       data: { code: 'INTERNAL', message: 'No disponible' },
@@ -236,15 +237,46 @@ describe('rutas del panel con permiso y capacidad de la sede', () => {
 
     renderAt('/panel/eventos');
 
-    // `shouldRetry` reintenta una vez los 5xx: el error aparece tras ese intento.
+    // `shouldRetry` reintenta una vez los 5xx: el aviso aparece tras ese intento.
     expect(
-      await screen.findByText('pantalla de eventos', undefined, { timeout: 5000 }),
+      await screen.findByRole(
+        'heading',
+        { name: 'No pudimos verificar el plan de esta sede' },
+        { timeout: 5000 },
+      ),
     ).toBeTruthy();
-    expect(
-      screen.queryByRole('heading', {
-        name: 'No pudimos verificar el plan de esta sede',
-      }),
-    ).toBeNull();
+    expect(screen.queryByText('pantalla de eventos')).toBeNull();
+    expect(screen.queryByRole('link', { name: /^Eventos$/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /^Noticias$/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
+  });
+
+  it('recupera la vista cuando el reintento sí verifica el plan', async () => {
+    state.capabilities = { status: 500, data: { code: 'INTERNAL' } };
+
+    renderAt('/panel/eventos');
+
+    const retry = await screen.findByRole(
+      'button',
+      { name: 'Reintentar' },
+      { timeout: 5000 },
+    );
+    state.capabilities = {
+      status: 200,
+      data: capabilitiesWith('eventos.gestionar', 'noticias.crear'),
+    };
+    fireEvent.click(retry);
+
+    expect(await screen.findByText('pantalla de eventos')).toBeTruthy();
+  });
+
+  it('no rompe una ruta sin requisito de capacidad cuando el plan falla (500)', async () => {
+    state.capabilities = { status: 500, data: { code: 'INTERNAL' } };
+    state.permissions = {};
+
+    renderAt('/panel/contrasenas');
+
+    expect(await screen.findByText('pantalla de contraseñas')).toBeTruthy();
   });
 });
 

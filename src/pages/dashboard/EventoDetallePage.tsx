@@ -51,8 +51,10 @@ export function EventoDetallePage() {
     scope: 'tenant',
   });
   const capabilityKnown = Boolean(capabilities.snapshot);
+  // Sin plan verificado (404 sin publicar o 5xx) no se ofrecen los controles de
+  // gestión: la pantalla de solo lectura sigue disponible.
   const missingCapability =
-    capabilities.contractMissing ||
+    capabilities.unverified ||
     (capabilityKnown && !capabilities.hasCapability('eventos.gestionar'));
   const canManage = (canCreate || canManagePermission) && !missingCapability;
 
@@ -123,8 +125,9 @@ export function EventoDetallePage() {
 
       {missingCapability ? (
         <p className="dash-demo-note">
-          El plan de la sede no incluye eventos deportivos; la competencia se puede
-          consultar, pero no operar.
+          {capabilities.unverified
+            ? 'No pudimos verificar el plan de esta sede; la competencia se puede consultar, pero no operar.'
+            : 'El plan de la sede no incluye eventos deportivos; la competencia se puede consultar, pero no operar.'}
         </p>
       ) : null}
 

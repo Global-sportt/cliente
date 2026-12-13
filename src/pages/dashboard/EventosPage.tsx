@@ -49,11 +49,12 @@ export function EventosPage() {
   const canRead = permissions.requirePermission('eventos:read', { scope: 'tenant' });
   const canCreate = permissions.requirePermission('eventos:create', { scope: 'tenant' });
   // La capacidad bloquea cuando el plan no la trae y también cuando la API no
-  // publicó el contrato de capacidades (404): sin confirmación no se ofrece la
-  // gestión de eventos. Un fallo transitorio sigue dejando decidir a la API.
+  // publicó el contrato (404) o la lectura falló (5xx): sin confirmación no se
+  // ofrece la gestión de eventos, aunque el histórico siga visible. El error de
+  // lectura es recuperable con el reintento del panel.
   const capabilityKnown = Boolean(capabilities.snapshot);
   const missingCapability =
-    capabilities.contractMissing ||
+    capabilities.unverified ||
     (capabilityKnown && !capabilities.hasCapability('eventos.gestionar'));
   const canManage = canCreate && !missingCapability;
 
@@ -122,9 +123,11 @@ export function EventosPage() {
             title={
               !canCreate
                 ? 'Tu membresía no permite crear competencias.'
-                : missingCapability
-                  ? 'El plan de la sede no incluye eventos deportivos.'
-                  : undefined
+                : capabilities.unverified
+                  ? 'No pudimos verificar el plan de esta sede: reintenta en unos segundos.'
+                  : missingCapability
+                    ? 'El plan de la sede no incluye eventos deportivos.'
+                    : undefined
             }
           >
             <PlusGlyph /> Nueva competencia
@@ -137,6 +140,13 @@ export function EventosPage() {
           El plan {capabilities.snapshot.plan?.name ?? 'de la sede'} no incluye la capacidad
           <strong> eventos.gestionar</strong>. Puedes consultar el histórico, pero no
           crear ni configurar competencias.
+        </p>
+      ) : missingCapability && capabilities.unverified ? (
+        <p className="dash-demo-note">
+          No pudimos verificar el plan de esta sede, así que no ofrecemos crear ni
+          configurar competencias. El histórico sigue disponible: reintenta en unos
+          segundos para confirmar la capacidad
+          <strong> eventos.gestionar</strong>.
         </p>
       ) : null}
 

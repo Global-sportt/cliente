@@ -46,6 +46,7 @@ describe('useCapabilities con guard estricto', () => {
     expect(result.current.hasCapability('eventos.gestionar')).toBe(true);
     expect(result.current.hasCapability('noticias.crear')).toBe(false);
     expect(result.current.error).toBeNull();
+    expect(result.current.unverified).toBe(false);
     expect(transport.requests[0].url).toBe('/establishments/e1/capabilities');
   });
 
@@ -81,5 +82,32 @@ describe('useCapabilities con guard estricto', () => {
 
     await waitFor(() => expect(result.current.error).not.toBeNull());
     expect(result.current.snapshot).toBeNull();
+    expect(result.current.unverified).toBe(true);
+  });
+
+  it('un 404 del endpoint deja el plan sin publicar (contractMissing)', async () => {
+    transport.setHandler(() => ({ status: 404, data: { code: 'NOT_FOUND' } }));
+
+    const { result } = renderHook(() => useCapabilities('e1'), { wrapper });
+
+    await waitFor(() => expect(result.current.unverified).toBe(true));
+    expect(result.current.contractMissing).toBe(true);
+    expect(result.current.snapshot).toBeNull();
+  });
+
+  it('un 5xx marca el plan sin verificar y no lo confunde con ausencia del contrato', async () => {
+    let calls = 0;
+    transport.setHandler(() => {
+      calls += 1;
+      return { status: 500, data: { code: 'INTERNAL' } };
+    });
+
+    const { result } = renderHook(() => useCapabilities('e1'), { wrapper });
+
+    // El cliente reintenta el 5xx antes de rendirse: el error llega tarde.
+    await waitFor(() => expect(result.current.unverified).toBe(true), { timeout: 5000 });
+    expect(result.current.contractMissing).toBe(false);
+    expect(result.current.snapshot).toBeNull();
+    expect(calls).toBeGreaterThanOrEqual(1);
   });
 });

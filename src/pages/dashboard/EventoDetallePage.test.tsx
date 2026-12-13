@@ -142,6 +142,22 @@ describe('EventoDetallePage', () => {
     expect(screen.getByText(/no incluye eventos deportivos/)).toBeTruthy();
   });
 
+  it('no ofrece configurar si no se pudo verificar el plan (500)', () => {
+    state.capabilities = {
+      snapshot: null,
+      contractMissing: false,
+      unverified: true,
+      hasCapability: () => false,
+    };
+
+    renderPage();
+
+    expect(screen.queryByRole('button', { name: 'Configurar' })).toBeNull();
+    expect(screen.getByText(/No pudimos verificar el plan de esta sede/)).toBeTruthy();
+    // La consulta sigue disponible: no es una denegación de la competencia.
+    expect(screen.getByRole('heading', { name: 'Copa de Verano' })).toBeTruthy();
+  });
+
   it('avisa cuando la competencia no se puede cargar', () => {
     state.competition = {
       data: undefined,
