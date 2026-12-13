@@ -76,19 +76,11 @@ describe('DashboardLayout', () => {
     setViewport(false);
   });
 
-  it('muestra Recaudo solo con report:read de alcance tenant', () => {
-    const first = renderLayout();
-
-    const link = screen.getByRole('link', { name: /Recaudo/ });
-    expect(link.getAttribute('href')).toBe('/panel/est-1/recaudo');
-    expect(perms.calls).toContainEqual({ code: 'report:read', scope: 'tenant' });
-
-    first.unmount();
-
-    perms.allowed = new Set();
+  it('no expone Recaudo en la navegación principal', () => {
     renderLayout();
 
     expect(screen.queryByRole('link', { name: /Recaudo/ })).toBeNull();
+    expect(perms.calls).not.toContainEqual({ code: 'report:read', scope: 'tenant' });
   });
 
   it('pinta la navegación, el usuario y el contenido de la ruta', () => {

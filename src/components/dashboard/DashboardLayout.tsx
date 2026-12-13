@@ -3,9 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
-import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
-import { usePermissions } from '../../auth/usePermissions';
 import { routesPreviewOpen } from '../../auth/routePreview';
 
 const NAV = [
@@ -33,17 +31,7 @@ function initials(name: string, email: string): string {
 export function DashboardLayout() {
   const { user, logout } = useAuth();
   const { isMaster } = useMasterAccess();
-  const { owner, staff, venues } = useOwnerCourts();
-  const pickedVenueId = useActiveEstablishmentId();
-  const establishmentId =
-    pickedVenueId && venues.some((venue) => venue.id === pickedVenueId)
-      ? pickedVenueId
-      : (venues[0]?.id ?? null);
-  const permissions = usePermissions(establishmentId ?? undefined);
-  const recaudoPath =
-    establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
-      ? `/panel/${establishmentId}/recaudo`
-      : null;
+  const { owner, staff } = useOwnerCourts();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -125,16 +113,6 @@ export function DashboardLayout() {
               {item.label}
             </NavLink>
           ))}
-          {recaudoPath ? (
-            <NavLink
-              to={recaudoPath}
-              className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
-              onClick={() => setNavOpen(false)}
-            >
-              <NavIcon name="credits" />
-              Recaudo
-            </NavLink>
-          ) : null}
           {isMaster && (
             <NavLink
               to="/panel/contrasenas"
