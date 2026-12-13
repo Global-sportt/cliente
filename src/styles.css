@@ -3558,6 +3558,29 @@ h3 {
   color: #217a0d;
 }
 
+/* Cierre del día bloqueado por turnos abiertos: decisión explícita del dueño. */
+.dash-close-override {
+  display: grid;
+  gap: 10px;
+  align-items: start;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid #f0d9a8;
+  border-radius: 14px;
+  background: #fff8e8;
+}
+
+.dash-close-override p {
+  margin: 0;
+  color: #6b4d12;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.dash-close-override button {
+  justify-self: start;
+}
+
 .dash-status-actions {
   display: flex;
   flex-wrap: wrap;
@@ -8061,6 +8084,50 @@ a.odash-action:hover {
   font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.02em;
+}
+
+/* Precio por periodicidad del catálogo: varios importes en la misma tarjeta. */
+.plan-prices {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.plan-prices div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plan-prices dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.plan-prices dd {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+/* Cotización de ascenso: importe prorrateado y confirmación explícita. */
+.plan-quote {
+  display: grid;
+  gap: 12px;
+}
+
+.plan-quote h3 {
+  margin: 0;
+}
+
+.plan-quote p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .plan-period {

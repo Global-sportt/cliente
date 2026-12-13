@@ -271,10 +271,16 @@ export function fetchDayCloses(
 export function closeDay(
   establishmentId: string,
   date: string,
+  options: { overrideOpenShifts?: boolean } = {},
 ): Promise<DayClose> {
+  // El override es explícito: sin la opción el cuerpo solo lleva la fecha y la
+  // API responde 409 DAY_HAS_OPEN_SHIFTS si quedan turnos abiertos.
+  const data: { date: string; overrideOpenShifts?: boolean } = { date };
+  if (options.overrideOpenShifts === true) data.overrideOpenShifts = true;
+
   return request<DayClose>(tenantPath(establishmentId, '/day-closes'), {
     method: 'POST',
-    data: { date },
+    data,
   });
 }
 
