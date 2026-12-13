@@ -196,7 +196,7 @@ describe('PlansPage', () => {
     await waitFor(() => expect(api.confirmPlanUpgrade).toHaveBeenCalledWith('est-1', 'quote-1'));
     await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledWith(checkoutSession));
     expect(
-      await screen.findByText(/El plan nuevo se aplica cuando el proveedor confirma/),
+      await screen.findByText(/el plan nuevo se aplica cuando el proveedor confirma el pago/i),
     ).toBeTruthy();
   });
 
