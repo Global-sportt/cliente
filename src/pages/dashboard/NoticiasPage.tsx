@@ -142,7 +142,10 @@ export function NoticiasPage() {
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!data.establishmentId || publish.isPending) return;
+    if (publish.isPending) return;
+    // Una noticia de sede necesita sede; la general la publica el Maestro sin
+    // sede y la API la registra con `establishmentId: null`.
+    if (scope === 'venue' && !data.establishmentId) return;
 
     const nextErrors = validateNewsDraft(draft);
     const endsAtError = validateEndsAt(draft.endsAt, today);
@@ -158,6 +161,10 @@ export function NoticiasPage() {
     });
   };
 
+  const hasVenue = Boolean(data.establishmentId);
+  // Sin sede solo se publica lo general; una noticia de sede no tiene destino.
+  const formVisible = canPublish && !checkingPermissions && (hasVenue || canPublishGeneral);
+
   return (
     <section className="dash-page content-page">
       <header className="dash-page-head content-page-head">
@@ -165,7 +172,8 @@ export function NoticiasPage() {
           <h2>Noticias</h2>
           <p>
             Comunica novedades, eventos y mantente en contacto con tus clientes.
-            Lo que publiques aparece en el portal público de las sedes.
+            Lo que publiques aparece en el portal público
+            {canPublishGeneral && !canPublishVenue ? ' de todo el portal.' : ' de las sedes.'}
           </p>
         </div>
         <VenueSwitch />
@@ -174,11 +182,11 @@ export function NoticiasPage() {
       {data.pendingEstablishments ? (
         <p className="dash-empty">Cargando tu sede…</p>
       ) : null}
-      {!data.pendingEstablishments && !data.establishmentId ? (
+      {!data.pendingEstablishments && !hasVenue && !canPublishGeneral ? (
         <p className="dash-empty">No administras una sede activa.</p>
       ) : null}
 
-      {data.establishmentId && !checkingPermissions && !canPublish ? (
+      {hasVenue && !checkingPermissions && !canPublish ? (
         <p className="dash-empty">
           Tu plan o tus permisos no permiten publicar noticias en esta sede.
           Puedes leer el listado, pero no mostramos el formulario porque la API
@@ -186,13 +194,13 @@ export function NoticiasPage() {
         </p>
       ) : null}
 
-      {data.establishmentId ? (
+      {hasVenue || formVisible ? (
         <div
           className={`content-grid${
-            canPublish && !checkingPermissions ? '' : ' content-grid-single'
+            formVisible ? '' : ' content-grid-single'
           }`}
         >
-          {canPublish && !checkingPermissions ? (
+          {formVisible ? (
             <section
               className="dash-card content-card"
               aria-labelledby="news-form-title"
@@ -301,42 +309,44 @@ export function NoticiasPage() {
             </section>
           ) : null}
 
-          <section className="dash-card content-card" aria-labelledby="news-list-title">
-            <div className="content-list-head">
-              <h3 id="news-list-title" className="content-card-title">
-                <MegaphoneGlyph /> Noticias de esta sede
-              </h3>
-            </div>
+          {hasVenue ? (
+            <section className="dash-card content-card" aria-labelledby="news-list-title">
+              <div className="content-list-head">
+                <h3 id="news-list-title" className="content-card-title">
+                  <MegaphoneGlyph /> Noticias de esta sede
+                </h3>
+              </div>
 
-            {venueNews.isPending ? (
-              <p className="content-empty" role="status">
-                Cargando noticias…
-              </p>
-            ) : venueNews.isError ? (
-              <>
-                <p className="content-empty" role="alert">
-                  {newsErrorMessage(venueNews.error, 'list')}
+              {venueNews.isPending ? (
+                <p className="content-empty" role="status">
+                  Cargando noticias…
                 </p>
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  onClick={() => void venueNews.refetch()}
-                >
-                  Reintentar
-                </button>
-              </>
-            ) : venueNews.data.items.length === 0 ? (
-              <p className="content-empty">
-                Esta sede todavía no publicó noticias.
-              </p>
-            ) : (
-              <NewsTable items={venueNews.data.items} emptyLabel="" />
-            )}
-          </section>
+              ) : venueNews.isError ? (
+                <>
+                  <p className="content-empty" role="alert">
+                    {newsErrorMessage(venueNews.error, 'list')}
+                  </p>
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    onClick={() => void venueNews.refetch()}
+                  >
+                    Reintentar
+                  </button>
+                </>
+              ) : venueNews.data.items.length === 0 ? (
+                <p className="content-empty">
+                  Esta sede todavía no publicó noticias.
+                </p>
+              ) : (
+                <NewsTable items={venueNews.data.items} emptyLabel="" />
+              )}
+            </section>
+          ) : null}
         </div>
       ) : null}
 
-      {data.establishmentId && canPublishGeneral ? (
+      {canPublishGeneral ? (
         <section
           className="dash-card content-card"
           aria-labelledby="news-general-title"
