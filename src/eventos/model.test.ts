@@ -220,6 +220,33 @@ describe('eventos/model formulario de competencia', () => {
     expect(localInputToIso('', 'America/Bogota')).toBeUndefined();
   });
 
+  it('rechaza una hora que el cambio de horario borra en la sede', () => {
+    // 2027-03-14: en Nueva York el reloj salta de 02:00 a 03:00, así que las
+    // dos y media no existen. Guardarla movería el inicio a otra hora.
+    const skipped = buildCompetitionInput(
+      { ...baseValues(), name: 'Copa DST', startsAt: '2027-03-14T02:30' },
+      { extraVenueIds: [], currency: 'COP', timeZone: 'America/New_York' },
+    );
+    expect(skipped.input).toBeNull();
+    expect(skipped.errors.dates).toMatch(/no existe en el reloj de la sede/);
+    expect(localInputToIso('2027-03-14T02:30', 'America/New_York')).toBeUndefined();
+
+    // La misma hora en una sede sin salto de horario se guarda tal cual.
+    const bogota = buildCompetitionInput(
+      { ...baseValues(), name: 'Copa DST', startsAt: '2027-03-14T02:30' },
+      { extraVenueIds: [], currency: 'COP', timeZone: 'America/Bogota' },
+    );
+    expect(bogota.errors).toEqual({});
+    expect(bogota.input?.startsAt).toBe('2027-03-14T07:30:00.000Z');
+
+    // Una hora imposible del calendario conserva el mensaje genérico.
+    const invalid = buildCompetitionInput(
+      { ...baseValues(), name: 'Copa DST', startsAt: '2027-03-14T99:99' },
+      { extraVenueIds: [], currency: 'COP', timeZone: 'America/New_York' },
+    );
+    expect(invalid.errors.dates).toBe('La fecha de inicio no es válida.');
+  });
+
   it('precarga la edición en el reloj de la sede', () => {
     const competition: Competition = {
       id: 'c9',

@@ -66,6 +66,7 @@ vi.mock('../../api/resolveBooking', async (importOriginal) => {
 
 import { ToastProvider } from '../../components/ToastProvider';
 import { ApiError, login, logout } from '../../api/client';
+import { establishmentKeys } from '../../api/establishments';
 import { installTransport } from '../../api/testTransport';
 import { PREVIEW_USER } from '../../auth/routePreview';
 import { ReservationsPage } from './ReservationsPage';
@@ -697,6 +698,41 @@ describe('ReservationsPage', () => {
       .getAllByRole('button')
       .map((button) => button.getAttribute('aria-pressed'));
     expect(pressed.filter((value) => value === 'true')).toHaveLength(1);
+  });
+
+  it('permite deseleccionar una franja que otra reserva ocupó después', async () => {
+    const { client } = renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+
+    const container = document.querySelector('.dash-slots') as HTMLElement;
+    const primera = within(container).getAllByRole('button')[0] as HTMLButtonElement;
+    fireEvent.click(primera);
+    expect(primera.getAttribute('aria-pressed')).toBe('true');
+
+    // Otra reserva se lleva la franja: la grilla se refresca y sigue elegida.
+    client.setQueryData(establishmentKeys.availability('est-1', 'c1', '2026-12-05'), {
+      date: '2026-12-05',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      spaceId: 'c1',
+      slots: slots.map((slot, index) => (index === 0 ? { ...slot, available: false } : slot)),
+    });
+
+    await waitFor(() => expect(primera.textContent).toContain('Ocupada'));
+    expect(screen.getByText(/ya no está libre/)).toBeTruthy();
+    // La franja ocupada que estaba elegida se puede quitar: no queda atrapada.
+    expect(primera.disabled).toBe(false);
+    fireEvent.click(primera);
+    expect(primera.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByText(/ya no está libre/)).toBeNull();
+
+    // Y una ocupada que nunca estuvo elegida no se puede sumar.
+    const tercera = within(container).getAllByRole('button')[2] as HTMLButtonElement;
+    expect(tercera.disabled).toBe(true);
+    fireEvent.click(tercera);
+    expect(tercera.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('avisa cuando faltan cancha, jugador o franja', async () => {

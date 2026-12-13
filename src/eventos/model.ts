@@ -221,12 +221,40 @@ export function localInputToIso(
   if (timeZone) {
     const wall = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
     if (wall) {
-      const instant = wallClockInstant(`${wall[1]}-${wall[2]}-${wall[3]}`, `${wall[4]}:${wall[5]}`, timeZone);
-      return instant ? instant.toISOString() : undefined;
+      const date = `${wall[1]}-${wall[2]}-${wall[3]}`;
+      const time = `${wall[4]}:${wall[5]}`;
+      const instant = wallClockInstant(date, time, timeZone);
+      if (!instant) return undefined;
+      // Un salto de horario de verano borra horas del reloj de la sede: 02:30
+      // no existe y el cálculo la movería a otra hora sin avisar. Se rechaza
+      // aquí para que el formulario pida otra en vez de guardar un instante
+      // que la persona no escribió.
+      return isoToLocalInput(instant.toISOString(), timeZone) === `${date}T${time}`
+        ? instant.toISOString()
+        : undefined;
     }
   }
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/**
+ * `true` cuando el valor escrito es una hora válida del calendario que el
+ * cambio de horario de verano borra en esa zona (02:30 en un salto de
+ * primavera). Sirve para explicar el rechazo en vez de decir «no es válida».
+ */
+export function localInputSkippedByDst(
+  value: string,
+  timeZone?: string | null,
+): boolean {
+  if (!timeZone) return false;
+  const wall = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value ?? '');
+  if (!wall) return false;
+  const date = `${wall[1]}-${wall[2]}-${wall[3]}`;
+  const time = `${wall[4]}:${wall[5]}`;
+  const instant = wallClockInstant(date, time, timeZone);
+  if (!instant) return false;
+  return isoToLocalInput(instant.toISOString(), timeZone) !== `${date}T${time}`;
 }
 
 /** ISO → valor de `<input type="datetime-local">` en la zona indicada. */
@@ -384,11 +412,27 @@ export function buildCompetitionInput(
     values.registrationClosesAt,
     options.timeZone,
   );
-  if (values.startsAt && !startsAt) errors.dates = 'La fecha de inicio no es válida.';
-  if (values.endsAt && !endsAt) errors.dates = 'La fecha de fin no es válida.';
-  if (values.registrationClosesAt && !registrationClosesAt) {
-    errors.dates = 'El cierre de inscripción no es válido.';
-  }
+  const dateError = (
+    value: string,
+    iso: string | undefined,
+    fallback: string,
+  ): string | undefined => {
+    if (!value || iso) return undefined;
+    // Una hora que el cambio de horario borra tiene su propio mensaje: escribir
+    // otra parecida guardaría un instante que la persona no eligió.
+    return localInputSkippedByDst(value, options.timeZone)
+      ? 'Esa hora no existe en el reloj de la sede por el cambio de horario: elige otra.'
+      : fallback;
+  };
+  const dateIssue =
+    dateError(values.startsAt, startsAt, 'La fecha de inicio no es válida.') ??
+    dateError(values.endsAt, endsAt, 'La fecha de fin no es válida.') ??
+    dateError(
+      values.registrationClosesAt,
+      registrationClosesAt,
+      'El cierre de inscripción no es válido.',
+    );
+  if (dateIssue) errors.dates = dateIssue;
   if (!errors.dates && startsAt && endsAt && new Date(startsAt) >= new Date(endsAt)) {
     errors.dates = 'La competencia debe terminar después de empezar.';
   }

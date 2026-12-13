@@ -37,6 +37,15 @@ const STATUS_OPTIONS = [
   { value: 'finished', label: 'Terminada' },
 ] as const;
 
+/** Fechas del formulario, cada una con su propio estado de edición. */
+type DateField = 'registrationClosesAt' | 'startsAt' | 'endsAt';
+
+const DATE_FIELDS: readonly DateField[] = ['registrationClosesAt', 'startsAt', 'endsAt'];
+
+function untouchedDates(): Record<DateField, boolean> {
+  return { registrationClosesAt: false, startsAt: false, endsAt: false };
+}
+
 export interface EventoVenueOption {
   id: string;
   name: string;
@@ -94,12 +103,15 @@ export function EventoFormDialog({
   const [extraVenues, setExtraVenues] = useState<string[]>([]);
   const [errors, setErrors] = useState<CompetitionFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
-  /** Si la persona ya escribió una fecha, su valor manda sobre la precarga. */
-  const datesTouched = useRef(false);
+  /**
+   * Qué fecha escribió la persona: su valor manda sobre la precarga, y solo
+   * las que siguen intactas se re-expresan cuando llega la zona de la sede.
+   */
+  const editedDates = useRef<Record<DateField, boolean>>(untouchedDates());
 
   useEffect(() => {
     if (!open) return;
-    datesTouched.current = false;
+    editedDates.current = untouchedDates();
     setErrors({});
     setServerError(null);
     if (competition) {
@@ -119,17 +131,23 @@ export function EventoFormDialog({
 
   /**
    * La zona de la sede puede resolverse después de abrir el diálogo. Cuando
-   * llega, las fechas precargadas se re-expresan en su reloj; si la persona ya
-   * tocó una fecha, no se pisa.
+   * llega, las fechas precargadas se re-expresan en su reloj conservando el
+   * instante que tenían; la que la persona ya editó se deja como la escribió.
    */
   useEffect(() => {
-    if (!open || !competition || !venueTimeZone || datesTouched.current) return;
-    setValues((current) => ({
-      ...current,
-      registrationClosesAt: isoToLocalInput(competition.registrationClosesAt, venueTimeZone),
-      startsAt: isoToLocalInput(competition.startsAt, venueTimeZone),
-      endsAt: isoToLocalInput(competition.endsAt, venueTimeZone),
-    }));
+    if (!open || !competition || !venueTimeZone) return;
+    setValues((current) => {
+      const next = { ...current };
+      let changed = false;
+      for (const field of DATE_FIELDS) {
+        if (editedDates.current[field]) continue;
+        const value = isoToLocalInput(competition[field], venueTimeZone);
+        if (next[field] === value) continue;
+        next[field] = value;
+        changed = true;
+      }
+      return changed ? next : current;
+    });
   }, [open, competition, venueTimeZone]);
 
   const preset = sportPreset(values.sportCode);
@@ -162,9 +180,9 @@ export function EventoFormDialog({
   };
 
   /** Fechas escritas por la persona: mandan sobre la precarga de la sede. */
-  const updateDates = (patch: Partial<CompetitionFormValues>) => {
-    datesTouched.current = true;
-    update(patch);
+  const updateDate = (field: DateField, value: string) => {
+    editedDates.current[field] = true;
+    setValues((current) => ({ ...current, [field]: value }));
   };
 
   function selectSport(sportId: string) {
@@ -409,7 +427,7 @@ export function EventoFormDialog({
                 id="evento-closes"
                 type="datetime-local"
                 value={values.registrationClosesAt}
-                onChange={(event) => updateDates({ registrationClosesAt: event.target.value })}
+                onChange={(event) => updateDate('registrationClosesAt', event.target.value)}
               />
             </ContentField>
             <ContentField id="evento-starts" label="Inicio">
@@ -417,7 +435,7 @@ export function EventoFormDialog({
                 id="evento-starts"
                 type="datetime-local"
                 value={values.startsAt}
-                onChange={(event) => updateDates({ startsAt: event.target.value })}
+                onChange={(event) => updateDate('startsAt', event.target.value)}
               />
             </ContentField>
             <ContentField id="evento-ends" label="Fin">
@@ -425,7 +443,7 @@ export function EventoFormDialog({
                 id="evento-ends"
                 type="datetime-local"
                 value={values.endsAt}
-                onChange={(event) => updateDates({ endsAt: event.target.value })}
+                onChange={(event) => updateDate('endsAt', event.target.value)}
               />
             </ContentField>
           </div>
