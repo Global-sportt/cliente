@@ -132,7 +132,7 @@ export function EventosPage() {
 
       {missingCapability && capabilities.snapshot ? (
         <p className="dash-demo-note">
-          El plan {capabilities.snapshot.plan.name} no incluye la capacidad
+          El plan {capabilities.snapshot.plan?.name ?? 'de la sede'} no incluye la capacidad
           <strong> eventos.gestionar</strong>. Puedes consultar el histórico, pero no
           crear ni configurar competencias.
         </p>

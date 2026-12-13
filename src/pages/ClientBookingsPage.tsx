@@ -18,7 +18,7 @@ import { formatSchedule } from '../dashboard/venueTime';
 export function ClientBookingsPage() {
   const [onlyActive, setOnlyActive] = useState(true);
   const bookingsQuery = useQuery({
-    queryKey: myBookingKeys.list(50),
+    queryKey: myBookingKeys.list({ limit: 50 }),
     queryFn: () => fetchMyBookings({ limit: 50 }),
     retry: shouldRetry,
   });

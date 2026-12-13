@@ -53,6 +53,9 @@ import { ClientBookingsPage } from './pages/ClientBookingsPage';
 import { ClientBookingDetailPage } from './pages/ClientBookingDetailPage';
 import { ClientChatPage } from './pages/ClientChatPage';
 import { PublicBookingPaymentPage } from './pages/PublicBookingPaymentPage';
+import { PublicConvocatoriasPage } from './pages/PublicConvocatoriasPage';
+import { PublicNewsDetailPage } from './pages/PublicNewsDetailPage';
+import { PublicNewsPage } from './pages/PublicNewsPage';
 
 export default function App() {
   return (
@@ -74,6 +77,9 @@ export default function App() {
       <Route path="/sedes/:slug" element={<VenueDetailPage />} />
       <Route path="/mapa-del-sitio" element={<SiteMapPage />} />
       <Route path="/" element={<RootPage />} />
+      <Route path="/noticias" element={<PublicNewsPage />} />
+      <Route path="/noticias/:newsId" element={<PublicNewsDetailPage />} />
+      <Route path="/convocatorias" element={<PublicConvocatoriasPage />} />
 
       <Route element={<PublicLayout />}>
         <Route path="/quienes-somos" element={<AboutPage />} />

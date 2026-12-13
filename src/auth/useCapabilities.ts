@@ -1,29 +1,35 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { shouldRetry } from '../api/client';
 import {
   capabilityKeys,
   fetchCapabilities,
+  hasCapability as contextHasCapability,
   type CapabilityCode,
-  type CapabilitiesSnapshot,
+  type CapabilityContext,
 } from '../api/capabilities';
-import { shouldRetry } from '../api/client';
 import { useAuth } from './AuthProvider';
-import { capabilitiesFixture } from './capabilitiesFixture';
 import { authzGuardEnabled } from './guardMode';
+import { capabilitiesFixture } from './capabilitiesFixture';
 
 /**
- * Capacidades del plan de la sede activa.
+ * Capacidades del plan para una sede: la única fuente que comparten el panel y
+ * las acciones de dueño de las pantallas públicas.
  *
- * Con el guard apagado (solo desarrollo) se usa la fixture; con el guard
- * encendido la lista viene de `/establishments/:id/capabilities`. Las
- * capacidades nunca se derivan de un nombre de plan en el front.
+ * Con el guard apagado no hay red: se usa el fixture, igual que
+ * `usePermissions`. Con `strict` se consulta `/establishments/:id/capabilities`
+ * en cada montaje porque la API marca la respuesta `no-store`. Sin sede no hay
+ * plan y la lista queda vacía: no se inventan capacidades globales.
+ *
+ * `hasCapability` y `requireCapability` son el mismo predicado: el portal
+ * pregunta por capacidad, nunca compara un nombre de plan.
  */
-export function useCapabilities(establishmentId?: string, enabled = true) {
+export function useCapabilities(establishmentId?: string | null, enabled = true) {
   const { status } = useAuth();
   const strict = authzGuardEnabled;
   const hasVenue = Boolean(establishmentId);
 
-  const query = useQuery<CapabilitiesSnapshot>({
+  const query = useQuery<CapabilityContext>({
     queryKey: capabilityKeys.forEstablishment(establishmentId),
     queryFn: () => fetchCapabilities(establishmentId!),
     enabled: enabled && strict && status === 'authenticated' && hasVenue,
@@ -31,27 +37,34 @@ export function useCapabilities(establishmentId?: string, enabled = true) {
     staleTime: 0,
   });
 
-  const snapshot = useMemo(
-    () => (enabled && strict ? query.data : enabled ? capabilitiesFixture(establishmentId) : undefined),
-    [enabled, strict, query.data, establishmentId],
-  );
+  const context = useMemo<CapabilityContext | null>(() => {
+    if (!enabled || !establishmentId) return null;
+    if (strict) return query.data ?? null;
+    return capabilitiesFixture(establishmentId);
+  }, [enabled, strict, query.data, establishmentId]);
 
-  const capabilities = useMemo<ReadonlySet<string>>(
-    () => new Set(snapshot?.capabilities ?? []),
-    [snapshot],
+  const capabilities = useMemo(
+    () => context?.capabilities ?? [],
+    [context],
   );
 
   const hasCapability = useCallback(
-    (code: CapabilityCode) => capabilities.has(code),
-    [capabilities],
+    (code: CapabilityCode) => contextHasCapability(context, code),
+    [context],
   );
 
   return {
-    snapshot,
+    /** Contexto crudo del contrato: permisos, capacidades y plan de la sede. */
+    context,
+    /** Alias del contexto para las pantallas que ya lo llamaban `snapshot`. */
+    snapshot: context,
     capabilities,
     hasCapability,
+    requireCapability: hasCapability,
     isLoading:
-      enabled && strict && hasVenue && status === 'authenticated' && query.isPending,
+      enabled && strict && hasVenue && status === 'authenticated'
+        ? query.isPending
+        : false,
     error: enabled && strict ? query.error : null,
     refetch: query.refetch,
   };

@@ -1,25 +1,22 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { shouldRetry } from '../api/client';
 import {
   establishmentKeys,
   fetchEstablishment,
 } from '../api/establishments';
+import { fetchVenueNews, newsKeys, type NewsItem } from '../api/news';
 import { fetchTenantBookings, venueKeys } from '../api/venue';
 import {
   contentState,
   MOCK_CITY,
   todayKey,
-  type NewsItem,
   type Promotion,
 } from '../mocks/ownerContent';
 import {
   ensureOwnerContent,
-  listNews,
   listPromoCodes,
   listPromotions,
-  ownerContentVersion,
-  subscribeOwnerContent,
 } from '../mocks/ownerContentStore';
 import { buildActivityFeed, type ActivityItem } from './activityFeed';
 import { addIncome, monthPrefixShift, periodTotals, trendPercent } from './ownerMetrics';
@@ -28,10 +25,13 @@ import { dateInTimeZone } from './venueTime';
 
 export type DashboardState = 'loading' | 'error' | 'ready';
 
+/** Una sola página corta: el tablero solo enseña la última noticia por sede. */
+const DASHBOARD_NEWS_QUERY = { limit: 3 } as const;
+
 export interface DashboardContent {
   promotionsActive: number;
   codesCreated: number;
-  news: Array<NewsItem & { venueName: string; today: string }>;
+  news: Array<NewsItem & { venueName: string }>;
   promotions: Array<Promotion & { venueName: string; today: string }>;
 }
 
@@ -91,13 +91,18 @@ export function useOwnerDashboard() {
     })),
   });
 
-  // Contenido mock del dueño (noticias, promociones y códigos). La API aún no
-  // expone estos módulos; se siembra por sede y se agrega para el tablero.
-  const contentVersion = useSyncExternalStore(
-    subscribeOwnerContent,
-    ownerContentVersion,
-    ownerContentVersion,
-  );
+  // Noticias de cada sede desde el API (`GET /establishments/:id/news`). El
+  // tablero solo muestra un avance: si una sede falla, su noticia no se pinta
+  // y el resto del tablero sigue igual (las noticias no son un KPI).
+  const newsPage = useQueries({
+    queries: venues.map((venue) => ({
+      queryKey: newsKeys.venue(venue.id, DASHBOARD_NEWS_QUERY),
+      queryFn: () => fetchVenueNews(venue.id, DASHBOARD_NEWS_QUERY),
+      retry: shouldRetry,
+    })),
+  });
+
+  // Promociones y códigos siguen en el store local (la API no los expone).
   const venueIds = venues.map((venue) => venue.id).join(',');
 
   useEffect(() => {
@@ -106,8 +111,7 @@ export function useOwnerDashboard() {
 
   const today = todayKey();
   const content = (() => {
-    void contentVersion;
-    const news: Array<NewsItem & { venueName: string; today: string }> = [];
+    const news: Array<NewsItem & { venueName: string }> = [];
     const promotions: Array<Promotion & { venueName: string; today: string }> = [];
     let promotionsActive = 0;
     let codesCreated = 0;
@@ -118,8 +122,8 @@ export function useOwnerDashboard() {
       const timeZone = details[index]?.data?.timezone;
       const venueToday = timeZone ? dateInTimeZone(timeZone) : today;
 
-      for (const item of listNews(venue.id)) {
-        news.push({ ...item, venueName: venue.name, today: venueToday });
+      for (const item of newsPage[index]?.data?.items ?? []) {
+        news.push({ ...item, venueName: venue.name });
       }
       for (const item of listPromotions(venue.id)) {
         promotions.push({ ...item, venueName: venue.name, today: venueToday });
@@ -130,7 +134,7 @@ export function useOwnerDashboard() {
       codesCreated += listPromoCodes(venue.id).length;
     });
 
-    news.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    news.sort((left, right) => right.publishedAt.localeCompare(left.publishedAt));
     promotions.sort((left, right) =>
       right.createdAt.localeCompare(left.createdAt),
     );

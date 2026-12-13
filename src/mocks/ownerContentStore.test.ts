@@ -2,17 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { shiftDay, todayKey } from './ownerContent';
 import {
-  createNews,
   createPromoCode,
   ensureOwnerContent,
   isOwnerContentSeeded,
-  listNews,
   listPromoCodes,
   listPromotions,
   redeemCode,
   resetOwnerContent,
-  setNewsStatus,
-  updateNews,
 } from './ownerContentStore';
 
 const VENUE = 'est-1';
@@ -29,7 +25,6 @@ describe('siembra de datos demo', () => {
     ensureOwnerContent(VENUE);
 
     expect(isOwnerContentSeeded(VENUE)).toBe(true);
-    expect(listNews(VENUE)).toHaveLength(5);
     expect(listPromotions(VENUE)).toHaveLength(5);
     expect(listPromoCodes(VENUE)).toHaveLength(5);
   });
@@ -37,31 +32,8 @@ describe('siembra de datos demo', () => {
   it('separa el contenido por sede', () => {
     ensureOwnerContent(VENUE);
 
-    expect(listNews('otra-sede')).toEqual([]);
-  });
-});
-
-describe('noticias', () => {
-  beforeEach(() => ensureOwnerContent(VENUE));
-
-  it('crea, edita y desactiva', () => {
-    const created = createNews({
-      establishmentId: VENUE,
-      title: 'Cancha nueva',
-      category: 'Eventos',
-      body: 'Contenido',
-      imageUrl: null,
-      endsAt: shiftDay(todayKey(), 5),
-    });
-
-    expect(listNews(VENUE)[0].id).toBe(created.id);
-    expect(listNews(VENUE)).toHaveLength(6);
-
-    updateNews(created.id, { title: 'Cancha renovada' });
-    expect(listNews(VENUE)[0].title).toBe('Cancha renovada');
-
-    setNewsStatus(created.id, 'inactive');
-    expect(listNews(VENUE)[0].status).toBe('inactive');
+    expect(listPromotions('otra-sede')).toEqual([]);
+    expect(listPromoCodes('otra-sede')).toEqual([]);
   });
 });
 
