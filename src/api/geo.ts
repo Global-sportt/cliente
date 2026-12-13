@@ -1,19 +1,16 @@
-import { request } from './client';
+import { ApiError, request } from './client';
 import { ESTABLISHMENT_SPORT_LABELS } from '../lib/establishmentSport';
 import { slugifyEstablishmentName } from '../lib/slugify';
 
 /**
  * Contrato público del catálogo de sedes (CU-17tj301jpe1..jpe9).
  *
- * `GET /public/establishments` lista solo sedes activas, paginadas por cursor
- * (`data` + `nextCursor`) y con filtros por ciudad/deporte. Cuando el cliente
- * envía `latitude`/`longitude` el servicio calcula `distanceMeters`; el portal
- * nunca inventa esa distancia.
- * `GET /public/establishments/:slug` devuelve la ficha pública.
- *
- * El API no expone hoy un endpoint de facetas ni datos de marca por sede: las
- * opciones de filtro se derivan del propio catálogo y la identidad visual cae
- * en el respaldo Global Sport (ver `lib/geo.ts`).
+ * El contrato (`/tmp/cu-geo.md`) define `GET /public/establishments` con
+ * `page`/`pageSize` y `distanceKm`. El API en curso responde por cursor
+ * (`limit`/`cursor`, `data`/`nextCursor`, `distanceMeters`). Este cliente
+ * negocia una vez por sesión: intenta el contrato paginado y, si el API
+ * rechaza esos parámetros, sigue con cursor. En ambos casos el portal nunca
+ * inventa la distancia: solo muestra la que calcula el servicio.
  */
 
 export interface PublicVenueSummary {
@@ -23,12 +20,12 @@ export interface PublicVenueSummary {
   address: string | null;
   latitude: number | null;
   longitude: number | null;
-  /** Metros calculados por el servicio; `null` si no hay origen o coordenadas. */
+  /** Metros informados por el servicio; `null` si no hay origen o coordenadas. */
   distanceMeters: number | null;
   sports: string[];
   photos: string[];
   spacesCount: number;
-  /** Campos de marca opcionales: hoy el API no los envía. */
+  /** Campos de marca opcionales: el API puede no enviarlos. */
   logoUrl?: string | null;
   primaryColor?: string | null;
   secondaryColor?: string | null;
@@ -37,10 +34,14 @@ export interface PublicVenueSummary {
 
 export interface PublicVenueList {
   items: PublicVenueSummary[];
-  /** Cursor opaco de la siguiente página; `null` en la última. */
+  /** Siguiente página: cursor opaco o número de página sintetizado. */
   nextCursor: string | null;
-  /** Solo si el API lo informa; el cursor no siempre trae el total. */
+  /** Total de sedes; solo el contrato paginado lo informa. */
   total: number | null;
+  /** Número de página actual cuando el API lo informa. */
+  page: number | null;
+  pageSize: number | null;
+  totalPages: number | null;
 }
 
 export interface PublicOperatingHour {
@@ -56,7 +57,6 @@ export interface PublicVenueSpace {
   sport: string | null;
   presentationImageUrl?: string | null;
   photoUrl?: string | null;
-  /** Franjas de atención; el API puede no enviarlas todavía. */
   operatingHours?: PublicOperatingHour[];
 }
 
@@ -99,7 +99,8 @@ export interface PublicCatalogFilters {
 export interface PublicVenuesQuery {
   city?: string | null;
   sport?: string | null;
-  limit?: number;
+  page?: number | null;
+  pageSize?: number | null;
   cursor?: string | null;
   latitude?: number | null;
   longitude?: number | null;
@@ -110,19 +111,39 @@ export interface GeoPointQuery {
   longitude?: number | null;
 }
 
+export type CatalogPagination = 'page' | 'cursor';
+
 export const PUBLIC_VENUES_PAGE_SIZE = 12;
-export const PUBLIC_VENUES_MAX_PAGE_SIZE = 50;
+export const PUBLIC_VENUES_MAX_PAGE_SIZE = 48;
+export const PUBLIC_VENUES_MAX_CURSOR_SIZE = 50;
 export const PUBLIC_CATALOG_FILTERS_PATH = '/public/establishments/filters';
 /** Tope de páginas para derivar facetas/sitemap cuando el API no las ofrece. */
 export const MAX_FACET_PAGES = 20;
+
+let paginationMode: CatalogPagination | null = null;
+
+/** Solo pruebas: olvida el modo negociado con el API. */
+export function resetCatalogPagination(): void {
+  paginationMode = null;
+}
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function normalizeLimit(limit: number | undefined): number {
-  if (!isFiniteNumber(limit) || limit < 1) return PUBLIC_VENUES_PAGE_SIZE;
-  return Math.min(Math.floor(limit), PUBLIC_VENUES_MAX_PAGE_SIZE);
+function normalizePage(value: number | null | undefined): number {
+  if (!isFiniteNumber(value) || value < 1) return 1;
+  return Math.floor(value);
+}
+
+function normalizePageSize(value: number | null | undefined): number {
+  if (!isFiniteNumber(value) || value < 1) return PUBLIC_VENUES_PAGE_SIZE;
+  return Math.min(Math.floor(value), PUBLIC_VENUES_MAX_PAGE_SIZE);
+}
+
+function normalizeCursorSize(value: number | null | undefined): number {
+  if (!isFiniteNumber(value) || value < 1) return PUBLIC_VENUES_PAGE_SIZE;
+  return Math.min(Math.floor(value), PUBLIC_VENUES_MAX_CURSOR_SIZE);
 }
 
 /** Solo acepta coordenadas completas y dentro de rango. */
@@ -143,13 +164,12 @@ export function validCoordinates(
   return null;
 }
 
-/** Serializa solo los filtros con valor; coordenadas fuera de rango se omiten. */
+/** Parámetros exactos de cada contrato: el API rechaza campos desconocidos. */
 export function buildVenuesQueryParams(
   query: PublicVenuesQuery,
+  mode: CatalogPagination = 'page',
 ): Record<string, string | number> {
-  const params: Record<string, string | number> = {
-    limit: normalizeLimit(query.limit),
-  };
+  const params: Record<string, string | number> = {};
 
   const city = query.city?.trim();
   if (city) params.city = city;
@@ -157,8 +177,14 @@ export function buildVenuesQueryParams(
   const sport = query.sport?.trim();
   if (sport) params.sport = sport;
 
-  const cursor = query.cursor?.trim();
-  if (cursor) params.cursor = cursor;
+  if (mode === 'cursor') {
+    params.limit = normalizeCursorSize(query.pageSize);
+    const cursor = query.cursor?.trim();
+    if (cursor) params.cursor = cursor;
+  } else {
+    params.page = normalizePage(query.page);
+    params.pageSize = normalizePageSize(query.pageSize);
+  }
 
   const point = validCoordinates(query.latitude, query.longitude);
   if (point) {
@@ -184,6 +210,19 @@ function nullableString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
 }
 
+function distanceInMeters(value: Record<string, unknown>): number | null {
+  if (isFiniteNumber(value.distanceMeters)) return value.distanceMeters;
+  if (isFiniteNumber(value.distanceKm)) return value.distanceKm * 1000;
+  return null;
+}
+
+function photoUrls(value: Record<string, unknown>): string[] {
+  const photos = stringArray(value.photos);
+  if (photos.length > 0) return photos;
+  const single = nullableString(value.photoUrl);
+  return single ? [single] : [];
+}
+
 /** Normaliza un item del listado; descarta entradas sin slug o nombre. */
 export function normalizeVenueSummary(raw: unknown): PublicVenueSummary | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -198,11 +237,9 @@ export function normalizeVenueSummary(raw: unknown): PublicVenueSummary | null {
     address: nullableString(value.address),
     latitude: isFiniteNumber(value.latitude) ? value.latitude : null,
     longitude: isFiniteNumber(value.longitude) ? value.longitude : null,
-    distanceMeters: isFiniteNumber(value.distanceMeters)
-      ? value.distanceMeters
-      : null,
+    distanceMeters: distanceInMeters(value),
     sports: stringArray(value.sports),
-    photos: stringArray(value.photos),
+    photos: photoUrls(value),
     spacesCount: isFiniteNumber(value.spacesCount) ? value.spacesCount : 0,
     logoUrl: nullableString(value.logoUrl),
     primaryColor: nullableString(value.primaryColor),
@@ -211,13 +248,30 @@ export function normalizeVenueSummary(raw: unknown): PublicVenueSummary | null {
   };
 }
 
+/** true si la respuesta es del contrato paginado (`items`), no del cursor. */
+export function isPagePayload(payload: unknown): boolean {
+  return (
+    Boolean(payload) &&
+    typeof payload === 'object' &&
+    Array.isArray((payload as Record<string, unknown>).items)
+  );
+}
+
 /**
- * Acepta la respuesta por cursor (`data`/`nextCursor`) y, por compatibilidad,
- * una página clásica (`items`/`total`) sin cursor.
+ * Acepta la página clásica (`items`/`total`/`totalPages`) y la respuesta por
+ * cursor (`data`/`nextCursor`). En modo paginado el siguiente cursor es el
+ * número de página, para que la UI acumule igual en ambos contratos.
  */
 export function normalizeVenueList(payload: unknown): PublicVenueList {
   if (!payload || typeof payload !== 'object') {
-    return { items: [], nextCursor: null, total: 0 };
+    return {
+      items: [],
+      nextCursor: null,
+      total: 0,
+      page: 1,
+      pageSize: PUBLIC_VENUES_PAGE_SIZE,
+      totalPages: 0,
+    };
   }
   const value = payload as Record<string, unknown>;
   const rawItems = Array.isArray(value.data)
@@ -230,24 +284,141 @@ export function normalizeVenueList(payload: unknown): PublicVenueList {
     .map(normalizeVenueSummary)
     .filter((item): item is PublicVenueSummary => item !== null);
 
-  const nextCursor =
-    typeof value.nextCursor === 'string' && value.nextCursor
-      ? value.nextCursor
-      : null;
+  if (isPagePayload(payload)) {
+    const page = normalizePage(value.page as number | null | undefined);
+    const pageSize = normalizePageSize(value.pageSize as number | null | undefined);
+    const total = isFiniteNumber(value.total) ? value.total : items.length;
+    const totalPages = isFiniteNumber(value.totalPages)
+      ? Math.max(0, Math.floor(value.totalPages))
+      : total === 0
+        ? 0
+        : Math.ceil(total / pageSize);
+    const hasMore = page < totalPages;
+
+    return {
+      items,
+      nextCursor: hasMore ? String(page + 1) : null,
+      total,
+      page,
+      pageSize,
+      totalPages,
+    };
+  }
 
   return {
     items,
-    nextCursor,
+    nextCursor:
+      typeof value.nextCursor === 'string' && value.nextCursor
+        ? value.nextCursor
+        : null,
     total: isFiniteNumber(value.total) ? value.total : null,
+    page: null,
+    pageSize: isFiniteNumber(value.pageSize) ? value.pageSize : null,
+    totalPages: null,
   };
 }
 
-export function fetchPublicVenues(
+async function requestPage(
+  query: PublicVenuesQuery,
+): Promise<{ list: PublicVenueList; pagePayload: boolean }> {
+  const payload = await request<unknown>('/public/establishments', {
+    params: buildVenuesQueryParams(query, 'page'),
+  });
+  return { list: normalizeVenueList(payload), pagePayload: isPagePayload(payload) };
+}
+
+async function requestCursor(
+  query: PublicVenuesQuery,
+): Promise<PublicVenueList> {
+  const payload = await request<unknown>('/public/establishments', {
+    params: buildVenuesQueryParams(query, 'cursor'),
+  });
+  return normalizeVenueList(payload);
+}
+
+/**
+ * Lista paginada. Negocia el contrato una vez: el contrato paginado primero y,
+ * si el API responde 400 por parámetros desconocidos, cursor. Un cursor
+ * numérico en modo paginado es el número de página sintetizado.
+ */
+export async function fetchPublicVenues(
   query: PublicVenuesQuery = {},
 ): Promise<PublicVenueList> {
-  return request<unknown>('/public/establishments', {
-    params: buildVenuesQueryParams(query),
-  }).then(normalizeVenueList);
+  if (paginationMode === 'cursor') {
+    return requestCursor(query);
+  }
+
+  if (paginationMode === 'page') {
+    const page =
+      query.cursor && /^\d+$/.test(query.cursor)
+        ? Number(query.cursor)
+        : query.page;
+    return (await requestPage({ ...query, page })).list;
+  }
+
+  try {
+    const { list, pagePayload } = await requestPage(query);
+    paginationMode = pagePayload ? 'page' : 'cursor';
+    return list;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 400) {
+      paginationMode = 'cursor';
+      return requestCursor(query);
+    }
+    throw error;
+  }
+}
+
+/** Normaliza la ficha: acepta `distanceKm` y `distanceMeters`. */
+export function normalizeVenueDetail(payload: unknown): PublicVenueDetail {
+  const value = (payload ?? {}) as Record<string, unknown>;
+  const spaces = Array.isArray(value.spaces)
+    ? value.spaces.flatMap((raw) => {
+        if (!raw || typeof raw !== 'object') return [];
+        const space = raw as Record<string, unknown>;
+        if (typeof space.id !== 'string' || typeof space.name !== 'string') {
+          return [];
+        }
+        return [
+          {
+            id: space.id,
+            name: space.name,
+            slug: nullableString(space.slug),
+            sport: nullableString(space.sport),
+            presentationImageUrl: nullableString(space.presentationImageUrl),
+            photoUrl: nullableString(space.photoUrl),
+            ...(Array.isArray(space.operatingHours)
+              ? { operatingHours: space.operatingHours as PublicOperatingHour[] }
+              : {}),
+          },
+        ];
+      })
+    : [];
+
+  return {
+    slug: String(value.slug ?? ''),
+    name: String(value.name ?? ''),
+    description: nullableString(value.description),
+    city: nullableString(value.city),
+    address: nullableString(value.address),
+    contactPhone: nullableString(value.contactPhone),
+    contactEmail: nullableString(value.contactEmail),
+    cancellationPolicy: nullableString(value.cancellationPolicy),
+    usagePolicy: nullableString(value.usagePolicy),
+    rules: nullableString(value.rules),
+    timezone: String(value.timezone ?? ''),
+    currency: String(value.currency ?? ''),
+    latitude: isFiniteNumber(value.latitude) ? value.latitude : null,
+    longitude: isFiniteNumber(value.longitude) ? value.longitude : null,
+    distanceMeters: distanceInMeters(value),
+    sports: stringArray(value.sports),
+    photos: photoUrls(value),
+    logoUrl: nullableString(value.logoUrl),
+    primaryColor: nullableString(value.primaryColor),
+    secondaryColor: nullableString(value.secondaryColor),
+    bannerUrl: nullableString(value.bannerUrl),
+    spaces,
+  };
 }
 
 export function fetchPublicVenue(
@@ -261,10 +432,10 @@ export function fetchPublicVenue(
     params.longitude = coordinates.longitude;
   }
 
-  return request<PublicVenueDetail>(
+  return request<unknown>(
     `/public/establishments/${encodeURIComponent(slug)}`,
     Object.keys(params).length > 0 ? { params } : {},
-  );
+  ).then(normalizeVenueDetail);
 }
 
 function sportLabel(slug: string): string {
@@ -295,9 +466,9 @@ function sortOptions(options: Map<string, FilterOption>): FilterOption[] {
 }
 
 /**
- * Facetas derivadas del catálogo real. Es la ruta de respaldo mientras el API
- * no publique `/public/establishments/filters`; se corta a `MAX_FACET_PAGES`
- * para no recorrer un catálogo infinito.
+ * Facetas derivadas del catálogo real. Es la ruta de respaldo si el API no
+ * publica `/public/establishments/filters`; se corta a `MAX_FACET_PAGES` para
+ * no recorrer un catálogo infinito.
  */
 export async function collectCatalogFacets(
   fetchPage: (
@@ -311,7 +482,7 @@ export async function collectCatalogFacets(
 
   for (let page = 0; page < MAX_FACET_PAGES; page += 1) {
     const result = await fetchPage({
-      limit: PUBLIC_VENUES_MAX_PAGE_SIZE,
+      pageSize: PUBLIC_VENUES_MAX_CURSOR_SIZE,
       cursor,
     });
 
@@ -359,7 +530,7 @@ function normalizeFilters(payload: unknown): PublicCatalogFilters {
 
 /**
  * Facetas de ciudad y deporte. Usa el endpoint dedicado si existe y, ante
- * cualquier fallo (hoy responde 404), las deriva de las sedes activas.
+ * cualquier fallo (p. ej. 404 mientras el API no lo publica), las deriva.
  */
 export async function fetchPublicCatalogFilters(): Promise<PublicCatalogFilters> {
   try {
