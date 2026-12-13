@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { sendBookingPaymentLinkEmail } from '../../api/bookingPaymentLinkEmail';
 import { ApiError, shouldRetry } from '../../api/client';
+import { assertSessionOwner, sessionOwner, type SessionOwner } from '../../api/sessionScope';
+import { useOptionalAuth } from '../../auth/AuthProvider';
 import { apiMessage } from '../../api/establishments';
 import { establishmentKeys, fetchSpaceAvailability } from '../../api/establishments';
 import {
@@ -90,6 +92,11 @@ export function ReservationsPage() {
   const canOpenCredit = permissions.requirePermission('credit:manage', {
     scope: 'tenant',
   });
+  const auth = useOptionalAuth();
+  // Espejo en vivo de la sesión dueña del alta: el bucle de reservas corre
+  // después de varias respuestas y no puede leer la identidad del render.
+  const ownerRef = useRef<SessionOwner>(sessionOwner(auth?.user?.id));
+  ownerRef.current = sessionOwner(auth?.user?.id);
 
   // Abrir la cuenta por cobrar desde la reserva: la API toma el total de la
   // reserva y el portal sólo envía `bookingId` con clave de idempotencia.
@@ -337,8 +344,10 @@ export function ReservationsPage() {
     mutationFn: async (input: {
       ranges: Array<{ startsAt: string; endsAt: string }>;
       discountCode: string;
+      /** Sesión que inició el alta: cada reserva se ata a ella. */
+      startedBy: SessionOwner;
     }) => {
-      const { ranges, discountCode: code } = input;
+      const { ranges, discountCode: code, startedBy } = input;
       const playerId =
         resolvePlayer(playerDraft, customerId, customers) ?? flowMock?.MOCK_PLAYER_ID ?? null;
       const spaceId = courtId || data.courts[0]?.id || flowMock?.MOCK_COURT_ID || '';
@@ -351,6 +360,9 @@ export function ReservationsPage() {
           status: 'pending_payment',
           limit: 1,
         });
+        // La comprobación de pendientes también es un paso tardío: si la
+        // sesión cambió al resolverla, no se crea ninguna reserva.
+        assertSessionOwner(startedBy, ownerRef.current);
         const openPending = pendingPage.items[0];
         if (openPending) {
           throw new Error(
@@ -368,6 +380,9 @@ export function ReservationsPage() {
       const bookings: Booking[] = [];
       const useMock = Boolean(flowMock);
       for (const range of ranges) {
+        // Un 401 tardío del alta anterior no puede reenviar la siguiente
+        // reserva bajo otra sesión: se aborta antes de escribir.
+        assertSessionOwner(startedBy, ownerRef.current);
         if (flowMock) {
           bookings.push(
             flowMock.mockCreateBooking({
@@ -396,6 +411,9 @@ export function ReservationsPage() {
           },
           crypto.randomUUID(),
         );
+          // La respuesta llegó con la sesión ya cambiada: la reserva no se
+          // da por buena ni se encadena la siguiente.
+          assertSessionOwner(startedBy, ownerRef.current);
           bookings.push(booking);
         }
       }
@@ -664,7 +682,7 @@ export function ReservationsPage() {
       return;
     }
     setSlotConflict([]);
-    create.mutate({ ranges, discountCode: code });
+    create.mutate({ ranges, discountCode: code, startedBy: ownerRef.current });
   }
 
   return (
