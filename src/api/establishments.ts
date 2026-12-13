@@ -129,6 +129,29 @@ export function createMyEstablishment(input: {
   });
 }
 
+export interface PublicEstablishmentProfile {
+  name: string;
+  slug: string;
+  timezone: string;
+  currency: string;
+  address: string | null;
+  city: string | null;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  cancellationPolicy: string | null;
+  usagePolicy: string | null;
+  rules: string | null;
+}
+
+/** `GET /public/establishments/:slug` — sin sesión; solo sedes activas. */
+export function fetchPublicEstablishment(
+  slug: string,
+): Promise<PublicEstablishmentProfile> {
+  return request<PublicEstablishmentProfile>(
+    `/public/establishments/${encodeURIComponent(slug)}`,
+  );
+}
+
 export function fetchEstablishment(
   establishmentId: string,
 ): Promise<EstablishmentDetail> {

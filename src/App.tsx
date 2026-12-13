@@ -4,6 +4,7 @@ import { CREATE_ESTABLISHMENT_PATH } from './auth/managedEstablishments';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { PublicLayout } from './components/public/PublicLayout';
+import { EventosLayout } from './components/EventosLayout';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { CollectionsPage } from './pages/CollectionsPage';
 import { CreateEstablishmentPage } from './pages/CreateEstablishmentPage';
@@ -41,6 +42,10 @@ import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
 import { CreditsPage } from './pages/dashboard/CreditsPage';
 import { CreditLedgerPage } from './pages/dashboard/CreditLedgerPage';
+import { EventosPage } from './pages/dashboard/EventosPage';
+import { EventoDetallePage } from './pages/dashboard/EventoDetallePage';
+import { EventosVitrinaPage } from './pages/EventosVitrinaPage';
+import { EventoJugadorPage } from './pages/EventoJugadorPage';
 import { ReservationsPage } from './pages/dashboard/ReservationsPage';
 import { SettingsPage } from './pages/dashboard/SettingsPage';
 import { BookingPaymentReturnPage } from './pages/BookingPaymentReturnPage';
@@ -98,6 +103,10 @@ export default function App() {
           path="/cuenta/chat/:establishmentId"
           element={<ClientChatPage />}
         />
+        <Route element={<EventosLayout />}>
+          <Route path="/eventos" element={<EventosVitrinaPage />} />
+          <Route path="/eventos/:competitionId" element={<EventoJugadorPage />} />
+        </Route>
 
         <Route
           path="/panel/:establishmentId"
@@ -133,6 +142,8 @@ export default function App() {
             <Route path="/panel/creditos" element={<CreditsPage />} />
             <Route path="/panel/cartera" element={<CreditLedgerPage />} />
             <Route path="/panel/calendario" element={<CalendarPage />} />
+            <Route path="/panel/eventos" element={<EventosPage />} />
+            <Route path="/panel/eventos/:competitionId" element={<EventoDetallePage />} />
             <Route path="/panel/reportes" element={<ReportsPage />} />
             <Route path="/panel/configuracion" element={<SettingsPage />} />
             <Route path="/panel/contrasenas" element={<PasswordsPage />} />
