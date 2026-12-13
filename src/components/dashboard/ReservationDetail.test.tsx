@@ -95,6 +95,31 @@ describe('ReservationDetail', () => {
     expect(transport.requests.length).toBeGreaterThan(before);
   });
 
+  it('ofrece abrir la cuenta por cobrar desde el detalle', () => {
+    const onOpen = vi.fn();
+    renderDetail({
+      reservation: { ...reservation, id: 'bk-9', status: 'confirmed', statusLabel: 'Confirmada' },
+      onClose: () => undefined,
+      creditAction: { onOpen },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir cuenta por cobrar' }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('explica por qué una reserva no se puede convertir en crédito', () => {
+    renderDetail({
+      reservation,
+      onClose: () => undefined,
+      creditAction: { disabled: true },
+    });
+
+    expect(
+      screen.queryByRole('button', { name: 'Abrir cuenta por cobrar' }),
+    ).toBeNull();
+    expect(screen.getByText(/Solo una reserva confirmada/)).toBeTruthy();
+  });
+
   it('un 401 fallido deja el estado de recuperación visible', async () => {
     transport.setHandler((config) => {
       if (config.url === '/auth/csrf') return { status: 200, data: {} };

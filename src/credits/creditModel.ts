@@ -35,6 +35,22 @@ export const CREDIT_PAYMENT_METHOD_LABEL: Record<CreditPaymentMethod, string> = 
   card: 'Tarjeta',
 };
 
+/**
+ * Estados de reserva que la API admite para abrir una cuenta por cobrar
+ * (`CREDIT_ELIGIBLE_BOOKING_STATUSES` en api-cu-creditos). El portal usa la
+ * misma lista para no ofrecer un botón que respondería 409.
+ */
+export const CREDIT_ELIGIBLE_BOOKING_STATUSES = [
+  'confirmed',
+  'checked_in',
+  'completed',
+  'no_show',
+] as const;
+
+export function isBookingCreditable(status: string): boolean {
+  return (CREDIT_ELIGIBLE_BOOKING_STATUSES as readonly string[]).includes(status);
+}
+
 /** Normaliza cédula a dígitos y recorta fechas vacías. */
 export function normalizeCreditFilters(filters: CreditFilterForm): CreditFilterForm {
   return {
