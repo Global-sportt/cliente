@@ -17,6 +17,7 @@ import { openDavipayCheckout, type DavipaySession } from '../../lib/davipayCheck
 import { PlanComparison } from '../../components/plans/PlanComparison';
 import { SubscriptionCheckoutDialog } from '../../components/plans/SubscriptionCheckoutDialog';
 import { useOwnerPlan } from '../../dashboard/useOwnerPlan';
+import { pendingPeriodKey } from '../../lib/subscriptionCheckout';
 import {
   awaitingProviderConfirmation,
   checkoutAvailability,
@@ -234,6 +235,22 @@ export function PlansPage() {
               <p className="dash-form-error">{apiMessage(subscriptionError)}</p>
             )}
 
+          {subscriptionError && (
+            <div className="plan-inline-error">
+              <p className="dash-empty">
+                Sin el estado verificado no ofrecemos pagos: no sabemos si la sede
+                ya tiene un cobro en curso. Vuelve a consultar el estado.
+              </p>
+              <button
+                type="button"
+                className="dash-payment-secondary"
+                onClick={() => void subscription.refetch()}
+              >
+                Reintentar suscripción
+              </button>
+            </div>
+          )}
+
           {subscription.data && (
             <>
               <dl className="plan-facts">
@@ -292,7 +309,7 @@ export function PlansPage() {
               )}
 
               <div className="plan-summary-actions">
-                {subscriptionCanPayPending(subscription.data) && (
+                {subscriptionCanPayPending(subscription.data) && subscriptionKnown && (
                   <button
                     type="button"
                     className="dash-lime"
@@ -350,24 +367,42 @@ export function PlansPage() {
             <strong>{formatPlanAmount(quote.amountMinor)}</strong> (vence{' '}
             {formatBillingDate(quote.expiresAt)}).
           </p>
-          <div className="plan-summary-actions">
-            <button
-              type="button"
-              className="dash-lime"
-              disabled={confirmUpgrade.isPending}
-              onClick={() => confirmUpgrade.mutate(quote)}
-            >
-              {confirmUpgrade.isPending ? 'Abriendo checkout…' : 'Confirmar y pagar'}
-            </button>
-            <button
-              type="button"
-              className="dash-payment-secondary"
-              disabled={confirmUpgrade.isPending}
-              onClick={() => setQuote(null)}
-            >
-              Descartar
-            </button>
-          </div>
+          {subscriptionKnown ? (
+            <div className="plan-summary-actions">
+              <button
+                type="button"
+                className="dash-lime"
+                disabled={confirmUpgrade.isPending}
+                onClick={() => confirmUpgrade.mutate(quote)}
+              >
+                {confirmUpgrade.isPending ? 'Abriendo checkout…' : 'Confirmar y pagar'}
+              </button>
+              <button
+                type="button"
+                className="dash-payment-secondary"
+                disabled={confirmUpgrade.isPending}
+                onClick={() => setQuote(null)}
+              >
+                Descartar
+              </button>
+            </div>
+          ) : (
+            // Sin el estado verificado no se envía la confirmación: la API ya
+            // puede haber aplicado el cambio y el portal no lo sabe.
+            <div className="plan-inline-error">
+              <p className="dash-form-error">
+                No pudimos verificar el estado de tu suscripción: no enviamos el
+                cobro de esta cotización.
+              </p>
+              <button
+                type="button"
+                className="dash-payment-secondary"
+                onClick={refreshSubscription}
+              >
+                Verificar estado
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -488,7 +523,10 @@ export function PlansPage() {
         <SubscriptionCheckoutDialog
           establishmentId={establishmentId}
           plan={checkoutPlan}
+          paymentPeriod={pendingPeriodKey(subscription.data)}
+          paymentBlocked={!subscriptionKnown}
           onClose={() => setCheckoutPlan(null)}
+          onVerify={refreshSubscription}
           onVerifying={() => {
             setProviderNote(
               'El plan se aplica cuando el proveedor confirma el pago. Refresca el estado para verlo.',

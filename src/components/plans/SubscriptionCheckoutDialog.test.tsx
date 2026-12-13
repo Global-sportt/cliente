@@ -38,23 +38,35 @@ const session: SubscriptionCheckout = {
   },
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function renderDialog(overrides: Partial<Parameters<typeof SubscriptionCheckoutDialog>[0]> = {}) {
   const onClose = vi.fn();
   const onVerifying = vi.fn();
+  const onVerify = vi.fn();
   const openCheckout = vi.fn().mockResolvedValue(undefined);
-  render(
+  const view = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>
       <SubscriptionCheckoutDialog
         establishmentId="est-1"
         plan={plan}
         onClose={onClose}
         onVerifying={onVerifying}
+        onVerify={onVerify}
         openCheckout={openCheckout}
         {...overrides}
       />
     </QueryClientProvider>,
   );
-  return { onClose, onVerifying, openCheckout };
+  return { onClose, onVerifying, onVerify, openCheckout, unmount: view.unmount };
 }
 
 describe('SubscriptionCheckoutDialog', () => {
@@ -120,7 +132,7 @@ describe('SubscriptionCheckoutDialog', () => {
     expect(screen.queryByRole('button', { name: 'Continuar al pago' })).toBeNull();
   });
 
-  it('reabrir el pago vuelve a abrir el checkout del proveedor', async () => {
+  it('reabrir el pago usa la sesión de pago pendiente y no repite el alta', async () => {
     const { openCheckout } = renderDialog();
 
     fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
@@ -128,17 +140,129 @@ describe('SubscriptionCheckoutDialog', () => {
 
     await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
     await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
+    // El alta se envió una sola vez: reabrir no crea otra suscripción.
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/el proveedor confirma el pago/i)).toBeTruthy();
     expect(screen.queryByText(/pago confirmado/i)).toBeNull();
   });
 
-  it('avisa si el checkout no se puede abrir sin declarar el cobro', async () => {
-    const openCheckout = vi.fn().mockRejectedValue(new Error('ventana bloqueada'));
-    renderDialog({ openCheckout });
+  it('conserva la sesión del alta y reintenta la apertura sin repetir el alta', async () => {
+    const openCheckout = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('ventana bloqueada'))
+      .mockResolvedValue(undefined);
+    const { onVerifying } = renderDialog({ openCheckout });
 
     fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
 
     expect(await screen.findByText(/No se pudo abrir el checkout/i)).toBeTruthy();
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+    expect(onVerifying).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
+    expect(openCheckout).toHaveBeenLastCalledWith(session);
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onVerifying).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(/pago confirmado/i)).toBeNull();
+  });
+
+  it('pide confirmación explícita si el pago reabierto cambió de importe o referencia', async () => {
+    const changed: SubscriptionCheckout = {
+      ...session,
+      chargeId: 'chg-2',
+      reference: 'ref-2',
+      amountMinor: '19900',
+    };
+    api.startPendingPayment.mockResolvedValue(changed);
+    const { openCheckout, onVerifying } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a abrir el pago' }));
+
+    expect(await screen.findByText(/El pago pendiente cambió/)).toBeTruthy();
+    expect(screen.getByText('ref-2')).toBeTruthy();
+    // Nada nuevo se envía al SDK antes de la confirmación explícita.
+    expect(openCheckout).toHaveBeenCalledTimes(1);
+    expect(onVerifying).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y abrir el pago' }));
+
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
+    expect(openCheckout).toHaveBeenLastCalledWith(changed);
+    expect(screen.queryByText(/El pago pendiente cambió/)).toBeNull();
+  });
+
+  it('pide confirmación explícita si no puede comparar el pago anterior', async () => {
+    api.startPendingPayment.mockResolvedValue({ ...session, reference: '' });
+    const { openCheckout } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a abrir el pago' }));
+
+    expect(await screen.findByText(/No pudimos comparar este pago/)).toBeTruthy();
+    expect(openCheckout).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Confirmar y abrir el pago' })).toBeTruthy();
+  });
+
+  it('bloquea la periodicidad mientras el alta está en curso y anunciar el importe de la sesión', async () => {
+    const pendingStart = deferred<SubscriptionCheckout>();
+    api.startSubscription.mockReturnValue(pendingStart.promise);
+    renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+
+    const fieldset = screen.getByRole('group', {
+      name: /Periodicidad del cobro/,
+    }) as HTMLFieldSetElement;
+    await waitFor(() => expect(fieldset.disabled).toBe(true));
+    fireEvent.click(screen.getByRole('radio', { name: /Anual/ }));
+
+    pendingStart.resolve(session);
+
+    // La confirmación muestra el importe de la sesión creada, no la selección.
+    expect((await screen.findAllByText('$ 49.900')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('$ 479.040')).toBeNull();
+  });
+
+  it('no abre el checkout si el diálogo se cerró antes de la respuesta', async () => {
+    const pendingStart = deferred<SubscriptionCheckout>();
+    api.startSubscription.mockReturnValue(pendingStart.promise);
+    const { openCheckout, onVerifying, unmount } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await waitFor(() => expect(api.startSubscription).toHaveBeenCalledTimes(1));
+
+    unmount();
+    pendingStart.resolve(session);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(openCheckout).not.toHaveBeenCalled();
+    expect(onVerifying).not.toHaveBeenCalled();
+  });
+
+  it('no ofrece pagar cuando la verificación del estado falló', () => {
+    renderDialog({ paymentBlocked: true });
+
+    expect(screen.getByRole('status').textContent).toContain(
+      'No pudimos verificar el estado de tu suscripción',
+    );
+    const submit = screen.getByRole('button', { name: 'Continuar al pago' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    const fieldset = screen.getByRole('group', {
+      name: /Periodicidad del cobro/,
+    }) as HTMLFieldSetElement;
+    expect(fieldset.disabled).toBe(true);
+
+    fireEvent.click(submit);
+
+    expect(api.startSubscription).not.toHaveBeenCalled();
   });
 });
