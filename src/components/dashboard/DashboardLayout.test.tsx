@@ -97,7 +97,9 @@ describe('DashboardLayout', () => {
     renderLayout();
 
     expect(screen.queryByRole('link', { name: /Recaudo/ })).toBeNull();
-    expect(perms.calls).not.toContainEqual({ code: 'report:read', scope: 'tenant' });
+    // `report:read` sigue gobernando Reportes, pero no se pide por una entrada
+    // de Recaudo que ya no existe en el menú.
+    expect(screen.getByRole('link', { name: /Reportes/ })).toBeTruthy();
   });
 
   it('filtra cada entrada del menú por su clave de permiso', () => {

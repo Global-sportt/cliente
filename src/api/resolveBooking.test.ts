@@ -106,4 +106,29 @@ describe('resolveBooking', () => {
       code: 'NETWORK_ERROR',
     });
   });
+
+  it('propaga el 404 cuando el listado de la sede tampoco trae la reserva', async () => {
+    transport.setHandler((config) => {
+      if (config.url === '/establishments/est-1/bookings') {
+        return { status: 200, data: { items: [], nextCursor: null, hasMore: false } };
+      }
+      return { status: 404, data: { status: 404, code: 'NOT_FOUND', message: 'nf' } };
+    });
+
+    await expect(resolveEstablishmentBooking('est-1', 'b1')).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it('usa el mock habilitado antes de consultar la API', async () => {
+    paymentFlowMockEnabled.mockReturnValue(true);
+    mockGetBooking.mockReturnValue(booking);
+
+    const publicRow = await resolvePublicBookingForPayment('b1');
+    const paymentRow = await resolveBookingForPayment('b1', 'est-1');
+
+    expect(publicRow).toBe(booking);
+    expect(paymentRow).toBe(booking);
+    expect(transport.requests).toHaveLength(0);
+  });
 });
