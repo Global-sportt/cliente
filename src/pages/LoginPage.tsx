@@ -5,6 +5,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { PostAuthRedirect } from '../auth/PostAuthRedirect';
 import { useAuth } from '../auth/AuthProvider';
+import { safeInternalPath } from '../auth/safeRedirect';
 import { Alert } from '../components/Alert';
 import { AuthLayout } from '../components/AuthLayout';
 import { Field } from '../components/Field';
@@ -26,7 +27,9 @@ function rememberedEmail(): string {
 export function LoginPage() {
   const { status, login } = useAuth();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from;
+  const from = safeInternalPath(
+    (location.state as { from?: string } | null)?.from,
+  );
   const [problem, setProblem] = useState<unknown>(null);
   const [showPassword, setShowPassword] = useState(false);
   const storedEmail = rememberedEmail();

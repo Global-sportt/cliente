@@ -688,4 +688,54 @@ describe('ReportsPage', () => {
       (screen.getByRole('button', { name: /Exportar Excel/ }) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
+
+  it('no encadena un cierre normal con el override en vuelo y limpia la confirmación', async () => {
+    perms.canOverrideDay = true;
+    api.closeDay.mockRejectedValueOnce(
+      new ApiError(409, {
+        status: 409,
+        code: 'DAY_HAS_OPEN_SHIFTS',
+        message: 'El día tiene turnos abiertos.',
+      }),
+    );
+    renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno de hoy' }));
+    expect(await screen.findByText(/todavía tiene turnos abiertos/)).toBeTruthy();
+
+    let resolveOverride: ((value: unknown) => void) | null = null;
+    api.closeDay.mockReset();
+    api.closeDay.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveOverride = resolve;
+        }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Cerrar el día con turnos abiertos' }),
+    );
+    await waitFor(() => expect(resolveOverride).not.toBeNull());
+
+    // El cierre normal y el override no pueden viajar en paralelo: mientras el
+    // override está en vuelo, el botón del hero queda deshabilitado.
+    const hero = screen.getByRole('button', {
+      name: 'Guardando…',
+    }) as HTMLButtonElement;
+    expect(hero.disabled).toBe(true);
+    fireEvent.click(hero);
+    expect(api.closeDay).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrando el día…' }));
+    expect(api.closeDay).toHaveBeenCalledTimes(1);
+    expect(api.closeDay).toHaveBeenCalledWith('est-1', '2026-12-05', {
+      overrideOpenShifts: true,
+    });
+
+    resolveOverride!({ ...dayCloses[0]!, id: 'close-hoy', date: '2026-12-05' });
+
+    // El override resolvió el conflicto: la confirmación del 409 desaparece.
+    await waitFor(() =>
+      expect(screen.queryByText(/todavía tiene turnos abiertos/)).toBeNull(),
+    );
+  });
 });

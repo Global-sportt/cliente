@@ -17,6 +17,10 @@ import { NoticiasPage } from './NoticiasPage';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const scope = vi.hoisted(() => ({ establishmentId: null as string | null }));
+const plan = vi.hoisted(() => ({
+  /** La relectura del plan falló: capacidades sin verificar. */
+  unverified: false,
+}));
 
 vi.mock('../../components/dashboard/VenueSwitch', () => ({
   VenueSwitch: () => null,
@@ -38,11 +42,13 @@ vi.mock('../../auth/useCapabilities', () => ({
     context: null,
     snapshot: null,
     capabilities: [],
-    // Sin sede no hay plan que acredite la capacidad de noticias de una sede.
+    // Sin sede no hay plan que acredite la capacidad de noticias de una sede;
+    // con el refetch fallido tampoco hay plan verificado.
     hasCapability: () => false,
     requireCapability: () => false,
+    unverified: plan.unverified,
     isLoading: false,
-    error: null,
+    error: plan.unverified ? new Error('capacidades no disponibles') : null,
     refetch: vi.fn(),
   }),
 }));
@@ -118,6 +124,7 @@ afterEach(() => {
 
 beforeEach(() => {
   scope.establishmentId = null;
+  plan.unverified = false;
   requests.length = 0;
   toast.success.mockReset();
   toast.error.mockReset();
@@ -161,6 +168,34 @@ describe('NoticiasPage · noticias generales sin sede', () => {
     });
     expect(toast.success).toHaveBeenCalledWith(
       expect.objectContaining({ message: expect.stringContaining('todo el portal') }),
+    );
+  });
+
+  it('conserva el formulario general cuando el plan quedó sin verificar', async () => {
+    scope.establishmentId = 'est-1';
+    plan.unverified = true;
+    renderPage();
+
+    // La sede no tiene plan verificado: no se ofrece el formulario de sede ni
+    // el selector de alcance, pero el permiso de plataforma basta para la
+    // noticia general.
+    expect(await screen.findByLabelText(/Título/)).toBeTruthy();
+    expect(screen.queryByLabelText('Alcance')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/Título/), {
+      target: { value: 'Aviso pese al plan' },
+    });
+    fireEvent.change(screen.getByLabelText(/Contenido/), {
+      target: { value: 'La plataforma no depende del plan de la sede.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
+
+    await waitFor(() =>
+      expect(
+        transport.requests.some(
+          (request) => request.method === 'post' && request.url === '/news',
+        ),
+      ).toBe(true),
     );
   });
 });

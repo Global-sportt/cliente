@@ -221,6 +221,9 @@ export function ReportsPage() {
         ? reopenDay(target.establishmentId, target.date)
         : closeDay(target.establishmentId, target.date),
     onSuccess: async (_result, target) => {
+      // El cierre dejó de estar pendiente: la confirmación del 409 anterior y
+      // su error ya no describen la jornada.
+      overrideClose.reset();
       await queryClient.invalidateQueries({
         queryKey: ['day-closes', target.establishmentId],
       });
@@ -236,11 +239,17 @@ export function ReportsPage() {
     mutationFn: (target: DayCloseTarget) =>
       closeDay(target.establishmentId, target.date, { overrideOpenShifts: true }),
     onSuccess: async (_result, target) => {
+      // Cerrar de todos modos resuelve el conflicto: se limpia el 409 que abrió
+      // la confirmación para no volver a ofrecerla sobre un día ya cerrado.
+      dayAction.reset();
       await queryClient.invalidateQueries({
         queryKey: ['day-closes', target.establishmentId],
       });
     },
   });
+
+  /** Un cierre a la vez: normal y override no pueden viajar en paralelo. */
+  const closingDay = dayAction.isPending || overrideClose.isPending;
 
   const currentTarget: DayCloseTarget | null =
     data.establishmentId && data.today
@@ -362,9 +371,10 @@ export function ReportsPage() {
         <ShiftCloseHero
           today={data.today}
           closed={closed}
-          pending={dayAction.isPending}
+          pending={closingDay}
           disabled={!data.today || !data.establishmentId || data.dayCloses.isError}
           onToggle={() => {
+            if (closingDay) return;
             if (currentTarget) dayAction.mutate(currentTarget);
           }}
         />
@@ -380,8 +390,9 @@ export function ReportsPage() {
               <button
                 type="button"
                 className="button button-primary"
-                disabled={overrideClose.isPending}
+                disabled={closingDay}
                 onClick={() => {
+                  if (closingDay) return;
                   if (conflictTarget) overrideClose.mutate(conflictTarget);
                 }}
               >

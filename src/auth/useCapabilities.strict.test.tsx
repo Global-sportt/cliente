@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { cleanup, renderHook, waitFor, act } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTransport } from '../api/testTransport';
@@ -109,5 +109,30 @@ describe('useCapabilities con guard estricto', () => {
     expect(result.current.contractMissing).toBe(false);
     expect(result.current.snapshot).toBeNull();
     expect(calls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('un refetch fallido no concede el plan desde la caché y mantiene el reintento', async () => {
+    const { result } = renderHook(() => useCapabilities('e1'), { wrapper });
+    await waitFor(() => expect(result.current.snapshot).toEqual(snapshot));
+    expect(result.current.hasCapability('eventos.gestionar')).toBe(true);
+
+    // La respuesta buena queda en la caché de React Query; la API pasa a
+    // rechazar la relectura del plan.
+    transport.setHandler(() => ({ status: 403, data: { code: 'FORBIDDEN' } }));
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    await waitFor(() => expect(result.current.unverified).toBe(true));
+    expect(result.current.error).not.toBeNull();
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.hasCapability('eventos.gestionar')).toBe(false);
+
+    transport.setHandler(() => ({ status: 200, data: snapshot }));
+    await act(async () => {
+      await result.current.refetch();
+    });
+    await waitFor(() => expect(result.current.snapshot).toEqual(snapshot));
+    expect(result.current.unverified).toBe(false);
   });
 });

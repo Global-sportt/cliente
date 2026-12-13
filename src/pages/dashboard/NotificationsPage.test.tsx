@@ -131,6 +131,7 @@ function renderPage() {
   );
   const view = render(renderTree());
   return {
+    client,
     rerenderPage: () => view.rerender(renderTree()),
   };
 }
@@ -455,5 +456,101 @@ describe('NotificationsPage', () => {
         ).length,
       ).toBeGreaterThan(before),
     );
+  });
+
+  it('restituye el aviso sin leer si falla la API y permite reintentar', async () => {
+    const respondRead = (reply: { status: number; data?: unknown }) => {
+      transport.setHandler((config) => {
+        if (config.url?.endsWith('/day-close-notices')) {
+          return { status: 200, data: { items: [] } };
+        }
+        if (config.url?.endsWith('/read')) return reply;
+        if (config.url?.endsWith('/booking-notices')) {
+          return { status: 200, data: [notice] };
+        }
+        return { status: 200, data: booking };
+      });
+    };
+    respondRead({ status: 403, data: { code: 'FORBIDDEN' } });
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Aviso sin leer: Reserva nueva/ }),
+    );
+
+    // El error devuelve la marca: el aviso sigue sin leer y se ofrece reintento.
+    const retry = await screen.findByRole('button', { name: 'Reintentar marcado' });
+    expect(
+      screen.getByRole('button', { name: /Aviso sin leer: Reserva nueva/ }),
+    ).toBeTruthy();
+
+    respondRead({
+      status: 200,
+      data: { noticeId: 'notice-1', readAt: '2026-12-13T10:05:00.000Z' },
+    });
+    fireEvent.click(retry);
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: /Aviso sin leer: Reserva nueva/ }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole('button', { name: 'Reintentar marcado' })).toBeNull();
+  });
+
+  it('restituye el estado en la lista de la sede donde se abrió el aviso', async () => {
+    let releaseRead: ((reply: { status: number; data?: unknown }) => void) | null =
+      null;
+    transport.setHandler((config) => {
+      if (config.url?.includes('/establishments/est-2/')) {
+        return config.url.endsWith('/day-close-notices')
+          ? { status: 200, data: { items: [] } }
+          : { status: 200, data: [] };
+      }
+      if (config.url?.endsWith('/read')) {
+        return new Promise((resolve) => {
+          releaseRead = resolve;
+        });
+      }
+      if (config.url?.endsWith('/day-close-notices')) {
+        return { status: 200, data: { items: [] } };
+      }
+      if (config.url?.endsWith('/booking-notices')) {
+        return { status: 200, data: [notice] };
+      }
+      return { status: 200, data: booking };
+    });
+    const { client, rerenderPage } = renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Aviso sin leer: Reserva nueva/ }),
+    );
+    await waitFor(() => expect(releaseRead).not.toBeNull());
+
+    // El dueño cambia de sede con la petición del leído en vuelo.
+    venue.establishmentId = 'est-2';
+    rerenderPage();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: /Aviso sin leer: Reserva nueva/ }),
+      ).toBeNull(),
+    );
+
+    releaseRead!({ status: 403, data: { code: 'FORBIDDEN' } });
+
+    // La restitución cae en la lista de la sede original, no en la activa.
+    await waitFor(() =>
+      expect(
+        (
+          client.getQueryData(['booking-notices', 'est-1']) as BookingNotice[]
+        )[0].recipient.readAt,
+      ).toBeNull(),
+    );
+
+    venue.establishmentId = 'est-1';
+    rerenderPage();
+    expect(
+      await screen.findByRole('button', { name: 'Reintentar marcado' }),
+    ).toBeTruthy();
   });
 });

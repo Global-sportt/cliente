@@ -77,7 +77,14 @@ export function NoticiasPage() {
   const canPublishVenue =
     capabilities.requireCapability('noticias.crear') &&
     permissions.requirePermission('news:create', { scope: 'tenant' });
-  const canPublishGeneral = permissions.permissions['news:create'] === 'platform';
+  /**
+   * La noticia general no depende del plan de ninguna sede: si la lectura de
+   * capacidades falla o está sin verificar, el Maestro conserva el formulario
+   * y la API decide con su propio 403.
+   */
+  const canPublishGeneral = permissions.requirePermission('news:create', {
+    scope: 'platform',
+  });
   const canPublish = canPublishVenue || canPublishGeneral;
   const checkingPermissions = capabilities.isLoading || permissions.isLoading;
 

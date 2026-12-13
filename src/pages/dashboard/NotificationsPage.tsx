@@ -27,58 +27,77 @@ export function NotificationsPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [selected, setSelected] = useState<BookingNotice | null>(null);
+  const [readFailedId, setReadFailedId] = useState<string | null>(null);
   const listKey = bookingNoticeKeys.list(data.establishmentId ?? 'none');
 
   // Un aviso pertenece a una sede: al cambiarla, el diálogo anterior deja de
-  // ser válido aunque el componente siga montado.
+  // ser válido aunque el componente siga montado. El fallo de marcado se
+  // conserva: el aviso sigue sin leer y se puede reintentar al volver.
   useEffect(() => {
     setSelected(null);
   }, [data.establishmentId]);
 
   /**
-   * El leído se persiste en la API al abrir (`recipient.readAt`). Se actualiza
-   * la lista en memoria antes de la respuesta para que el indicador cambie sin
-   * esperar; el servidor sigue siendo la fuente definitiva al recargar.
+   * El leído se persiste en la API al abrir (`recipient.readAt`). Se pinta en
+   * la lista antes de la respuesta para que el indicador cambie sin esperar y
+   * se restituye si la API falla: un error de red no puede dejar un aviso como
+   * leído. La sede viaja en las variables para que el estado optimista y su
+   * restitución caigan siempre en la lista donde se abrió el aviso, aunque el
+   * dueño cambie de sede con la petición en vuelo.
    */
   const markRead = useMutation({
-    mutationFn: (notice: BookingNotice) =>
-      markBookingNoticeRead(data.establishmentId!, notice.id),
-    onSuccess: (receipt, notice) => {
-      queryClient.setQueryData<BookingNotice[]>(listKey, (current) =>
+    mutationFn: (input: { notice: BookingNotice; establishmentId: string }) =>
+      markBookingNoticeRead(input.establishmentId, input.notice.id),
+    onMutate: (input) => {
+      const key = bookingNoticeKeys.list(input.establishmentId);
+      const previous = queryClient.getQueryData<BookingNotice[]>(key);
+      const readAt = new Date().toISOString();
+      setReadFailedId(null);
+      queryClient.setQueryData<BookingNotice[]>(key, (current) =>
         current?.map((item) =>
-          item.id === notice.id
+          item.id === input.notice.id
             ? {
                 ...item,
-                recipient: { ...item.recipient, readAt: receipt.readAt },
+                recipient: { ...item.recipient, readAt },
               }
             : item,
         ),
       );
+      return { key, previous };
     },
-    onError: (error) => {
+    onSuccess: (receipt, input) => {
+      setReadFailedId(null);
+      queryClient.setQueryData<BookingNotice[]>(
+        bookingNoticeKeys.list(input.establishmentId),
+        (current) =>
+          current?.map((item) =>
+            item.id === input.notice.id
+              ? {
+                  ...item,
+                  recipient: { ...item.recipient, readAt: receipt.readAt },
+                }
+              : item,
+          ),
+      );
+    },
+    onError: (error, input, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(context.key, context.previous);
+      }
+      setReadFailedId(input.notice.id);
       toast.error(apiMessage(error));
-      void queryClient.invalidateQueries({ queryKey: listKey });
     },
   });
+
+  const retryRead = (notice: BookingNotice) => {
+    markRead.mutate({ notice, establishmentId: notice.establishmentId });
+  };
 
   const openNotice = (notice: BookingNotice) => {
     // Se marca al abrir, no al recibir: el historial no se borra y el aviso
     // sigue visible aunque la sede apague la notificación al Dueño.
     if (!notice.recipient.readAt) {
-      queryClient.setQueryData<BookingNotice[]>(listKey, (current) =>
-        current?.map((item) =>
-          item.id === notice.id
-            ? {
-                ...item,
-                recipient: {
-                  ...item.recipient,
-                  readAt: new Date().toISOString(),
-                },
-              }
-            : item,
-        ),
-      );
-      markRead.mutate(notice);
+      retryRead(notice);
     }
     setSelected(notice);
   };
@@ -211,7 +230,7 @@ export function NotificationsPage() {
             );
 
             return (
-              <li key={notice.id}>
+              <li key={notice.id} className="dash-notice-item">
                 <button
                   type="button"
                   className={`dash-notice${unread ? ' is-unread' : ''}`}
@@ -250,6 +269,19 @@ export function NotificationsPage() {
                     <small>{PAYMENT_METHOD_LABEL[notice.paymentMethod]}</small>
                   </span>
                 </button>
+                {readFailedId === notice.id ? (
+                  <div className="dash-notice-retry" role="alert">
+                    <p>No pudimos marcar el aviso como leído.</p>
+                    <button
+                      type="button"
+                      className="button button-ghost button-compact"
+                      disabled={markRead.isPending}
+                      onClick={() => retryRead(notice)}
+                    >
+                      Reintentar marcado
+                    </button>
+                  </div>
+                ) : null}
               </li>
             );
           })}
