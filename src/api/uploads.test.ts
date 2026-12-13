@@ -19,6 +19,8 @@ const ticket: UploadTicket = {
   publicUrl: 'https://cdn.example.com/establishments/est-1/spaces/space-1/uuid.png',
   expiresAt: '2026-12-05T12:15:00.000Z',
   maxBytes: SPACE_IMAGE_MAX_BYTES,
+  // La firma cubre `content-length`: el cuerpo de la prueba pesa 3 bytes.
+  sizeBytes: 3,
 };
 
 let transport: ReturnType<typeof installTransport>;
@@ -98,8 +100,17 @@ describe('carga de fotos de cancha (api-cu-gestion)', () => {
   it('propaga el fallo de la subida', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 403 });
     await expect(
-      uploadToSignedUrl(ticket, new Blob([new Uint8Array([1])])),
+      uploadToSignedUrl(ticket, new Blob([new Uint8Array([1, 2, 3])])),
     ).rejects.toThrow('La carga de la imagen falló (403). Intenta de nuevo.');
+  });
+
+  it('no envía un cuerpo que no pesa lo firmado', async () => {
+    // El tamaño firmado es exacto: otro cuerpo lo rechazaría el almacenamiento,
+    // así que no se gasta la subida.
+    await expect(
+      uploadToSignedUrl(ticket, new Blob([new Uint8Array([1, 2])])),
+    ).rejects.toThrow('La imagen cambió de tamaño desde que se preparó la subida');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('firma, sube y devuelve la URL pública', async () => {

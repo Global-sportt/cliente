@@ -19,6 +19,7 @@ const TICKET: AvatarUploadTicket = {
   publicUrl: 'https://media.mock/users/u1/avatar/a1.png',
   expiresAt: '2026-12-13T12:15:00.000Z',
   maxBytes: AVATAR_MAX_BYTES,
+  sizeBytes: 2048,
 };
 
 function imageFile(type = 'image/png', size = 2048): File {
@@ -72,6 +73,17 @@ describe('perfil propio (mtuf)', () => {
     // Sólo las cabeceras firmadas: ni sesión, ni CSRF, ni cookies del portal.
     expect(init.headers).toEqual({ 'content-type': 'image/png' });
     expect(JSON.stringify(init)).not.toContain('Authorization');
+  });
+
+  it('rechaza un cuerpo que no pesa lo firmado antes de enviarlo', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    // La firma cubre `content-length`; un cuerpo de otro tamaño sería un 403.
+    await expect(
+      uploadAvatarFile(TICKET, imageFile('image/png', 1024)),
+    ).rejects.toMatchObject({ status: 400, code: 'AVATAR_FILE_INVALID' });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('traduce un fallo del almacenamiento a ApiError', async () => {

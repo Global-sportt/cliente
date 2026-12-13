@@ -1,4 +1,5 @@
 import { ApiError, request } from './client';
+import { uploadBodyMismatch } from './uploads';
 
 /**
  * Perfil propio del cliente (mtuf): fecha de nacimiento y foto.
@@ -14,11 +15,17 @@ import { ApiError, request } from './client';
 export interface AvatarUploadTicket {
   uploadUrl: string;
   method: 'PUT';
+  /**
+   * Cabeceras a reenviar. La API omite `Content-Length`: va firmada con
+   * `sizeBytes`, pero la calcula el navegador porque el JS no puede fijarla.
+   */
   headers: Record<string, string>;
   key: string;
   publicUrl: string;
   expiresAt: string;
   maxBytes: number;
+  /** Tamaño exacto con el que se firmó la subida. */
+  sizeBytes: number;
 }
 
 /** Respuesta de `PATCH /me/profile`. */
@@ -139,6 +146,15 @@ export async function uploadAvatarFile(
   ticket: AvatarUploadTicket,
   file: Blob,
 ): Promise<void> {
+  const mismatch = uploadBodyMismatch(ticket, file);
+  if (mismatch) {
+    throw new ApiError(400, {
+      status: 400,
+      code: 'AVATAR_FILE_INVALID',
+      message: mismatch,
+    });
+  }
+
   let response: Response;
   try {
     response = await fetch(ticket.uploadUrl, {

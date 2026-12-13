@@ -79,7 +79,7 @@ function sessionBody(): AuthSession {
 }
 
 /** Ticket con la forma exacta de `UploadTicket` en la API. */
-function ticketFor(contentType: string): AvatarUploadTicket {
+function ticketFor(contentType: string, sizeBytes: number): AvatarUploadTicket {
   const index = tickets.length + 1;
   const key = `users/${PLAYER_ID}/avatar/${String(index).repeat(8)}-${String(index).repeat(4)}-4${String(index).repeat(3)}-8${String(index).repeat(3)}-${String(index).repeat(12)}.png`;
   const ticket: AvatarUploadTicket = {
@@ -90,6 +90,8 @@ function ticketFor(contentType: string): AvatarUploadTicket {
     publicUrl: `${PUBLIC_BASE}/${key}`,
     expiresAt: '2026-12-13T12:15:00.000Z',
     maxBytes: 20 * 1024 * 1024,
+    // La API firma el `content-length` con el tamaño declarado y lo publica.
+    sizeBytes,
   };
   tickets.push(ticket);
   return ticket;
@@ -135,7 +137,7 @@ const handler: TransportHandler = (config) => {
       sizeBytes: number;
     };
     presignBodies.push(body);
-    return { status: 201, data: ticketFor(body.contentType) };
+    return { status: 201, data: ticketFor(body.contentType, body.sizeBytes) };
   }
 
   if (url === '/me/profile' && method === 'patch') {

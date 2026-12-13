@@ -25,11 +25,19 @@ export const SPACE_IMAGE_ACCEPT = SPACE_IMAGE_TYPES.join(',');
 export interface UploadTicket {
   uploadUrl: string;
   method: 'PUT';
+  /**
+   * Cabeceras que el navegador debe reenviar. La API no incluye
+   * `Content-Length` a propósito: va firmada con `sizeBytes`, pero es una
+   * cabecera prohibida en JavaScript y la calcula el navegador a partir del
+   * cuerpo. Enviarla a mano no funciona y además rompe la firma si no coincide.
+   */
   headers: Record<string, string>;
   key: string;
   publicUrl: string;
   expiresAt: string;
   maxBytes: number;
+  /** Tamaño exacto con el que se firmó la URL: el cuerpo debe pesar eso. */
+  sizeBytes: number;
 }
 
 export interface PresignSpaceImageInput {
@@ -83,14 +91,41 @@ export function presignSpaceImage(
 }
 
 /**
+ * El tamaño va firmado (`content-length`): si el cuerpo no pesa exactamente lo
+ * que se declaró al pedir la firma, el almacenamiento rechaza el PUT. Se
+ * comprueba antes de enviarlo para no gastar la subida y para no confundir un
+ * 403 de firma con un problema de permisos.
+ *
+ * Devuelve el mensaje para la persona o `null` si el cuerpo coincide. Un ticket
+ * sin `sizeBytes` (API anterior) no se puede comprobar y no se bloquea.
+ */
+export function uploadBodyMismatch(
+  ticket: { sizeBytes?: number },
+  body: { size: number },
+): string | null {
+  if (typeof ticket.sizeBytes !== 'number' || !Number.isFinite(ticket.sizeBytes)) {
+    return null;
+  }
+  if (body.size === ticket.sizeBytes) return null;
+  return 'La imagen cambió de tamaño desde que se preparó la subida. Vuelve a elegirla.';
+}
+
+/**
  * PUT directo a la URL firmada. No pasa por el cliente del portal: la firma es
  * el permiso y cualquier cabecera extra (`Authorization`, `X-CSRF-Token`)
  * invalidaría la firma.
+ *
+ * `content-length` va firmada con el `sizeBytes` del ticket y la pone el
+ * navegador al enviar el cuerpo; el JS no puede fijarla. Si el cuerpo pesara
+ * otra cosa, la firma no valida y el almacenamiento responde 403, así que se
+ * comprueba antes de gastar la subida.
  */
 export async function uploadToSignedUrl(
   ticket: UploadTicket,
   body: Blob,
 ): Promise<void> {
+  const mismatch = uploadBodyMismatch(ticket, body);
+  if (mismatch) throw new Error(mismatch);
   const response = await fetch(ticket.uploadUrl, {
     method: ticket.method,
     headers: ticket.headers,
