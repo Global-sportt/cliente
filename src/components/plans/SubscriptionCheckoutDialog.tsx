@@ -270,7 +270,15 @@ export function SubscriptionCheckoutDialog({
                     Verificar estado
                   </button>
                 )}
-                <button type="button" className="dash-payment-secondary" onClick={onClose}>
+                <button
+                  type="button"
+                  className="dash-payment-secondary"
+                  onClick={() => {
+                    // Consultar el estado real no envía ninguna solicitud de pago.
+                    onVerify?.();
+                    onClose();
+                  }}
+                >
                   {paymentBlocked ? 'Cerrar' : 'Verificar estado'}
                 </button>
               </div>

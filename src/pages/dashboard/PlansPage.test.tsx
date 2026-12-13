@@ -288,4 +288,79 @@ describe('PlansPage', () => {
     expect(within(dialog).getByRole('heading', { name: 'Básico' })).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'Continuar al pago' })).toBeTruthy();
   });
+
+  it('deja de ofrecer pagar el período pendiente si falla la verificación del estado', async () => {
+    api.fetchVenueSubscription
+      .mockResolvedValueOnce({
+        ...subscription,
+        status: 'pending_payment',
+        effectivePlanId: 'free',
+        effectivePlanName: 'Gratuito',
+        periods: [
+          {
+            id: 'p1',
+            startsAt: '2027-01-01T12:00:00.000Z',
+            endsAt: '2027-02-01T12:00:00.000Z',
+            dueAt: '2027-01-01T12:00:00.000Z',
+            amountMinor: '49900',
+            currency: 'COP',
+            status: 'pending',
+            paidAt: null,
+          },
+        ],
+      })
+      .mockRejectedValue(
+        new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
+      );
+    renderPage();
+
+    expect(await screen.findByRole('button', { name: 'Pagar período pendiente' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Verificar estado' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Pagar período pendiente' })).toBeNull(),
+    );
+    expect(api.startPendingPayment).not.toHaveBeenCalled();
+    expect((await screen.findAllByText(/no ofrecemos pagos/)).length).toBeGreaterThan(0);
+  });
+
+  it('no permite confirmar una cotización abierta si falla la verificación', async () => {
+    api.fetchVenueSubscription
+      .mockResolvedValueOnce(subscription)
+      .mockRejectedValue(
+        new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
+      );
+    api.quotePlanUpgrade.mockResolvedValue(quote);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ascender de plan' }));
+    expect(await screen.findByText(/Importe prorrateado por el resto del ciclo/)).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Verificar estado' })[0]);
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Confirmar y pagar' })).toBeNull(),
+    );
+    expect(
+      (await screen.findAllByText(/no enviamos el cobro de esta cotización/)).length,
+    ).toBeGreaterThan(0);
+    expect(api.confirmPlanUpgrade).not.toHaveBeenCalled();
+  });
+
+  it('permite reintentar la consulta de la suscripción desde el error', async () => {
+    api.fetchVenueSubscription
+      .mockRejectedValueOnce(
+        new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
+      )
+      .mockResolvedValue(subscription);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar suscripción' }));
+
+    await waitFor(() => expect(api.fetchVenueSubscription).toHaveBeenCalledTimes(2));
+    expect(
+      (await screen.findAllByText('1 de diciembre de 2026 – 1 de enero de 2027')).length,
+    ).toBeGreaterThan(0);
+  });
 });
