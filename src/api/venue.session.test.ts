@@ -1,7 +1,11 @@
 /** @vitest-environment node */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { logout } from './client';
-import { installTransport, runLateSessionSwitch } from './testTransport';
+import {
+  installTransport,
+  runLateSessionSwitch,
+  runLateSuccessSessionSwitch,
+} from './testTransport';
 import { createTenantBooking } from './venue';
 
 /**
@@ -62,4 +66,52 @@ describe('createTenantBooking: sesión que inicia el alta', () => {
       ),
     ).toHaveLength(1);
   });
+
+  it('descarta el alta si el 200 llega después de entrar con otra cuenta', async () => {
+    const { result, error, urls } = await runLateSuccessSessionSwitch(
+      transport,
+      () => createBooking(),
+      { url: '/establishments/est-1/bookings', method: 'post', data: created },
+    );
+
+    // El alta quedó en la API de la cuenta anterior: esta sesión no recibe la
+    // reserva ni la vuelve a crear.
+    expect(result).toBeNull();
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(
+      urls.filter((url) => url === '/establishments/est-1/bookings'),
+    ).toHaveLength(1);
+  });
+
+  it('entrega el alta cuando la sesión no cambió', async () => {
+    const { result, error, urls } = await runLateSuccessSessionSwitch(
+      transport,
+      () => createBooking(),
+      { url: '/establishments/est-1/bookings', method: 'post', data: created },
+      { switchSession: false },
+    );
+
+    // Control: sin cambio de sesión la reserva es de esta cuenta y viaja una vez.
+    expect(error).toBeNull();
+    expect((result as { id: string }).id).toBe('bk-1');
+    expect(
+      urls.filter((url) => url === '/establishments/est-1/bookings'),
+    ).toHaveLength(1);
+  });
 });
+
+const created = { id: 'bk-1', status: 'pending_payment' };
+
+function createBooking() {
+  return createTenantBooking(
+    'est-1',
+    {
+      spaceId: 's1',
+      playerId: 'p1',
+      paymentMethod: 'cash',
+      startsAt: '2026-12-20T15:00:00.000Z',
+      endsAt: '2026-12-20T16:00:00.000Z',
+    },
+    'idem-late-200',
+  );
+}

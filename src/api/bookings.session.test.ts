@@ -2,7 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchMyBookings } from './bookings';
 import { login, logout } from './client';
-import { installTransport, runLateSessionSwitch } from './testTransport';
+import {
+  installTransport,
+  runLateSessionSwitch,
+  runLateSuccessSessionSwitch,
+} from './testTransport';
 
 /**
  * `GET /me/bookings` es una lectura autenticada: la lista pertenece a la
@@ -105,5 +109,35 @@ describe('reservas propias: sesión que las pidió', () => {
     expect(transport.requests.at(-1)?.headers.get('Authorization')).toBe(
       'Bearer access-2',
     );
+  });
+
+  it('descarta una respuesta 200 que llega después de entrar con otra cuenta', async () => {
+    const { result, error, urls } = await runLateSuccessSessionSwitch(
+      transport,
+      () => fetchMyBookings(),
+      { url: '/me/bookings', data: page },
+    );
+
+    // La lista es de la cuenta anterior: no se entrega a la nueva sesión...
+    expect(result).toBeNull();
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    // ...ni se vuelve a pedir: una sola petición, la de A.
+    expect(urls.filter((url) => url === '/me/bookings')).toHaveLength(1);
+  });
+
+  it('entrega la misma lectura cuando la sesión no cambió', async () => {
+    const { result, error, urls } = await runLateSuccessSessionSwitch(
+      transport,
+      () => fetchMyBookings(),
+      { url: '/me/bookings', data: page },
+      { switchSession: false },
+    );
+
+    // Control: sin cambio de sesión la respuesta es válida y viaja una vez.
+    expect(error).toBeNull();
+    expect((result as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual([
+      'bk-1',
+    ]);
+    expect(urls.filter((url) => url === '/me/bookings')).toHaveLength(1);
   });
 });

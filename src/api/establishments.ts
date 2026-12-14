@@ -115,6 +115,13 @@ export const establishmentKeys = {
   spaces: (establishmentId: string) => ['spaces', establishmentId] as const,
   availability: (establishmentId: string, spaceId: string, date: string) =>
     ['availability', establishmentId, spaceId, date] as const,
+  /**
+   * Prefijo de la disponibilidad de una cancha en todas sus fechas: las franjas
+   * se derivan de la grilla y de la tarifa, así que guardar la cancha invalida
+   * cualquier fecha cacheada, no solo la que la página tiene a la vista.
+   */
+  availabilityForSpace: (establishmentId: string, spaceId: string) =>
+    ['availability', establishmentId, spaceId] as const,
 };
 
 export function fetchMyEstablishments(): Promise<MyEstablishment[]> {
