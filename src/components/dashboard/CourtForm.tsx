@@ -193,6 +193,18 @@ interface FormInstance {
 }
 
 /**
+ * Clave del intento de alta: la sesión que lo envió y la sede donde se creó.
+ * La cancha creada por un intento solo se reutiliza en ese mismo intento, así
+ * que un alta de otra sede o de otra cuenta no la adopta.
+ */
+function attemptKey(input: {
+  startedBy: SessionScope;
+  establishmentId: string;
+}): string {
+  return `${input.startedBy}::${input.establishmentId}`;
+}
+
+/**
  * `true` si la respuesta todavía puede cerrar el formulario que la envió: el
  * montaje sigue abierto, la pantalla no cambió de sede y la sesión es la misma.
  * Un alta que llegó a la API bajo otra cuenta, otra sede o después de cerrar el
@@ -254,19 +266,35 @@ export function CourtForm({
   // El error del archivo es independiente del campo URL: sobrevive al envío
   // para que el dueño vea por qué su imagen no se subió.
   const [photoError, setPhotoError] = useState<string | null>(null);
-  const createdRef = useRef<SpaceSummary | null>(null);
+  /**
+   * Canchas creadas por intento (sesión + sede). Se guarda la del envío aunque
+   * la respuesta ya haya llegado cuando la vista muestra otra sede: su
+   * reintento no repite el POST y refresca el listado de origen. Un alta de
+   * otra sede o de otra sesión no la adopta porque su clave no coincide.
+   */
+  const createdByAttemptRef = useRef(new Map<string, SpaceSummary>());
+  /**
+   * `true` cuando este envío ya confirmó al menos una escritura. Si un paso
+   * posterior falla (la foto), la API ya cambió aunque el formulario muestre el
+   * error: el listado de origen se invalida para que la cancha aparezca.
+   */
+  const wroteRef = useRef(false);
   /**
    * Montaje actual del formulario. Cerrarlo deja la marca en `false`: la
    * respuesta de un envío viejo no cierra ni selecciona nada en el formulario
    * que ahora está abierto, aunque sea el mismo componente remontado.
    */
-  const instanceRef = useRef<FormInstance>({ alive: true });
-  useEffect(
-    () => () => {
+  const instanceRef = useRef<FormInstance>({ alive: false });
+  useEffect(() => {
+    // StrictMode monta, limpia y vuelve a montar: el setup re-marca el
+    // formulario como vivo, si no la limpieza simulada del primer montaje
+    // dejaría esta instancia cerrada para siempre y su respuesta no podría
+    // cerrar el formulario que la persona sí tiene en pantalla.
+    instanceRef.current.alive = true;
+    return () => {
       instanceRef.current.alive = false;
-    },
-    [],
-  );
+    };
+  }, []);
   /**
    * Sede del último render. La cancha creada por un envío de la sede A no se
    * adopta como propia en el formulario de la sede B: un envío nuevo crearía la
@@ -274,18 +302,6 @@ export function CourtForm({
    */
   const venueRef = useRef(establishmentId);
   venueRef.current = establishmentId;
-  /**
-   * `true` cuando este envío ya confirmó al menos una escritura. Si un paso
-   * posterior falla (la foto), la API ya cambió aunque el formulario muestre el
-   * error: el listado de origen se invalida para que la cancha aparezca.
-   */
-  const wroteRef = useRef(false);
-
-  // El alta parcial pertenece a esta sede: si el formulario se reutiliza con
-  // otra sede, la cancha creada a medias no se PATCHea bajo la sede nueva.
-  useEffect(() => {
-    createdRef.current = null;
-  }, [establishmentId]);
 
   const mutation = useMutation({
     mutationFn: async (input: {
@@ -321,18 +337,21 @@ export function CourtForm({
         throw new Error('Datos incompletos.');
       }
 
-      let saved = space ?? createdRef.current;
+      const attempt = attemptKey(input);
+      let saved: SpaceSummary | null =
+        space ?? createdByAttemptRef.current.get(attempt) ?? null;
       if (!saved) {
         const created = await createSpace(venueId, built.input);
         // Un alta que vuelve con otra sesión no se adopta como propia: no se
-        // guarda en `createdRef` ni se PATCHea en el reintento.
+        // guarda como cancha del intento ni se PATCHea en el reintento.
         assertSessionScope(startedBy);
         saved = created;
         wroteRef.current = true;
-        // La cancha pertenece a la sede que la creó: se adopta solo mientras el
-        // formulario siga siendo de ella. Si el dueño ya cambió de sede, un
-        // envío nuevo crea la suya en vez de PATCHea esta bajo otra sede.
-        if (venueRef.current === venueId) createdRef.current = created;
+        // Se guarda por intento (sesión + sede) aunque la pantalla ya muestre
+        // otra sede: el reintento de este envío reusa la cancha en la sede que
+        // la creó en vez de hacer un segundo POST, y ningún otro alta la
+        // adopta porque su clave no coincide.
+        createdByAttemptRef.current.set(attempt, created);
       } else {
         // Reintento de un alta parcial: la cancha ya existe, así que las
         // correcciones del formulario se guardan con un PATCH de la misma sede.
@@ -431,7 +450,10 @@ export function CourtForm({
       // otro POST).
       if (!wroteRef.current) return;
       if (!sameSession(input.startedBy)) return;
-      const persisted = createdRef.current ?? space;
+      // La cancha del intento se busca por sesión + sede: el alta parcial
+      // puede haber ocurrido en la sede A aunque la vista ya muestre B.
+      const persisted =
+        createdByAttemptRef.current.get(attemptKey(input)) ?? space;
       if (!persisted) return;
       void queryClient.invalidateQueries({
         queryKey: establishmentKeys.spaces(input.establishmentId),

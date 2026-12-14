@@ -16,6 +16,13 @@ const api = vi.hoisted(() => ({
   fetchOperatingHours: vi.fn(),
 }));
 
+/**
+ * `true` en la prueba que ejercita el PATCH real sobre el adaptador diferido:
+ * ahí lo que se verifica es el cliente HTTP (sesión y descarte de la respuesta
+ * tardía), no el doble del módulo.
+ */
+const realCalls = vi.hoisted(() => ({ updateSpace: false }));
+
 vi.mock('../api/establishments', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/establishments')>();
   return {
@@ -25,7 +32,14 @@ vi.mock('../api/establishments', async (importOriginal) => {
     fetchSpaces: api.fetchSpaces,
     fetchSpaceAvailability: api.fetchSpaceAvailability,
     createSpace: api.createSpace,
-    updateSpace: api.updateSpace,
+    updateSpace: (
+      establishmentId: string,
+      spaceId: string,
+      input: Parameters<typeof actual.updateSpace>[2],
+    ) =>
+      realCalls.updateSpace
+        ? actual.updateSpace(establishmentId, spaceId, input)
+        : api.updateSpace(establishmentId, spaceId, input),
     replaceOperatingHours: api.replaceOperatingHours,
     fetchOperatingHours: api.fetchOperatingHours,
   };
@@ -108,11 +122,13 @@ function renderPage() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { client };
 }
 
 describe('SpacesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    realCalls.updateSpace = false;
     api.fetchMyEstablishments.mockResolvedValue([
       { id: 'est-1', name: 'Sede Norte', slug: 'norte', status: 'active', groups: ['owner'] },
     ]);
@@ -412,6 +428,83 @@ describe('SpacesPage', () => {
         'space-1',
       );
     } finally {
+      await logout();
+      transport.restore();
+    }
+  });
+
+  it('con el PATCH real la respuesta tardía de otra cuenta es SESSION_CHANGED y no toca el editor', async () => {
+    realCalls.updateSpace = true;
+    // El PATCH real queda en vuelo mientras otra cuenta entra en la pestaña.
+    const gate = deferred<{ status: number; data?: unknown }>();
+    const transport = installTransport((request) => {
+      const url = request.url ?? '';
+      const method = (request.method ?? 'get').toLowerCase();
+      if (url === '/auth/login') {
+        const body = JSON.parse(String(request.data ?? '{}')) as { email?: string };
+        const account = body.email ?? 'user-1';
+        return {
+          status: 200,
+          data: { user: { id: account }, accessToken: `tok-${account}` },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      if (url === '/establishments/est-1/spaces/space-1' && method === 'patch') {
+        return gate.promise;
+      }
+      throw new Error(`Solicitud inesperada: ${method} ${url}`);
+    });
+
+    try {
+      await login('ana@test.com', 'secreta');
+      const { client } = renderPage();
+      await screen.findByRole('heading', { name: 'Cancha Norte' });
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[0]);
+      fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+        target: { value: 'Cancha Norte 1' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+      // El PATCH sale con la credencial de la cuenta que abrió el editor.
+      const patches = await waitFor(() => {
+        const sent = transport.requests.filter(
+          (request) => (request.method ?? '').toLowerCase() === 'patch',
+        );
+        expect(sent).toHaveLength(1);
+        return sent;
+      });
+      expect(patches[0]!.url).toBe('/establishments/est-1/spaces/space-1');
+      expect(patches[0]!.headers.get('Authorization')).toBe(
+        'Bearer tok-ana@test.com',
+      );
+
+      await logout();
+      await login('beto@test.com', 'secreta');
+      gate.resolve({ status: 200, data: { ...space1, name: 'Cancha Norte 1' } });
+
+      // El 200 ya no pertenece a la sesión que lo pidió: el cliente la
+      // descarta como SESSION_CHANGED y la página no adopta la cancha que
+      // guardó la cuenta anterior; el editor sigue abierto con sus valores.
+      const sessionError = await waitFor(() => {
+        const failed = client
+          .getMutationCache()
+          .getAll()
+          .find((mutation) => mutation.state.status === 'error');
+        expect(failed).toBeTruthy();
+        return failed!.state.error;
+      });
+      expect(sessionError).toBeInstanceOf(ApiError);
+      expect((sessionError as ApiError).code).toBe('SESSION_CHANGED');
+      expect(
+        await screen.findByText('La sesión cambió durante la solicitud.'),
+      ).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Editar cancha' })).toBeTruthy();
+      expect((screen.getByLabelText('Cancha') as HTMLSelectElement).value).toBe(
+        'space-1',
+      );
+    } finally {
+      realCalls.updateSpace = false;
       await logout();
       transport.restore();
     }

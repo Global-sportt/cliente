@@ -15,11 +15,24 @@ const api = vi.hoisted(() => ({
   data: {} as Record<string, unknown>,
 }));
 
+/**
+ * `true` en la prueba que ejercita el POST real sobre el adaptador diferido: ahí
+ * lo que se verifica es el cuerpo que arma el cliente HTTP, no el doble.
+ */
+const realCalls = vi.hoisted(() => ({ createTenantBooking: false }));
+
 vi.mock('../../api/venue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/venue')>();
   return {
     ...actual,
-    createTenantBooking: api.createTenantBooking,
+    createTenantBooking: (
+      establishmentId: string,
+      input: Parameters<typeof actual.createTenantBooking>[1],
+      idempotencyKey: string,
+    ) =>
+      realCalls.createTenantBooking
+        ? actual.createTenantBooking(establishmentId, input, idempotencyKey)
+        : api.createTenantBooking(establishmentId, input, idempotencyKey),
     updateBookingStatus: api.updateBookingStatus,
   };
 });
@@ -228,6 +241,7 @@ describe('ReservationsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
+    realCalls.createTenantBooking = false;
     api.data = baseData();
     api.fetchEstablishmentBookings.mockImplementation(
       (_id: string, query: { cursor?: string; playerId?: string } = {}) => {
@@ -756,6 +770,113 @@ describe('ReservationsPage', () => {
       expect.any(String),
     );
     expect(document.querySelector('.dash-range.is-conflict')).toBeNull();
+  });
+
+  it('con el cliente HTTP real el segundo POST tras el 409 viaja con cliente, código, pago y hora nueva', async () => {
+    realCalls.createTenantBooking = true;
+    const posted: Array<Record<string, unknown>> = [];
+    const transport = installTransport((request) => {
+      const url = request.url ?? '';
+      if (url !== '/establishments/est-1/bookings') {
+        throw new Error(`Solicitud inesperada: ${request.method} ${url}`);
+      }
+      const body = (
+        typeof request.data === 'string' ? JSON.parse(request.data) : request.data
+      ) as Record<string, unknown>;
+      posted.push(body);
+      if (posted.length === 1) {
+        // El cruce lo detecta el servidor: 409 con las franjas que sí quedan.
+        return {
+          status: 409,
+          data: {
+            status: 409,
+            code: 'SLOT_TAKEN',
+            message: 'La franja ya no está disponible.',
+            details: {
+              spaceId: 'c1',
+              alternatives: [
+                {
+                  startsAt: '2026-12-05T16:00:00.000Z',
+                  endsAt: '2026-12-05T17:00:00.000Z',
+                  priceMinor: '4500000',
+                  currency: 'COP',
+                },
+              ],
+            },
+          },
+        };
+      }
+      return {
+        status: 201,
+        data: {
+          ...booking(99, 'pending_payment', 'card'),
+          spaceId: body.spaceId,
+          playerId: body.playerId,
+          startsAt: body.startsAt,
+          endsAt: body.endsAt,
+        },
+      };
+    });
+
+    try {
+      renderPage();
+
+      fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+      await waitForSlots();
+      fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+      fireEvent.change(screen.getByLabelText(/Código de descuento/), {
+        target: { value: 'VERANO10' },
+      });
+      fireEvent.click(screen.getByRole('radio', { name: /Tarjeta/ }));
+      pickSlot(0);
+      fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+      // El 409 real llega con su detalle: la página lo convierte en la
+      // alternativa que el dueño puede adoptar sin reescribir el formulario.
+      const conflict = await waitFor(() => {
+        const alert = document.querySelector(
+          '.dash-range.is-conflict',
+        ) as HTMLElement;
+        expect(alert).toBeTruthy();
+        expect(alert.textContent).toContain('Tu formulario sigue igual');
+        return alert;
+      });
+      fireEvent.click(within(conflict).getByRole('button', { name: /11:00/ }));
+
+      await waitFor(() => {
+        const summary = document.querySelector('.dash-range') as HTMLElement;
+        expect(summary.textContent).toContain('11:00');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+      await waitFor(() => expect(posted).toHaveLength(2));
+      // Primer POST: la franja que el servidor rechazó.
+      expect(posted[0]).toEqual({
+        spaceId: 'c1',
+        playerId: 'player-1',
+        paymentMethod: 'card',
+        startsAt: '2026-12-05T15:00:00.000Z',
+        endsAt: '2026-12-05T16:00:00.000Z',
+        discountCode: 'VERANO10',
+      });
+      // Segundo POST con el cliente real: conserva cliente, código y pago y
+      // solo cambia la franja por la alternativa adoptada.
+      expect(posted[1]).toEqual({
+        spaceId: 'c1',
+        playerId: 'player-1',
+        paymentMethod: 'card',
+        startsAt: '2026-12-05T16:00:00.000Z',
+        endsAt: '2026-12-05T17:00:00.000Z',
+        discountCode: 'VERANO10',
+      });
+      expect(
+        transport.requests.map((request) => (request.method ?? '').toLowerCase()),
+      ).toEqual(['post', 'post']);
+    } finally {
+      realCalls.createTenantBooking = false;
+      transport.restore();
+    }
   });
 
   it('permite deseleccionar una franja que otra reserva ocupó después', async () => {
