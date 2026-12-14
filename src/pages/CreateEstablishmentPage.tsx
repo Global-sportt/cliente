@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   ApiError,
   currentSessionVersion,
@@ -11,6 +11,7 @@ import {
 } from '../api/client';
 import {
   establishmentKeys,
+  fetchMyEstablishments,
   type MyEstablishment,
 } from '../api/establishments';
 import {
@@ -49,6 +50,7 @@ import {
   adoptEstablishmentDraft,
   clearEstablishmentDraftIfCurrent,
   consumeAlternativeDraft,
+  discardAlternativeDraft,
   readAlternativeDraft,
   readEstablishmentDraft,
   saveEstablishmentDraft,
@@ -90,6 +92,51 @@ function slugConflictMessage(failure: unknown): string {
   return isIdempotencyKeyReused(failure)
     ? 'Ya creaste una sede con ese identificador. Revisa tu panel o elige otro.'
     : 'Ese identificador ya está en uso. Elige otro.';
+}
+
+const VENUE_FIELDS = [
+  'name',
+  'slug',
+  'timezone',
+  'currency',
+  'transferKey',
+] as const;
+
+type VenueField = (typeof VENUE_FIELDS)[number];
+
+function isVenueField(value: unknown): value is VenueField {
+  return (
+    typeof value === 'string' &&
+    (VENUE_FIELDS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Lectura fresca de las membresías/sedes de la cuenta y comprobación de que la
+ * sede recién creada ya está en la lista.
+ *
+ * La caché no sirve para adoptar un alta: se cancela cualquier lectura en vuelo
+ * y se pide al servidor con `staleTime: 0`, actualizando la misma clave que usa
+ * el panel. Si la petición falla, el error se propaga; si la lista todavía no
+ * incluye la sede, la lectura está obsoleta y también se propaga. Quien llama
+ * conserva el acuse del 201 y ofrece reintentar, nunca un segundo POST.
+ */
+export async function ensureEstablishmentListed(
+  queryClient: QueryClient,
+  establishmentId: string,
+): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: establishmentKeys.mine });
+  const memberships = await queryClient.fetchQuery({
+    queryKey: establishmentKeys.mine,
+    queryFn: fetchMyEstablishments,
+    staleTime: 0,
+    // El reintento es explícito de la persona (botón), no un bucle silencioso
+    // que retrase el aviso.
+    retry: false,
+  });
+  if (!memberships.some((membership) => membership.id === establishmentId)) {
+    throw new Error('La sede todavía no aparece en tus sedes.');
+  }
 }
 
 /**
@@ -156,6 +203,7 @@ function VenueForSession({ user }: { user: PublicUser }) {
     register,
     handleSubmit,
     watch,
+    getValues,
     setValue,
     setError,
     reset,
@@ -223,15 +271,18 @@ function VenueForSession({ user }: { user: PublicUser }) {
       setPendingAttempt(readEstablishmentAttempt(user.id));
       if (currentSessionVersion() !== sessionAtSubmit) return;
       try {
-        await queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
+        // Lectura fresca de verdad: la sede ya existe y la lista del panel
+        // tiene que mostrarla antes de adoptarla.
+        await ensureEstablishmentListed(queryClient, created.id);
       } catch {
-        // La sede existe; solo falló refrescar el panel. El acuse queda para
-        // que «Continuar al panel» lo reintente.
+        // La sede existe; solo falló (o está obsoleta) la lectura del panel.
+        // El acuse queda para que «Continuar al panel» lo reintente, sin un
+        // segundo POST.
         if (!alive.current) return;
-        setConfirmation(saved);
+        setConfirmation(readEstablishmentConfirmation(user.id));
         setProblem(
           new Error(
-            'La sede se creó, pero no pudimos actualizar el panel. Intenta continuar.',
+            'La sede se creó, pero tu lista de sedes todavía no la muestra. Intenta continuar.',
           ),
         );
         return;
@@ -292,15 +343,36 @@ function VenueForSession({ user }: { user: PublicUser }) {
   };
 
   /**
-   * Trae el respaldo alternativo al formulario. El borrador que estaba activo
-   * no se pierde: pasa a ocupar el respaldo, así que se puede volver a él.
+   * Trae el respaldo alternativo al formulario intercambiándolo con la edición
+   * ACTUAL (no con el borrador guardado).
+   *
+   * La edición actual se valida ANTES de consumir el respaldo: si no es una
+   * sede válida, el respaldo sigue disponible, se muestran los errores de sus
+   * campos y no se toca nada. Cuando es válida, el respaldo pasa al formulario
+   * y lo que la persona estaba editando ocupa el lugar del respaldo, así que se
+   * puede volver a él.
    */
   const recoverAlternative = () => {
+    if (!readAlternativeDraft(user.id)) return;
+    const edited = ownerEstablishmentSchema.safeParse(getValues());
+    if (!edited.success) {
+      for (const issue of edited.error.issues) {
+        const field = issue.path[0];
+        if (isVenueField(field)) {
+          setError(field, { type: 'manual', message: issue.message });
+        }
+      }
+      setProblem(null);
+      setNotice(
+        'Revisa los datos de la sede: el respaldo sigue disponible cuando el formulario sea válido.',
+      );
+      return;
+    }
+
     const recovered = consumeAlternativeDraft(user.id);
     if (!recovered) return;
-    const current = readEstablishmentDraft(user.id);
-    if (current && JSON.stringify(current) !== JSON.stringify(recovered)) {
-      stashAlternativeDraft(user.id, current);
+    if (JSON.stringify(edited.data) !== JSON.stringify(recovered)) {
+      stashAlternativeDraft(user.id, edited.data);
     }
     saveEstablishmentDraft(recovered, user.id);
     reset(recovered);
@@ -312,16 +384,27 @@ function VenueForSession({ user }: { user: PublicUser }) {
     );
   };
 
-  /** Descarta el respaldo alternativo; el borrador activo no se toca. */
+  /**
+   * Descarta el respaldo alternativo; el borrador activo no se toca. Si el
+   * navegador no dejó borrarlo, se dice tal cual: no se anuncia un descarte que
+   * el almacén conserva (la marca en memoria evita que reaparezca aquí).
+   */
   const discardAlternative = () => {
-    if (!consumeAlternativeDraft(user.id)) return;
-    setAlternative(null);
-    setNotice('Descartamos el respaldo. Tu borrador actual sigue guardado.');
+    if (!readAlternativeDraft(user.id)) return;
+    const removed = discardAlternativeDraft(user.id);
+    setAlternative(readAlternativeDraft(user.id));
+    setNotice(
+      removed
+        ? 'Descartamos el respaldo. Tu borrador actual sigue guardado.'
+        : 'El navegador no dejó borrar el respaldo: lo ocultamos en esta pestaña para que no vuelva a ofrecerse aquí.',
+    );
   };
 
   /**
-   * Adopta el acuse de un 201 que quedó pendiente: refresca la lista y abre el
-   * panel. Ni adopta ni navega si la sesión cambió durante la invalidación.
+   * Adopta el acuse de un 201 que quedó pendiente: refresca de verdad la lista
+   * de sedes, comprueba que incluye la sede creada y abre el panel. Ni adopta
+   * ni navega si la sesión cambió, y si la lectura falla o está obsoleta
+   * conserva el acuse para reintentar sin un segundo POST.
    */
   const continueToPanel = async () => {
     if (!confirmation) return;
@@ -329,7 +412,7 @@ function VenueForSession({ user }: { user: PublicUser }) {
     setProblem(null);
     setAdopting(true);
     try {
-      await queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
+      await ensureEstablishmentListed(queryClient, confirmation.establishmentId);
       if (!alive.current || currentSessionVersion() !== version) return;
       selectEstablishment(confirmation.establishmentId);
       clearEstablishmentConfirmationIfKey(
@@ -340,9 +423,10 @@ function VenueForSession({ user }: { user: PublicUser }) {
       await navigate('/panel', { replace: true });
     } catch {
       if (!alive.current) return;
+      setConfirmation(readEstablishmentConfirmation(user.id) ?? confirmation);
       setProblem(
         new Error(
-          'La sede ya está creada, pero no pudimos abrir el panel. Intenta de nuevo.',
+          'La sede ya está creada, pero tu lista de sedes todavía no la muestra. Intenta de nuevo.',
         ),
       );
     } finally {
