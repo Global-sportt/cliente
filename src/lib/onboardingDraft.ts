@@ -109,10 +109,18 @@ function sameDraft(
  */
 const unpersistedOwnerDrafts = new Map<string, OwnerEstablishmentValues>();
 
-/** Respaldo alternativo sin persistir, mismo criterio que el principal. */
+/**
+ * Respaldos del traspaso por cuenta, en orden de llegada. Una cuenta puede
+ * recibir varios traspasos (T1 y después T2) sin perder ninguno: cada uno se
+ * recupera con `consumeAlternativeDraft` y el anterior sigue disponible.
+ *
+ * La lista en memoria es la versión más nueva cuando la persistencia falla; una
+ * lista vacía es la marca de un respaldo descartado que el almacén no dejó
+ * borrar, para que no vuelva a ofrecerse.
+ */
 const unpersistedAlternativeDrafts = new Map<
   string,
-  OwnerEstablishmentValues
+  OwnerEstablishmentValues[]
 >();
 
 /**
@@ -168,29 +176,90 @@ function removeAnonymousDraft(storage: DraftStorage): void {
   releaseAnonymousClaim(storage);
 }
 
-function alternativeDraftOf(
+function readAlternativesAt(
   storage: DraftStorage,
-  ownerUserId: string,
-): OwnerEstablishmentValues | null {
-  return (
-    unpersistedAlternativeDrafts.get(ownerUserId) ??
-    readDraftAt(storage, alternativeKey(ownerUserId)) ??
-    null
-  );
+  key: string,
+): OwnerEstablishmentValues[] {
+  let raw: string | null;
+  try {
+    raw = storage.getItem(key);
+  } catch {
+    return [];
+  }
+  if (!raw) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  // Compatibilidad: la primera versión guardaba un único respaldo.
+  return (Array.isArray(parsed) ? parsed : [parsed]).flatMap((entry) => {
+    const draft = ownerEstablishmentSchema.safeParse(entry);
+    return draft.success ? [draft.data] : [];
+  });
 }
 
+/** Respaldos vigentes de la cuenta: la memoria manda cuando el almacén falló. */
+function alternativeDraftsOf(
+  storage: DraftStorage | null,
+  ownerUserId: string,
+): OwnerEstablishmentValues[] {
+  const memory = unpersistedAlternativeDrafts.get(ownerUserId);
+  if (memory) return memory;
+  if (!storage) return [];
+  return readAlternativesAt(storage, alternativeKey(ownerUserId));
+}
+
+/**
+ * Persiste la lista y devuelve si el almacén quedó con exactamente esa versión.
+ * Si no, la copia en memoria conserva el estado más nuevo (y una lista vacía
+ * impide que un respaldo descartado reaparezca desde el almacén).
+ */
+function persistAlternatives(
+  storage: DraftStorage | null,
+  ownerUserId: string,
+  values: OwnerEstablishmentValues[],
+): boolean {
+  const normalized = values.map((value) => ownerEstablishmentSchema.parse(value));
+  if (!storage) {
+    unpersistedAlternativeDrafts.set(ownerUserId, normalized);
+    return false;
+  }
+
+  const key = alternativeKey(ownerUserId);
+  if (normalized.length === 0) {
+    removeDraftAt(storage, key);
+  } else {
+    try {
+      storage.setItem(key, JSON.stringify(normalized));
+    } catch {
+      /* la copia en memoria conserva la lista */
+    }
+  }
+
+  const stored = readAlternativesAt(storage, key);
+  const persisted =
+    stored.length === normalized.length &&
+    stored.every((draft, index) => sameDraft(draft, normalized[index]));
+  if (persisted) unpersistedAlternativeDrafts.delete(ownerUserId);
+  else unpersistedAlternativeDrafts.set(ownerUserId, normalized);
+  return persisted;
+}
+
+/** Agrega un respaldo al final de la cola, sin duplicar uno idéntico. */
 function saveAlternativeDraft(
-  storage: DraftStorage,
+  storage: DraftStorage | null,
   ownerUserId: string,
   values: OwnerEstablishmentValues,
-): void {
-  const key = alternativeKey(ownerUserId);
-  const saved = writeDraftAt(storage, key, values);
-  if (sameDraft(readDraftAt(storage, key), saved)) {
-    unpersistedAlternativeDrafts.delete(ownerUserId);
-  } else {
-    unpersistedAlternativeDrafts.set(ownerUserId, saved);
+): boolean {
+  const list = alternativeDraftsOf(storage, ownerUserId);
+  const normalized = ownerEstablishmentSchema.parse(values);
+  if (list.some((draft) => sameDraft(draft, normalized))) {
+    return persistAlternatives(storage, ownerUserId, list);
   }
+  return persistAlternatives(storage, ownerUserId, [...list, normalized]);
 }
 
 /** Devuelve el borrador solo si sigue siendo una sede válida. */
@@ -301,20 +370,32 @@ export function clearEstablishmentDraftIfCurrent(
 export function readAlternativeDraft(
   ownerUserId: string,
 ): OwnerEstablishmentValues | null {
-  const storage = draftStorage();
-  if (!storage) return unpersistedAlternativeDrafts.get(ownerUserId) ?? null;
-  return alternativeDraftOf(storage, ownerUserId);
+  return alternativeDraftsOf(draftStorage(), ownerUserId)[0] ?? null;
 }
 
-/** Entrega una sola vez el respaldo alternativo y lo descarta. */
+/** Entrega una sola vez el respaldo alternativo y lo quita de la cola. */
 export function consumeAlternativeDraft(
   ownerUserId: string,
 ): OwnerEstablishmentValues | null {
-  const draft = readAlternativeDraft(ownerUserId);
-  unpersistedAlternativeDrafts.delete(ownerUserId);
   const storage = draftStorage();
-  if (storage) removeDraftAt(storage, alternativeKey(ownerUserId));
-  return draft;
+  const [first, ...rest] = alternativeDraftsOf(storage, ownerUserId);
+  if (!first) return null;
+  persistAlternatives(storage, ownerUserId, rest);
+  return first;
+}
+
+/**
+ * Descarta el primer respaldo de la cuenta.
+ *
+ * Devuelve `true` solo cuando el almacén quedó con la cola sin él. Si
+ * `removeItem` falla (o no hace nada), la lista vacía en memoria impide que el
+ * respaldo descartado reaparezca en esta pestaña y la página debe decirlo en
+ * vez de anunciar un descarte que el navegador conserva.
+ */
+export function discardAlternativeDraft(ownerUserId: string): boolean {
+  const storage = draftStorage();
+  const [, ...rest] = alternativeDraftsOf(storage, ownerUserId);
+  return persistAlternatives(storage, ownerUserId, rest);
 }
 
 /**
@@ -329,15 +410,7 @@ export function stashAlternativeDraft(
   ownerUserId: string,
   values: OwnerEstablishmentValues,
 ): void {
-  const storage = draftStorage();
-  if (!storage) {
-    unpersistedAlternativeDrafts.set(
-      ownerUserId,
-      ownerEstablishmentSchema.parse(values),
-    );
-    return;
-  }
-  saveAlternativeDraft(storage, ownerUserId, values);
+  saveAlternativeDraft(draftStorage(), ownerUserId, values);
 }
 
 /**
@@ -351,9 +424,10 @@ export function stashAlternativeDraft(
  *   así una clave anónima que no se pudo borrar no queda a la vista de otra
  *   cuenta de la misma pestaña.
  * - Si la cuenta ya tenía su propio borrador, ese se conserva y el traspaso
- *   queda en el respaldo alternativo de la misma cuenta, recuperable con
+ *   queda como respaldo alternativo de la misma cuenta, recuperable con
  *   `readAlternativeDraft` / `consumeAlternativeDraft`; nunca se descarta en
- *   silencio.
+ *   silencio. Un traspaso nuevo (T2) se suma al que ya esperaba (T1): los dos
+ *   siguen accesibles para esa cuenta y ninguno pasa a otra.
  * - Si la escritura por cuenta falla, la copia en memoria conserva la versión
  *   nueva aunque el almacén guarde una anterior.
  */
@@ -382,8 +456,10 @@ export function adoptEstablishmentDraft(
   if (freshTransfer) claimAnonymousDraft(storage, ownerUserId);
 
   if (own) {
-    // No se pierde el anónimo: queda en el respaldo alternativo del dueño.
-    if (freshTransfer && !alternativeDraftOf(storage, ownerUserId)) {
+    // No se pierde el anónimo: se suma a los respaldos del dueño, junto al que
+    // hubiera llegado antes. Si es el mismo borrador que ya tiene, no se
+    // duplica.
+    if (freshTransfer && !sameDraft(anonymous, own)) {
       saveAlternativeDraft(storage, ownerUserId, anonymous);
     }
     removeAnonymousDraft(storage);

@@ -5,6 +5,7 @@ import {
   clearEstablishmentDraft,
   clearEstablishmentDraftIfCurrent,
   consumeAlternativeDraft,
+  discardAlternativeDraft,
   ONBOARDING_ALTERNATIVE_DRAFT_PREFIX,
   ONBOARDING_DRAFT_CLAIM_KEY,
   ONBOARDING_DRAFT_KEY,
@@ -120,19 +121,25 @@ describe('borrador del alta de sede', () => {
   });
 
   it('sobrevive a un navegador que bloquea el almacenamiento', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    // `Storage.prototype` no intercepta este `sessionStorage` (vive en otro
+    // realm), así que se sustituye el objeto completo: esto sí simula un
+    // navegador que rechaza leer, escribir y borrar.
+    const blocked = () => {
       throw new Error('bloqueado');
-    });
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('bloqueado');
-    });
-    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
-      throw new Error('bloqueado');
+    };
+    const restore = installStorage({
+      getItem: blocked,
+      setItem: blocked,
+      removeItem: blocked,
     });
 
-    expect(readEstablishmentDraft()).toBeNull();
-    expect(saveEstablishmentDraft(draft)).toEqual(draft);
-    expect(() => clearEstablishmentDraft()).not.toThrow();
+    try {
+      expect(readEstablishmentDraft()).toBeNull();
+      expect(saveEstablishmentDraft(draft)).toEqual(draft);
+      expect(() => clearEstablishmentDraft()).not.toThrow();
+    } finally {
+      restore();
+    }
   });
 
   it('sigue funcionando cuando el navegador ni siquiera expone sessionStorage', () => {
@@ -414,7 +421,7 @@ describe('respaldo alternativo del borrador', () => {
     expect(readEstablishmentDraft('u-1')).toEqual(transfer);
   });
 
-  it('conserva el respaldo en memoria si el almacén rechaza la escritura', () => {
+  it('conserva en memoria el respaldo si el almacén rechaza la escritura', () => {
     saveEstablishmentDraft(own, 'u-1');
     const alternativeKey = `${ONBOARDING_ALTERNATIVE_DRAFT_PREFIX}u-1`;
     const data = new Map<string, string>();
@@ -440,6 +447,71 @@ describe('respaldo alternativo del borrador', () => {
     } finally {
       restore();
       clearEstablishmentDraft('u-1');
+    }
+  });
+
+  it('conserva dos traspasos aunque la cuenta ya tuviera su propio borrador', () => {
+    const later = { ...draft, name: 'Cancha Este', slug: 'cancha-este' };
+    saveEstablishmentDraft(own, 'u-1');
+    saveEstablishmentDraft(transfer);
+
+    // El primer traspaso (T1) no pisa el borrador propio: queda de respaldo.
+    expect(adoptEstablishmentDraft('u-1')).toEqual(own);
+    expect(readAlternativeDraft('u-1')).toEqual(transfer);
+
+    // Un traspaso nuevo (T2) llega después: no desplaza ni descarta a T1.
+    saveEstablishmentDraft(later);
+    expect(adoptEstablishmentDraft('u-1')).toEqual(own);
+    expect(readAlternativeDraft('u-1')).toEqual(transfer);
+
+    // Los dos siguen accesibles para la cuenta, en orden de llegada.
+    expect(consumeAlternativeDraft('u-1')).toEqual(transfer);
+    expect(readAlternativeDraft('u-1')).toEqual(later);
+    expect(consumeAlternativeDraft('u-1')).toEqual(later);
+    expect(readAlternativeDraft('u-1')).toBeNull();
+
+    // Y ninguna otra cuenta de la pestaña los ve ni los consume.
+    expect(readEstablishmentDraft('u-2')).toBeNull();
+    expect(readAlternativeDraft('u-2')).toBeNull();
+    expect(consumeAlternativeDraft('u-2')).toBeNull();
+    expect(readEstablishmentDraft('u-2')).toBeNull();
+  });
+
+  it('descarta el respaldo y confirma que el almacén quedó limpio', () => {
+    saveEstablishmentDraft(own, 'u-1');
+    stashAlternativeDraft('u-1', transfer);
+
+    expect(discardAlternativeDraft('u-1')).toBe(true);
+    expect(readAlternativeDraft('u-1')).toBeNull();
+    // El borrador activo no se toca.
+    expect(readEstablishmentDraft('u-1')).toEqual(own);
+  });
+
+  it('no da por descartado un respaldo que el almacén no dejó borrar', () => {
+    const alternativeKey = `${ONBOARDING_ALTERNATIVE_DRAFT_PREFIX}u-1`;
+    const data = new Map<string, string>([
+      [alternativeKey, JSON.stringify([transfer])],
+    ]);
+    const restore = installStorage({
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => {
+        data.set(key, value);
+      },
+      removeItem: () => {
+        throw new Error('bloqueado');
+      },
+    });
+
+    try {
+      expect(discardAlternativeDraft('u-1')).toBe(false);
+      // La clave sigue físicamente en el almacén…
+      expect(data.has(alternativeKey)).toBe(true);
+      // …pero la marca en memoria impide que vuelva a ofrecerse.
+      expect(readAlternativeDraft('u-1')).toBeNull();
+      expect(consumeAlternativeDraft('u-1')).toBeNull();
+    } finally {
+      clearEstablishmentDraft('u-1');
+      restore();
     }
   });
 });
