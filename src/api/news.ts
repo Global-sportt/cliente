@@ -47,6 +47,8 @@ export interface NewsListQuery {
 }
 
 export const newsKeys = {
+  generalLists: () => ['news', 'general'] as const,
+  venueLists: (establishmentId: string) => ['news', 'venue', establishmentId] as const,
   general: (query: NewsListQuery = {}) => ['news', 'general', query] as const,
   venue: (establishmentId: string, query: NewsListQuery = {}) =>
     ['news', 'venue', establishmentId, query] as const,

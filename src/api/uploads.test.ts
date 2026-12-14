@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTransport, runLateSessionSwitch } from './testTransport';
+import { ApiError, login, logout } from './client';
+import { PREVIEW_USER } from '../auth/routePreview';
 import {
   SPACE_IMAGE_MAX_BYTES,
   presignEstablishmentImage,
@@ -25,6 +27,41 @@ const ticket: UploadTicket = {
 
 let transport: ReturnType<typeof installTransport>;
 let fetchMock: ReturnType<typeof vi.fn>;
+
+/**
+ * Transporte mínimo para cambiar de cuenta dentro de una prueba: el login
+ * devuelve un usuario distinto según el correo, de modo que la versión de
+ * sesión cambia al entrar la segunda cuenta.
+ */
+function installSessionSwitch() {
+  transport.setHandler((request) => {
+    const url = request.url ?? '';
+    if (url === '/auth/login') {
+      const email = String(JSON.parse(String(request.data)).email ?? '');
+      return {
+        status: 200,
+        data: { user: { ...PREVIEW_USER, id: email }, accessToken: email },
+      };
+    }
+    if (url === '/auth/logout') return { status: 204 };
+    if (url === '/establishments/est-1/uploads/images') {
+      return { status: 201, data: ticket };
+    }
+    throw new Error(`Solicitud inesperada: ${request.method} ${url}`);
+  });
+}
+
+/** Resuelve a `{ url }` o `{ error }` para poder afirmar lo que NO llegó. */
+async function settle(promise: Promise<string>): Promise<{
+  url: string | null;
+  error: unknown;
+}> {
+  try {
+    return { url: await promise, error: null };
+  } catch (error) {
+    return { url: null, error };
+  }
+}
 
 beforeEach(() => {
   vi.stubGlobal('document', { cookie: '' });
@@ -159,6 +196,53 @@ describe('carga de fotos de cancha (api-cu-gestion)', () => {
       sizeBytes: file.size,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('descarta la URL si otra cuenta entra durante el PUT firmado', async () => {
+    // El PUT firmado no pasa por el cliente del portal: la subida que empezó
+    // A termina después de que B entró, y su URL no puede entregarse.
+    installSessionSwitch();
+    await login('ana@example.test', 'secreta');
+    fetchMock.mockImplementationOnce(async () => {
+      await logout();
+      await login('bruno@example.test', 'secreta');
+      return { ok: true, status: 200 };
+    });
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'cancha.png', {
+      type: 'image/png',
+    });
+    const outcome = await settle(uploadSpaceImage('est-1', 'space-1', file));
+    await logout();
+
+    // La imagen llegó al almacenamiento, pero la URL no se le devuelve a nadie.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe(ticket.uploadUrl);
+    expect(outcome.url).toBeNull();
+    expect((outcome.error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(outcome.error).toBeInstanceOf(ApiError);
+    expect((outcome.error as ApiError).problem.message).toBe(
+      'La sesión cambió durante la operación.',
+    );
+  });
+
+  it('descarta la URL del logo si la sesión cambia durante el PUT firmado', async () => {
+    installSessionSwitch();
+    await login('ana@example.test', 'secreta');
+    fetchMock.mockImplementationOnce(async () => {
+      await logout();
+      await login('bruno@example.test', 'secreta');
+      return { ok: true, status: 200 };
+    });
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {
+      type: 'image/png',
+    });
+    const outcome = await settle(uploadEstablishmentImage('est-1', file));
+    await logout();
+
+    expect(outcome.url).toBeNull();
+    expect((outcome.error as { code?: string }).code).toBe('SESSION_CHANGED');
   });
 
   it('no firma un archivo inválido', async () => {

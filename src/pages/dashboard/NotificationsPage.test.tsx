@@ -553,6 +553,7 @@ describe('NotificationsPage', () => {
     );
 
     releaseRead!({ status: 403, data: { code: 'FORBIDDEN' } });
+    await screen.findByRole('button', { name: 'Reintentar marcado' });
 
     await waitFor(() =>
       expect(
@@ -571,6 +572,71 @@ describe('NotificationsPage', () => {
       'notice-3',
     ]);
     expect(cached[1].recipient.readAt).toBe('2026-12-12T09:00:00.000Z');
+  });
+
+  it('ignora el fallo de una lectura anterior si un segundo intento ya confirmó el aviso', async () => {
+    let rejectFirst: (() => void) | undefined;
+    const confirmed = '2026-12-13T10:05:00.000Z';
+    transport.setHandler((config) => {
+      if (config.url?.endsWith('/read')) {
+        if (rejectFirst) {
+          return { status: 200, data: { noticeId: notice.id, readAt: confirmed } };
+        }
+        return new Promise((resolve) => {
+          rejectFirst = () => resolve({ status: 403, data: { code: 'FORBIDDEN' } });
+        });
+      }
+      if (config.url?.endsWith('/booking-notices')) return { status: 200, data: [notice] };
+      if (config.url?.endsWith('/day-close-notices')) return { status: 200, data: { items: [] } };
+      return { status: 200, data: booking };
+    });
+    const { client } = renderPage();
+    const open = () => screen.findByRole('button', { name: /Aviso sin leer: Reserva nueva/ });
+    const readAt = () =>
+      client.getQueryData<BookingNotice[]>(['booking-notices', 'est-1'])?.[0].recipient.readAt;
+    fireEvent.click(await open());
+    await waitFor(() => expect(rejectFirst).toBeDefined());
+    fireEvent.click(await screen.findByRole('button', { name: 'Cerrar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    fireEvent.click(await open());
+    await waitFor(() => expect(readAt()).toBe(confirmed));
+    rejectFirst!();
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(readAt()).toBe(confirmed);
+    expect(screen.queryByRole('button', { name: 'Reintentar marcado' })).toBeNull();
+  });
+
+  it('acepta la primera confirmación si el segundo intento falló antes', async () => {
+    let confirmFirst: (() => void) | undefined;
+    const confirmed = '2026-12-13T10:05:00.000Z';
+    transport.setHandler((config) => {
+      if (config.url?.endsWith('/read')) {
+        if (confirmFirst) {
+          return { status: 403, data: { code: 'FORBIDDEN' } };
+        }
+        return new Promise((resolve) => {
+          confirmFirst = () => resolve({ status: 200, data: { noticeId: notice.id, readAt: confirmed } });
+        });
+      }
+      if (config.url?.endsWith('/booking-notices')) return { status: 200, data: [notice] };
+      if (config.url?.endsWith('/day-close-notices')) return { status: 200, data: { items: [] } };
+      return { status: 200, data: booking };
+    });
+    const { client } = renderPage();
+    const open = () => screen.findByRole('button', { name: /Aviso sin leer: Reserva nueva/ });
+    const readAt = () =>
+      client.getQueryData<BookingNotice[]>(['booking-notices', 'est-1'])?.[0].recipient.readAt;
+    fireEvent.click(await open());
+    await waitFor(() => expect(confirmFirst).toBeDefined());
+    fireEvent.click(await screen.findByRole('button', { name: 'Cerrar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    fireEvent.click(await open());
+    await screen.findByRole('button', { name: 'Reintentar marcado' });
+    expect(readAt()).toBeNull();
+    confirmFirst!();
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(readAt()).toBe(confirmed);
+    expect(screen.queryByRole('button', { name: 'Reintentar marcado' })).toBeNull();
   });
 
   it('no reescribe la lista en caché cuando la sesión cambió con la marca en vuelo', async () => {
@@ -620,7 +686,8 @@ describe('NotificationsPage', () => {
     await login('ana@test.com', 'secreta');
     releaseRead!({ status: 403, data: { code: 'FORBIDDEN' } });
 
-    await screen.findByRole('button', { name: 'Reintentar marcado' });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(screen.queryByRole('button', { name: 'Reintentar marcado' })).toBeNull();
 
     // Ni rollback ni lista vieja: la caché de la sesión actual no se toca.
     expect(client.getQueryData(['booking-notices', 'est-1'])).toBe(before);

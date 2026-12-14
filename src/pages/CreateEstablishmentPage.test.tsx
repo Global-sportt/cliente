@@ -48,10 +48,21 @@ import { establishmentIdempotencyKey } from '../api/portal';
 import type { TransportReply } from '../api/testTransport';
 import { useActiveEstablishmentId } from '../dashboard/activeVenue';
 import {
+  ONBOARDING_ALTERNATIVE_DRAFT_PREFIX,
   ONBOARDING_DRAFT_KEY,
+  ONBOARDING_OWNER_DRAFT_PREFIX,
+  readAlternativeDraft,
   readEstablishmentDraft,
   saveEstablishmentDraft,
 } from '../lib/onboardingDraft';
+import {
+  establishmentAttemptFor,
+  readEstablishmentAttempt,
+} from '../lib/onboardingAttempt';
+import {
+  readEstablishmentConfirmation,
+  saveEstablishmentConfirmation,
+} from '../lib/establishmentConfirmation';
 import { CreateEstablishmentPage } from './CreateEstablishmentPage';
 
 const OTHER_USER = {
@@ -131,6 +142,26 @@ function defaultHandler(overrides: TransportHandler): TransportHandler {
       };
     }
     return overrides(request);
+  };
+}
+
+/**
+ * Sustituye `sessionStorage` por un doble. Ojo: en este entorno la
+ * `Storage.prototype` global no intercepta el `sessionStorage` de jsdom (otro
+ * realm), así que espiar el prototipo no simula un navegador bloqueado.
+ */
+function installSessionStorage(storage: {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}): () => void {
+  const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+  Object.defineProperty(window, 'sessionStorage', {
+    configurable: true,
+    value: storage,
+  });
+  return () => {
+    if (original) Object.defineProperty(window, 'sessionStorage', original);
   };
 }
 
@@ -475,19 +506,26 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
   it('conserva el borrador tras iniciar sesión y no registra nada antes del envío final', async () => {
     // El cliente llenó la sede, se le pidió iniciar sesión y volvió con sesión.
     saveEstablishmentDraft({ ...draft, name: 'Sede Borrador', slug: 'sede-borrador' });
-    transport.setHandler((request) =>
-      request.url === '/portal/establishments'
-        ? {
-            status: 201,
-            data: {
-              id: 'est-draft',
-              name: 'Sede Borrador',
-              slug: 'sede-borrador',
-              defaultSpace: CREATED.establishment.defaultSpace,
-            },
-          }
-        : { status: 500 },
-    );
+    transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return {
+          status: 200,
+          data: [membershipOf('est-draft', 'Sede Borrador', 'sede-borrador')],
+        };
+      }
+      if (request.url === '/portal/establishments') {
+        return {
+          status: 201,
+          data: {
+            id: 'est-draft',
+            name: 'Sede Borrador',
+            slug: 'sede-borrador',
+            defaultSpace: CREATED.establishment.defaultSpace,
+          },
+        };
+      }
+      return { status: 500 };
+    });
 
     renderWizard();
 
@@ -519,6 +557,9 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
 
   it('crea la sede con POST /portal/establishments y vuelve al panel', async () => {
     transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-auth')] };
+      }
       if (request.url === '/portal/establishments') {
         return {
           status: 201,
@@ -544,6 +585,10 @@ describe('CreateEstablishmentPage · cuenta existente', () => {
       (request) => request.url === '/portal/establishments' && request.method === 'post',
     );
     expect(posts).toHaveLength(1);
+    // La adopción pidió la lista fresca de sedes al servidor, no la caché.
+    expect(
+      transport.requests.filter((request) => request.url === '/me/establishments'),
+    ).toHaveLength(1);
     expect(posts[0].headers.get('Idempotency-Key')).toBe(
       establishmentIdempotencyKey({
         ...draft,
@@ -657,6 +702,14 @@ function createdVenue(id: string) {
   };
 }
 
+/**
+ * Respuesta de `GET /me/establishments`. La página exige que la lista fresca
+ * incluya la sede recién creada antes de seleccionarla y navegar.
+ */
+function membershipOf(id: string, name = 'Sede Nueva', slug = 'sede-nueva') {
+  return { id, name, slug, status: 'active', groups: ['owner'] };
+}
+
 describe('CreateEstablishmentPage · respuestas abandonadas', () => {
   beforeEach(() => {
     auth.status = 'authenticated';
@@ -729,6 +782,9 @@ describe('CreateEstablishmentPage · respuestas abandonadas', () => {
   it('reintenta el alta sin respuesta con la misma clave y el mismo cuerpo', async () => {
     let attempts = 0;
     transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-replay')] };
+      }
       if (request.url !== '/portal/establishments') return { status: 500 };
       attempts += 1;
       return attempts === 1
@@ -790,11 +846,187 @@ describe('CreateEstablishmentPage · respuestas abandonadas', () => {
     );
   });
 
+  it('registra el 201 aunque la persona haya salido y al volver continúa sin segundo POST', async () => {
+    const pending = deferredReply();
+    transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-ana')] };
+      }
+      return request.url === '/portal/establishments'
+        ? pending.promise
+        : { status: 500 };
+    });
+    renderWizard();
+
+    fillVenue({ name: 'Sede de Ana', slug: 'sede-de-ana' });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    await waitFor(() => expect(ownerDraft('u-1')?.name).toBe('Sede de Ana'));
+
+    // La persona salió antes de que llegara el 201.
+    cleanup();
+    pending.resolve({ status: 201, data: createdVenue('est-ana') });
+    await waitFor(() => expect(readEstablishmentConfirmation('u-1')).not.toBeNull());
+
+    // El acuse es de A: B no lo ve en la misma pestaña.
+    auth.user = OTHER_USER;
+    renderWizard();
+    expect(screen.queryByRole('heading', { name: 'Sede creada' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Datos de la sede' })).toBeTruthy();
+
+    // A vuelve: ve la sede creada y continúa al panel sin repetir el alta.
+    cleanup();
+    auth.user = OWNER_USER;
+    renderWizard();
+    expect(await screen.findByRole('heading', { name: 'Sede creada' })).toBeTruthy();
+    expect(screen.getByText(/Sede de Ana/)).toBeTruthy();
+    // El acuse no guarda la llave de transferencias.
+    expect(JSON.stringify(readEstablishmentConfirmation('u-1'))).not.toContain(
+      'llave-segura-2026',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al panel' }));
+    expect(await screen.findByText('panel general')).toBeTruthy();
+    expect(screen.getByTestId('active-venue').textContent).toBe('est-ana');
+    expect(
+      transport.requests.filter((request) => request.url === '/portal/establishments'),
+    ).toHaveLength(1);
+    expect(readEstablishmentConfirmation('u-1')).toBeNull();
+  });
+
+  it('una respuesta antigua no consume el intento nuevo de la cuenta', async () => {
+    const first = deferredReply();
+    const second = deferredReply();
+    let attempts = 0;
+    transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-nueva')] };
+      }
+      if (request.url !== '/portal/establishments') return { status: 500 };
+      attempts += 1;
+      return attempts === 1 ? first.promise : second.promise;
+    });
+    renderWizard();
+
+    fillVenue({ name: 'Sede de Ana', slug: 'sede-de-ana' });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    await waitFor(() => expect(ownerDraft('u-1')?.name).toBe('Sede de Ana'));
+    const firstKey = readEstablishmentAttempt('u-1')?.idempotencyKey;
+
+    // Vuelve, edita y envía un alta nueva mientras la primera sigue en vuelo.
+    cleanup();
+    renderWizard();
+    fillVenue({ name: 'Sede Nueva', slug: 'sede-nueva' });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    await waitFor(() =>
+      expect(readEstablishmentAttempt('u-1')?.input.name).toBe('Sede Nueva'),
+    );
+    const secondKey = readEstablishmentAttempt('u-1')?.idempotencyKey;
+    expect(secondKey).not.toBe(firstKey);
+
+    // El 201 viejo llega ahora: no consume el intento ni el borrador nuevos.
+    first.resolve({ status: 201, data: createdVenue('est-ana') });
+    await waitFor(() =>
+      expect(
+        transport.requests.filter((request) => request.url === '/portal/establishments'),
+      ).toHaveLength(2),
+    );
+    expect(readEstablishmentConfirmation('u-1')).toBeNull();
+    expect(readEstablishmentAttempt('u-1')?.idempotencyKey).toBe(secondKey);
+    expect(ownerDraft('u-1')?.name).toBe('Sede Nueva');
+
+    second.resolve({ status: 201, data: createdVenue('est-nueva') });
+    expect(await screen.findByText('panel general')).toBeTruthy();
+    expect(screen.getByTestId('active-venue').textContent).toBe('est-nueva');
+  });
+
+  it('recupera el intento exacto tras un timeout sin impedir editar con clave nueva', async () => {
+    let attempts = 0;
+    transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-recovered')] };
+      }
+      if (request.url !== '/portal/establishments') return { status: 500 };
+      attempts += 1;
+      return attempts === 1
+        ? { error: 'timeout' }
+        : { status: 201, data: createdVenue('est-recovered') };
+    });
+    renderWizard();
+
+    fillVenue();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    expect(await screen.findByText(/La solicitud tardó demasiado/)).toBeTruthy();
+    const firstKey = readEstablishmentAttempt('u-1')?.idempotencyKey;
+
+    // La persona edita; el intento original sigue recuperable.
+    fireEvent.change(screen.getByLabelText(/Nombre del establecimiento/), {
+      target: { value: 'Otro nombre' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Recuperar intento' }));
+
+    expect(
+      (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value,
+    ).toBe('Cancha Norte');
+    expect(screen.getByText(/Recuperamos el intento original/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    expect(await screen.findByText('panel general')).toBeTruthy();
+
+    const posts = transport.requests.filter(
+      (request) => request.url === '/portal/establishments',
+    );
+    expect(posts).toHaveLength(2);
+    expect(posts[1].headers.get('Idempotency-Key')).toBe(firstKey);
+    expect(String(posts[1].data)).toBe(String(posts[0].data));
+  });
+
+  it('descarta explícitamente el intento incierto y permite editar con clave nueva', async () => {
+    let attempts = 0;
+    transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-fresh')] };
+      }
+      if (request.url !== '/portal/establishments') return { status: 500 };
+      attempts += 1;
+      return attempts === 1
+        ? { error: 'timeout' }
+        : { status: 201, data: createdVenue('est-fresh') };
+    });
+    renderWizard();
+
+    fillVenue();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    expect(await screen.findByText(/La solicitud tardó demasiado/)).toBeTruthy();
+    const firstKey = readEstablishmentAttempt('u-1')?.idempotencyKey;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar intento' }));
+    expect(readEstablishmentAttempt('u-1')).toBeNull();
+    expect(screen.getByText(/Descartamos el intento anterior/)).toBeTruthy();
+
+    // Editar y enviar estrena clave sin reutilizar el intento descartado.
+    fireEvent.change(screen.getByLabelText(/Llave de transferencias/), {
+      target: { value: 'llave-nueva-2026' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    expect(await screen.findByText('panel general')).toBeTruthy();
+
+    const posts = transport.requests.filter(
+      (request) => request.url === '/portal/establishments',
+    );
+    expect(posts).toHaveLength(2);
+    expect(posts[1].headers.get('Idempotency-Key')).not.toBe(firstKey);
+  });
+
   it('bloquea editar la sede mientras se envía', async () => {
     const pending = deferredReply();
-    transport.setHandler((request) =>
-      request.url === '/portal/establishments' ? pending.promise : { status: 500 },
-    );
+    transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-lock')] };
+      }
+      return request.url === '/portal/establishments'
+        ? pending.promise
+        : { status: 500 };
+    });
     renderWizard();
 
     fillVenue();
@@ -808,6 +1040,158 @@ describe('CreateEstablishmentPage · respuestas abandonadas', () => {
 
     pending.resolve({ status: 201, data: createdVenue('est-lock') });
     expect(await screen.findByText('panel general')).toBeTruthy();
+  });
+
+  it('un 201 viejo no reemplaza el acuse de un alta posterior de la cuenta', async () => {
+    const first = deferredReply();
+    const second = deferredReply();
+    let attempts = 0;
+    transport.setHandler((request) => {
+      if (request.url !== '/portal/establishments') return { status: 500 };
+      attempts += 1;
+      return attempts === 1 ? first.promise : second.promise;
+    });
+    renderWizard();
+
+    fillVenue({ name: 'Sede de Ana', slug: 'sede-de-ana' });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    await waitFor(() => expect(ownerDraft('u-1')?.name).toBe('Sede de Ana'));
+
+    // Alta posterior de la misma cuenta mientras la primera sigue en vuelo.
+    cleanup();
+    renderWizard();
+    fillVenue({ name: 'Sede Nueva', slug: 'sede-nueva' });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    await waitFor(() =>
+      expect(readEstablishmentAttempt('u-1')?.input.name).toBe('Sede Nueva'),
+    );
+
+    // El alta nueva se confirma sin que la persona la adopte: su acuse queda.
+    cleanup();
+    second.resolve({ status: 201, data: createdVenue('est-nueva') });
+    await waitFor(() =>
+      expect(readEstablishmentConfirmation('u-1')?.establishmentId).toBe('est-nueva'),
+    );
+
+    // La respuesta vieja llega después: no pisa el acuse del alta nueva.
+    first.resolve({ status: 201, data: createdVenue('est-ana') });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(readEstablishmentConfirmation('u-1')?.establishmentId).toBe('est-nueva');
+    expect(readEstablishmentConfirmation('u-1')?.name).toBe('Sede Nueva');
+  });
+});
+
+describe('CreateEstablishmentPage · lectura fresca de sedes', () => {
+  beforeEach(() => {
+    auth.status = 'authenticated';
+    auth.user = OWNER_USER;
+  });
+
+  it('conserva el acuse si la lista fresca todavía no incluye la sede y reintenta sin segundo POST', async () => {
+    let mine: Array<ReturnType<typeof membershipOf>> = [membershipOf('est-otra')];
+    transport.setHandler((request) => {
+      if (request.url === '/portal/establishments') {
+        return { status: 201, data: createdVenue('est-tarde') };
+      }
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: mine };
+      }
+      return { status: 500 };
+    });
+    renderWizard();
+
+    fillVenue();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+
+    // El 201 llegó, pero la lista no muestra la sede: no se adopta ni navega.
+    expect(await screen.findByRole('heading', { name: 'Sede creada' })).toBeTruthy();
+    expect(screen.getByText(/tu lista de sedes todavía no la muestra/)).toBeTruthy();
+    expect(screen.queryByText('panel general')).toBeNull();
+    expect(readEstablishmentConfirmation('u-1')?.establishmentId).toBe('est-tarde');
+
+    // La lista ya la incluye: continuar navega y limpia el acuse, sin POST nuevo.
+    mine = [membershipOf('est-tarde')];
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al panel' }));
+
+    expect(await screen.findByText('panel general')).toBeTruthy();
+    expect(screen.getByTestId('active-venue').textContent).toBe('est-tarde');
+    expect(
+      transport.requests.filter((request) => request.url === '/portal/establishments'),
+    ).toHaveLength(1);
+    expect(readEstablishmentConfirmation('u-1')).toBeNull();
+  });
+
+  it('propaga el error del refetch tras el 201 y permite reintentar sin segundo POST', async () => {
+    let mineStatus = 500;
+    transport.setHandler((request) => {
+      if (request.url === '/portal/establishments') {
+        return { status: 201, data: createdVenue('est-red') };
+      }
+      if (request.url === '/me/establishments') {
+        return mineStatus === 200
+          ? { status: 200, data: [membershipOf('est-red')] }
+          : { status: mineStatus };
+      }
+      return { status: 500 };
+    });
+    renderWizard();
+
+    fillVenue();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+
+    expect(await screen.findByRole('heading', { name: 'Sede creada' })).toBeTruthy();
+    expect(screen.getByText(/tu lista de sedes todavía no la muestra/)).toBeTruthy();
+    expect(readEstablishmentConfirmation('u-1')?.establishmentId).toBe('est-red');
+    expect(
+      transport.requests.filter((request) => request.url === '/portal/establishments'),
+    ).toHaveLength(1);
+
+    mineStatus = 200;
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al panel' }));
+
+    expect(await screen.findByText('panel general')).toBeTruthy();
+    expect(
+      transport.requests.filter((request) => request.url === '/portal/establishments'),
+    ).toHaveLength(1);
+    expect(readEstablishmentConfirmation('u-1')).toBeNull();
+  });
+
+  it('no limpia el acuse si la lectura fresca falla al continuar al panel', async () => {
+    saveEstablishmentConfirmation({
+      userId: 'u-1',
+      establishmentId: 'est-pend',
+      idempotencyKey: 'key-pend',
+      name: 'Sede Pendiente',
+      startedAt: 1,
+    });
+    let attempts = 0;
+    transport.setHandler((request) => {
+      if (request.url !== '/me/establishments') return { status: 500 };
+      attempts += 1;
+      return attempts === 1
+        ? { status: 500 }
+        : { status: 200, data: [membershipOf('est-pend', 'Sede Pendiente')] };
+    });
+    renderWizard();
+
+    expect(await screen.findByRole('heading', { name: 'Sede creada' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al panel' }));
+
+    // El error se propaga y el acuse sigue ahí para el reintento.
+    expect(await screen.findByText(/Intenta de nuevo/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Sede creada' })).toBeTruthy();
+    expect(readEstablishmentConfirmation('u-1')?.establishmentId).toBe('est-pend');
+    expect(screen.queryByText('panel general')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al panel' }));
+
+    expect(await screen.findByText('panel general')).toBeTruthy();
+    expect(screen.getByTestId('active-venue').textContent).toBe('est-pend');
+    expect(readEstablishmentConfirmation('u-1')).toBeNull();
+    expect(
+      transport.requests.filter((request) => request.url === '/portal/establishments'),
+    ).toHaveLength(0);
   });
 });
 
@@ -915,5 +1299,299 @@ describe('CreateEstablishmentPage · alta anónima abandonada', () => {
     expect(
       await screen.findByRole('heading', { name: 'Revisa el correo del propietario' }),
     ).toBeTruthy();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Respaldo alternativo del traspaso y almacenamiento roto             */
+/* ------------------------------------------------------------------ */
+
+const ALTERNATIVE_OWNER = { ...draft, name: 'Sede Propia', slug: 'sede-propia' };
+const ALTERNATIVE_TRANSFER = {
+  ...draft,
+  name: 'Sede Traspaso',
+  slug: 'sede-traspaso',
+};
+
+describe('CreateEstablishmentPage · respaldo alternativo del traslado', () => {
+  beforeEach(() => {
+    auth.status = 'authenticated';
+    auth.user = OWNER_USER;
+    // La cuenta ya tenía su borrador y el traspaso anónimo llegó después.
+    saveEstablishmentDraft(ALTERNATIVE_OWNER, 'u-1');
+    saveEstablishmentDraft(ALTERNATIVE_TRANSFER);
+  });
+
+  it('ofrece recuperar el respaldo y conserva el borrador activo en su lugar', () => {
+    renderWizard();
+
+    // El borrador propio sigue siendo el activo y el traspaso no se perdió.
+    expect(
+      (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value,
+    ).toBe('Sede Propia');
+    expect(screen.getByText(/Tenemos otro borrador de sede/)).toBeTruthy();
+    expect(screen.getByText('Sede Traspaso')).toBeTruthy();
+    expect(readAlternativeDraft('u-1')).toEqual(ALTERNATIVE_TRANSFER);
+    expect(transport.requests.filter((request) => request.method === 'post')).toHaveLength(
+      0,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recuperar respaldo' }));
+
+    // Los datos del respaldo pasan al formulario y quedan como borrador activo.
+    expect(
+      (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value,
+    ).toBe('Sede Traspaso');
+    expect(readEstablishmentDraft('u-1')).toEqual(ALTERNATIVE_TRANSFER);
+    // Nada se pierde: el borrador anterior ocupa ahora el respaldo.
+    expect(readAlternativeDraft('u-1')).toEqual(ALTERNATIVE_OWNER);
+    expect(screen.getByText(/Recuperamos el respaldo/)).toBeTruthy();
+    expect(transport.requests.filter((request) => request.method === 'post')).toHaveLength(
+      0,
+    );
+  });
+
+  it('descarta el respaldo sin tocar el borrador activo', () => {
+    renderWizard();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar respaldo' }));
+
+    expect(readAlternativeDraft('u-1')).toBeNull();
+    expect(readEstablishmentDraft('u-1')).toEqual(ALTERNATIVE_OWNER);
+    expect(
+      (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value,
+    ).toBe('Sede Propia');
+    expect(screen.queryByRole('button', { name: 'Recuperar respaldo' })).toBeNull();
+    expect(screen.getByText(/Descartamos el respaldo/)).toBeTruthy();
+  });
+
+  it('no expone el respaldo a otra cuenta de la misma pestaña', () => {
+    // A adopta el traspaso: queda como respaldo de su cuenta, no de la clave
+    // anónima.
+    renderWizard();
+    expect(readAlternativeDraft('u-1')).toEqual(ALTERNATIVE_TRANSFER);
+
+    cleanup();
+    auth.user = OTHER_USER;
+    renderWizard();
+
+    expect(screen.queryByRole('button', { name: 'Recuperar respaldo' })).toBeNull();
+    expect(screen.queryByText('Sede Traspaso')).toBeNull();
+    expect(readAlternativeDraft('u-9')).toBeNull();
+    expect(readEstablishmentDraft('u-9')).toBeNull();
+  });
+
+  it('no ofrece respaldo cuando el traspaso ocupó el borrador de la cuenta', () => {
+    cleanup();
+    window.sessionStorage.clear();
+    saveEstablishmentDraft(ALTERNATIVE_TRANSFER);
+
+    renderWizard();
+
+    expect(
+      (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value,
+    ).toBe('Sede Traspaso');
+    expect(screen.queryByRole('button', { name: 'Recuperar respaldo' })).toBeNull();
+    expect(readAlternativeDraft('u-1')).toBeNull();
+  });
+
+  it('valida la edición actual del formulario antes de consumir el respaldo', async () => {
+    renderWizard();
+
+    // La persona borra el nombre: la edición actual ya no es una sede válida.
+    fireEvent.change(screen.getByLabelText(/Nombre del establecimiento/), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Recuperar respaldo' }));
+
+    // El respaldo no se consumió y el error se muestra en su campo.
+    expect(await screen.findByText('El nombre de la sede es obligatorio.')).toBeTruthy();
+    expect(screen.getByText(/el respaldo sigue disponible/)).toBeTruthy();
+    expect(readAlternativeDraft('u-1')).toEqual(ALTERNATIVE_TRANSFER);
+    expect(readEstablishmentDraft('u-1')).toEqual(ALTERNATIVE_OWNER);
+    expect(
+      (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value,
+    ).toBe('');
+
+    // Con la edición válida, el intercambio usa lo que hay AHORA en el
+    // formulario, no el borrador guardado.
+    fireEvent.change(screen.getByLabelText(/Nombre del establecimiento/), {
+      target: { value: 'Sede Editada' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Recuperar respaldo' }));
+
+    expect(
+      (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value,
+    ).toBe('Sede Traspaso');
+    expect(readEstablishmentDraft('u-1')).toEqual(ALTERNATIVE_TRANSFER);
+    expect(readAlternativeDraft('u-1')).toEqual({
+      ...ALTERNATIVE_OWNER,
+      name: 'Sede Editada',
+    });
+  });
+
+  it('no anuncia el descarte si el navegador no deja borrar el respaldo', () => {
+    const data = new Map<string, string>([
+      [
+        `${ONBOARDING_OWNER_DRAFT_PREFIX}u-1`,
+        JSON.stringify(ALTERNATIVE_OWNER),
+      ],
+      [
+        `${ONBOARDING_ALTERNATIVE_DRAFT_PREFIX}u-1`,
+        JSON.stringify([ALTERNATIVE_TRANSFER]),
+      ],
+    ]);
+    const restore = installSessionStorage({
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => {
+        data.set(key, value);
+      },
+      removeItem: () => {
+        throw new Error('bloqueado');
+      },
+    });
+
+    try {
+      renderWizard();
+      fireEvent.click(screen.getByRole('button', { name: 'Descartar respaldo' }));
+
+      // No se anuncia un descarte que el almacén conserva.
+      expect(screen.queryByText(/Descartamos el respaldo/)).toBeNull();
+      expect(screen.getByText(/El navegador no dejó borrar el respaldo/)).toBeTruthy();
+      expect(readAlternativeDraft('u-1')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Recuperar respaldo' })).toBeNull();
+
+      // Tampoco reaparece al volver a montar la página.
+      cleanup();
+      renderWizard();
+      expect(screen.queryByRole('button', { name: 'Recuperar respaldo' })).toBeNull();
+      expect(readAlternativeDraft('u-1')).toBeNull();
+      expect(readEstablishmentDraft('u-1')).toEqual(ALTERNATIVE_OWNER);
+      expect(
+        (screen.getByLabelText(/Nombre del establecimiento/) as HTMLInputElement).value,
+      ).toBe('Sede Propia');
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe('CreateEstablishmentPage · almacenamiento inutilizable', () => {
+  beforeEach(() => {
+    auth.status = 'authenticated';
+    auth.user = OWNER_USER;
+  });
+
+  it('crea la sede con un solo POST aunque sessionStorage falle siempre', async () => {
+    transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-sin-storage')] };
+      }
+      return request.url === '/portal/establishments'
+        ? { status: 201, data: createdVenue('est-sin-storage') }
+        : { status: 500 };
+    });
+    const blocked = () => {
+      throw new Error('sin almacenamiento');
+    };
+    const restore = installSessionStorage({
+      getItem: blocked,
+      setItem: blocked,
+      removeItem: blocked,
+    });
+
+    try {
+      renderWizard();
+      fillVenue({ name: 'Sede Nueva', slug: 'sede-nueva' });
+      fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+
+      expect(await screen.findByText('panel general')).toBeTruthy();
+      expect(
+        transport.requests.filter((request) => request.url === '/portal/establishments'),
+      ).toHaveLength(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it('conserva el acuse en memoria si el almacenamiento falla y continúa sin segundo POST', async () => {
+    let mineReady = false;
+    transport.setHandler((request) => {
+      if (request.url === '/portal/establishments') {
+        return { status: 201, data: createdVenue('est-memoria') };
+      }
+      if (request.url === '/me/establishments') {
+        return mineReady
+          ? { status: 200, data: [membershipOf('est-memoria')] }
+          : { status: 500 };
+      }
+      return { status: 500 };
+    });
+    const blocked = () => {
+      throw new Error('sin almacenamiento');
+    };
+    const restore = installSessionStorage({
+      getItem: blocked,
+      setItem: blocked,
+      removeItem: blocked,
+    });
+
+    try {
+      renderWizard();
+      fillVenue();
+      fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+
+      // La lista no confirma la sede: el acuse no cabe en sessionStorage, pero
+      // vive en memoria para esta cuenta.
+      expect(await screen.findByRole('heading', { name: 'Sede creada' })).toBeTruthy();
+      expect(readEstablishmentConfirmation('u-1')?.establishmentId).toBe('est-memoria');
+
+      // La persona sale y vuelve: el acuse en memoria sobrevive al desmontaje.
+      cleanup();
+      mineReady = true;
+      renderWizard();
+      expect(await screen.findByRole('heading', { name: 'Sede creada' })).toBeTruthy();
+      expect(screen.getByText(/Cancha Norte/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Continuar al panel' }));
+      expect(await screen.findByText('panel general')).toBeTruthy();
+      expect(screen.getByTestId('active-venue').textContent).toBe('est-memoria');
+      expect(
+        transport.requests.filter((request) => request.url === '/portal/establishments'),
+      ).toHaveLength(1);
+      expect(readEstablishmentConfirmation('u-1')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it('un remount no reenvía el alta pendiente: recupera su clave al enviar', async () => {
+    transport.setHandler((request) => {
+      if (request.url === '/me/establishments') {
+        return { status: 200, data: [membershipOf('est-remount')] };
+      }
+      return request.url === '/portal/establishments'
+        ? { status: 201, data: createdVenue('est-remount') }
+        : { status: 500 };
+    });
+    saveEstablishmentDraft(draft, 'u-1');
+    const attempt = establishmentAttemptFor('u-1', draft);
+
+    // Dos montajes del asistente sin tocar nada: no hay ningún POST.
+    renderWizard();
+    cleanup();
+    renderWizard();
+    expect(
+      transport.requests.filter((request) => request.url === '/portal/establishments'),
+    ).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear sede' }));
+    expect(await screen.findByText('panel general')).toBeTruthy();
+
+    const posts = transport.requests.filter(
+      (request) => request.url === '/portal/establishments',
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0].headers.get('Idempotency-Key')).toBe(attempt.idempotencyKey);
   });
 });

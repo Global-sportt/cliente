@@ -131,29 +131,59 @@ const quote = {
   expiresAt: '2026-12-20T13:00:00.000Z',
 };
 
+/** Suscripción con un período por pagar: el plan efectivo sigue siendo Free. */
+const pendingSubscription: VenueSubscription = {
+  ...subscription,
+  status: 'pending_payment',
+  effectivePlanId: 'free',
+  effectivePlanName: 'Gratuito',
+  effectiveLimits: { spaces: 1, monthlyBookings: 50 },
+};
+
 function renderPage() {
-  render(
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const tree = () => (
     <MemoryRouter>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={client}>
         <PlansPage />
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  const view = render(tree());
+  return {
+    client,
+    rerender: () => view.rerender(tree()),
+    unmount: view.unmount,
+  };
 }
+
+/** Sede visible del panel: cambiarla exige re-renderizar la misma página. */
+function ownerPlanFor(establishmentId: string) {
+  return {
+    establishmentId,
+    plan: { id: 'basic', name: 'Básico' },
+    capabilities: [],
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  };
+}
+
+const timeoutError = () =>
+  new ApiError(0, {
+    status: 0,
+    code: 'TIMEOUT',
+    message: 'timeout del proveedor',
+  });
 
 describe('PlansPage', () => {
   beforeEach(() => {
     Object.values(api).forEach((mock) => mock.mockReset());
     Object.values(davipay).forEach((mock) => mock.mockReset());
     owner.useOwnerPlan.mockReset();
-    owner.useOwnerPlan.mockReturnValue({
-      establishmentId: 'est-1',
-      plan: { id: 'basic', name: 'Básico' },
-      capabilities: [],
-      isLoading: false,
-      error: null,
-      refetch: vi.fn(),
-    });
+    owner.useOwnerPlan.mockReturnValue(ownerPlanFor('est-1'));
     sessionClock.version = 0;
     api.fetchPlanCatalog.mockResolvedValue(catalog);
     api.fetchVenueSubscription.mockResolvedValue(subscription);
@@ -233,8 +263,10 @@ describe('PlansPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar y pagar' }));
 
     await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
+    await screen.findByRole('button', { name: 'Confirmar y pagar' });
     // No hubo checkout que cerrar: no se anuncia nada y la cotización sigue ahí.
     expect(screen.queryByText(/Cerraste el checkout de DaviPay/i)).toBeNull();
+    expect(screen.queryByText(/La API registró el alta/i)).toBeNull();
     expect(screen.getByRole('button', { name: 'Confirmar y pagar' })).toBeTruthy();
   });
 
@@ -264,6 +296,7 @@ describe('PlansPage', () => {
     );
     expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
     expect(screen.queryByText(/Cerraste el checkout de DaviPay/i)).toBeNull();
+    expect(screen.queryByText(/La API registró el alta/i)).toBeNull();
   });
 
   it('programa el descenso al final del ciclo pagado', async () => {
@@ -280,20 +313,25 @@ describe('PlansPage', () => {
     expect(await screen.findByText(/Descenso programado para el/)).toBeTruthy();
   });
 
-  it('ofrece pagar el período pendiente y no declara el pago por su cuenta', async () => {
-    api.fetchVenueSubscription.mockResolvedValue({
-      ...subscription,
-      status: 'pending_payment',
-      effectivePlanId: 'free',
-      effectivePlanName: 'Gratuito',
-      effectiveLimits: { spaces: 1, monthlyBookings: 50 },
-    });
+  it('muestra la referencia y el importe reales y solo abre el pago al confirmar', async () => {
+    api.fetchVenueSubscription.mockResolvedValue(pendingSubscription);
     api.startPendingPayment.mockResolvedValue(checkoutSession);
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
 
     await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
+    // Pedir la sesión no cobra: no se entrega nada al SDK sin confirmación.
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+    expect(await screen.findByText('ref-1')).toBeTruthy();
+    expect(screen.getByText('$ 62.500')).toBeTruthy();
+    // La API no publica el período: se dice «sin confirmar» y no se hereda el
+    // período de «Mi plan».
+    expect(screen.getByText(/período sin confirmar/)).toBeTruthy();
+    expect(screen.queryByText(/pago confirmado/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir checkout del período pendiente' }));
+
     await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
     expect(davipay.openDavipayCheckout.mock.calls[0][0]).toEqual(checkoutSession);
     // La identidad se invoca: vale con la sesión que abrió el pago y deja de
@@ -309,6 +347,140 @@ describe('PlansPage', () => {
     expect(screen.queryByText(/pago confirmado/i)).toBeNull();
     expect(screen.queryByText(/DaviPay recibió/i)).toBeNull();
     expect(await screen.findByText(/Cerraste el checkout de DaviPay/i)).toBeTruthy();
+  });
+
+  it('no abre el pago ni deja la referencia a la vista si la cuenta cambió', async () => {
+    api.fetchVenueSubscription.mockResolvedValue(pendingSubscription);
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    const open = await screen.findByRole('button', {
+      name: 'Abrir checkout del período pendiente',
+    });
+
+    // Otra cuenta inicia sesión antes del clic: esa sesión de pago ya no vale.
+    sessionClock.version += 1;
+    fireEvent.click(open);
+
+    await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Cerraste el checkout de DaviPay/i)).toBeNull();
+  });
+
+  it('no anuncia el pago si el checkout no llegó a abrirse', async () => {
+    api.fetchVenueSubscription.mockResolvedValue(pendingSubscription);
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
+    davipay.openDavipayCheckout.mockResolvedValue(false);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Abrir checkout del período pendiente' }),
+    );
+
+    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Cerraste el checkout de DaviPay/i)).toBeNull();
+    // La tarjeta se retira: no queda un pago a medio abrir a un clic de distancia.
+    await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
+  });
+
+  it('un pago sin respuesta no se repite y se retoma tras verificar el estado', async () => {
+    api.fetchVenueSubscription.mockResolvedValue(pendingSubscription);
+    api.startPendingPayment.mockRejectedValue(
+      new ApiError(0, {
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: 'timeout del proveedor',
+      }),
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+
+    expect(await screen.findByText(/No recibimos la respuesta del proveedor/)).toBeTruthy();
+    // El texto técnico no se imprime y el cobro queda bloqueado.
+    expect(screen.queryByText(/timeout del proveedor/)).toBeNull();
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+    expect(
+      (screen.getByRole('button', { name: 'Pagar período pendiente' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // Verificar el estado no envía nada: solo entonces se puede retomar.
+    fireEvent.click(screen.getByRole('button', { name: 'Verificar estado' }));
+
+    await waitFor(() =>
+      expect(screen.queryByText(/No recibimos la respuesta del proveedor/)).toBeNull(),
+    );
+    expect(api.startPendingPayment).toHaveBeenCalledTimes(1);
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+    expect(
+      (screen.getByRole('button', { name: 'Pagar período pendiente' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+
+  it('muestra el 409 del contrato sin reconciliar ni abrir el checkout', async () => {
+    api.fetchVenueSubscription.mockResolvedValue(pendingSubscription);
+    api.startPendingPayment.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'NOTHING_TO_PAY',
+        message: 'No hay un período pendiente de pago.',
+      }),
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+
+    expect(await screen.findByText(/No hay un período pendiente de pago/)).toBeTruthy();
+    expect(screen.queryByText(/No recibimos la respuesta del proveedor/)).toBeNull();
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+  });
+
+  it('retira el pago pendiente si el estado ya no lo admite', async () => {
+    api.fetchVenueSubscription.mockResolvedValueOnce(pendingSubscription).mockResolvedValue(subscription);
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    expect(await screen.findByText('ref-1')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Verificar estado' }));
+
+    // La suscripción volvió a estar activa: la tarjeta no deja una referencia
+    // vieja a un clic de distancia.
+    await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+  });
+
+  it('un alta sin respuesta refresca el estado y no repite la contratación', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...subscription,
+      status: 'none',
+      planId: 'free',
+      effectivePlanId: 'free',
+      effectivePlanName: 'Gratuito',
+    });
+    api.startSubscription.mockRejectedValue(
+      new ApiError(502, { status: 502, code: 'BAD_GATEWAY', message: 'Bad Gateway' }),
+    );
+    renderPage();
+
+    const card = await screen.findByRole('article', { name: 'Básico' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Contratar este plan' }));
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar al pago' }));
+
+    expect(await within(dialog).findByText(/No recibimos la respuesta del alta/)).toBeTruthy();
+    // El estado se vuelve a consultar y el alta no se reenvía.
+    await waitFor(() =>
+      expect(api.fetchVenueSubscription.mock.calls.length).toBeGreaterThan(1),
+    );
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
   });
 
   it('avisa que la sede mantiene límites Free mientras el pago no se confirme', async () => {
@@ -440,5 +612,178 @@ describe('PlansPage', () => {
     expect(
       (await screen.findAllByText('1 de diciembre de 2026 – 1 de enero de 2027')).length,
     ).toBeGreaterThan(0);
+  });
+
+  it('bloquea el pago durante la verificación y lo libera con la lectura buena', async () => {
+    api.startPendingPayment.mockRejectedValue(timeoutError());
+    api.fetchVenueSubscription.mockResolvedValue(pendingSubscription);
+    let release!: (value: VenueSubscription) => void;
+    const inFlight = new Promise<VenueSubscription>((resolve) => {
+      release = resolve;
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+
+    expect(await screen.findByText(/No recibimos la respuesta del proveedor/)).toBeTruthy();
+    // La reconciliación automática no retira la duda: el cobro sigue bloqueado.
+    await waitFor(() => expect(api.fetchVenueSubscription).toHaveBeenCalledTimes(2));
+    const pay = screen.getByRole('button', {
+      name: 'Pagar período pendiente',
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(pay.disabled).toBe(true));
+    // Insistir no reenvía el POST.
+    fireEvent.click(pay);
+    expect(api.startPendingPayment).toHaveBeenCalledTimes(1);
+
+    // La lectura que pide la persona se queda en vuelo: sigue bloqueado.
+    api.fetchVenueSubscription.mockReturnValue(inFlight);
+    const verify = screen.getByRole('button', {
+      name: 'Verificar estado',
+    }) as HTMLButtonElement;
+    fireEvent.click(verify);
+    await waitFor(() => expect(verify.disabled).toBe(true));
+    expect(pay.disabled).toBe(true);
+
+    release(pendingSubscription);
+
+    await waitFor(() => expect(pay.disabled).toBe(false));
+    expect(screen.queryByText(/No recibimos la respuesta del proveedor/)).toBeNull();
+    expect(api.startPendingPayment).toHaveBeenCalledTimes(1);
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+  });
+
+  it('si la verificación falla el pago sigue bloqueado y no se repite el POST', async () => {
+    api.fetchVenueSubscription
+      .mockResolvedValueOnce(pendingSubscription)
+      .mockRejectedValue(
+        new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
+      );
+    api.startPendingPayment.mockRejectedValue(timeoutError());
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    expect(await screen.findByText(/No recibimos la respuesta del proveedor/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Verificar estado' }));
+
+    // Sin lectura nueva el estado queda sin verificar: no se ofrece el cobro.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Pagar período pendiente' })).toBeNull(),
+    );
+    expect(screen.getByText(/No recibimos la respuesta del proveedor/)).toBeTruthy();
+    expect(api.startPendingPayment).toHaveBeenCalledTimes(1);
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+  });
+
+  it('deja la tarjeta del pago deshabilitada si la verificación falla', async () => {
+    api.fetchVenueSubscription.mockResolvedValue(pendingSubscription);
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    const open = (await screen.findByRole('button', {
+      name: 'Abrir checkout del período pendiente',
+    })) as HTMLButtonElement;
+    expect(open.disabled).toBe(false);
+
+    // La verificación posterior falla: la caché aún dice «pago pendiente», pero
+    // sin estado verificado la sesión no se entrega al SDK.
+    api.fetchVenueSubscription.mockRejectedValue(
+      new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Verificar estado' }));
+
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', {
+          name: 'Abrir checkout del período pendiente',
+        }) as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+    expect(screen.getByText(/no está verificado/)).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Abrir checkout del período pendiente' }),
+    );
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+  });
+
+  it('descarta la respuesta del pago si la sede cambió mientras viajaba', async () => {
+    api.fetchVenueSubscription.mockImplementation((id: string) =>
+      Promise.resolve({ ...pendingSubscription, establishmentId: id }),
+    );
+    let settle!: (value: typeof checkoutSession) => void;
+    api.startPendingPayment.mockReturnValue(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const { rerender } = renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
+
+    // El dueño cambia de sede antes de que llegue la sesión de pago.
+    owner.useOwnerPlan.mockReturnValue(ownerPlanFor('est-2'));
+    rerender();
+
+    settle(checkoutSession);
+
+    await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+  });
+
+  it('no deja a la vista el pago pendiente de otra sede al cambiar de sede', async () => {
+    api.fetchVenueSubscription.mockImplementation((id: string) =>
+      Promise.resolve({ ...pendingSubscription, establishmentId: id }),
+    );
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
+    const { rerender } = renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    expect(await screen.findByText('ref-1')).toBeTruthy();
+
+    owner.useOwnerPlan.mockReturnValue(ownerPlanFor('est-2'));
+    rerender();
+
+    await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
+    owner.useOwnerPlan.mockReturnValue(ownerPlanFor('est-1'));
+    rerender();
+    await screen.findByRole('button', { name: 'Pagar período pendiente' });
+    expect(screen.queryByText('ref-1')).toBeNull();
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+  });
+
+  it('la identidad del SDK incluye la sede: dejar de valer si cambia mientras carga', async () => {
+    api.fetchVenueSubscription.mockImplementation((id: string) =>
+      Promise.resolve({ ...pendingSubscription, establishmentId: id }),
+    );
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
+    let settleOpen!: () => void;
+    davipay.openDavipayCheckout.mockReturnValue(
+      new Promise<void>((resolve) => {
+        settleOpen = resolve;
+      }),
+    );
+    const { rerender } = renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Abrir checkout del período pendiente' }),
+    );
+    await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
+
+    const options = davipay.openDavipayCheckout.mock.calls[0][2] as {
+      identity?: () => unknown;
+    };
+    expect(options.identity?.()).toBe(true);
+
+    // La sede cambió con el script del proveedor cargando: no puede abrirse.
+    owner.useOwnerPlan.mockReturnValue(ownerPlanFor('est-2'));
+    rerender();
+    expect(options.identity?.()).toBe(false);
+
+    settleOpen();
+    await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
   });
 });

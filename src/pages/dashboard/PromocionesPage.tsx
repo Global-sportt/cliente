@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { useDraftState } from '../../dashboard/useDraftState';
 import { shouldRetry } from '../../api/client';
 import {
   createPromotion,
@@ -117,7 +118,7 @@ export function PromocionesPage() {
   const codes = codesQuery.data ?? [];
   const spaces: SpaceSummary[] = spacesQuery.data ?? [];
 
-  const [draft, setDraft] = useState<PromotionDraft>(() => emptyDraft(today));
+  const [draft, setDraft, revision] = useDraftState<PromotionDraft>(() => emptyDraft(today));
   const [errors, setErrors] = useState<PromotionFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -197,7 +198,6 @@ export function PromocionesPage() {
   /** La sede y el modo de la edición se fijan al enviar, no al responder. */
   type SaveContext = {
     venueId: string | null;
-    editing?: boolean;
   };
 
   const save = useMutation({
@@ -231,8 +231,9 @@ export function PromocionesPage() {
       }
       return createPromotion(establishmentId, promotionCreateInput(draft, timeZone));
     },
-    onMutate: (): SaveContext => ({
+    onMutate: () => ({
       venueId: establishmentId,
+      revision: revision.current,
       editing: Boolean(editingId),
     }),
     onSuccess: async (saved, _variables, context) => {
@@ -245,7 +246,7 @@ export function PromocionesPage() {
         } para la sede.`,
       });
       // Lo que el dueño escribió en otra sede mientras tanto es suyo.
-      if (venueId !== venueRef.current) return;
+      if (venueId !== venueRef.current || context?.revision !== revision.current) return;
       setEditingId(null);
       setDraft(emptyDraft(today));
       setErrors({});
@@ -259,8 +260,15 @@ export function PromocionesPage() {
       ) {
         return;
       }
-      if ((context?.venueId ?? null) !== venueRef.current) return;
+      if (context?.venueId !== venueRef.current) return;
       const mapped = promotionFormErrors(error);
+      if (context?.revision !== revision.current) {
+        toast.error({
+          title: 'No se guardó la promoción enviada',
+          message: mapped.formError ?? 'Revisa los datos antes de volver a enviar.',
+        });
+        return;
+      }
       setErrors(mapped.fields);
       // El formulario conserva lo escrito para que el dueño corrija o reintente.
       setFormError(mapped.formError);

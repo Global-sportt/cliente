@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   ApiError,
   currentSessionVersion,
@@ -11,6 +11,7 @@ import {
 } from '../api/client';
 import {
   establishmentKeys,
+  fetchMyEstablishments,
   type MyEstablishment,
 } from '../api/establishments';
 import {
@@ -35,12 +36,25 @@ import { selectEstablishment } from '../dashboard/activeVenue';
 import {
   establishmentAttemptFor,
   clearEstablishmentAttempt,
+  clearEstablishmentAttemptIfCurrent,
+  readEstablishmentAttempt,
+  type PendingEstablishmentAttempt,
 } from '../lib/onboardingAttempt';
+import {
+  clearEstablishmentConfirmationIfKey,
+  readEstablishmentConfirmation,
+  saveEstablishmentConfirmation,
+  type EstablishmentConfirmation,
+} from '../lib/establishmentConfirmation';
 import {
   adoptEstablishmentDraft,
   clearEstablishmentDraftIfCurrent,
+  consumeAlternativeDraft,
+  discardAlternativeDraft,
+  readAlternativeDraft,
   readEstablishmentDraft,
   saveEstablishmentDraft,
+  stashAlternativeDraft,
 } from '../lib/onboardingDraft';
 import {
   ownerAccountSchema,
@@ -80,6 +94,51 @@ function slugConflictMessage(failure: unknown): string {
     : 'Ese identificador ya está en uso. Elige otro.';
 }
 
+const VENUE_FIELDS = [
+  'name',
+  'slug',
+  'timezone',
+  'currency',
+  'transferKey',
+] as const;
+
+type VenueField = (typeof VENUE_FIELDS)[number];
+
+function isVenueField(value: unknown): value is VenueField {
+  return (
+    typeof value === 'string' &&
+    (VENUE_FIELDS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Lectura fresca de las membresías/sedes de la cuenta y comprobación de que la
+ * sede recién creada ya está en la lista.
+ *
+ * La caché no sirve para adoptar un alta: se cancela cualquier lectura en vuelo
+ * y se pide al servidor con `staleTime: 0`, actualizando la misma clave que usa
+ * el panel. Si la petición falla, el error se propaga; si la lista todavía no
+ * incluye la sede, la lectura está obsoleta y también se propaga. Quien llama
+ * conserva el acuse del 201 y ofrece reintentar, nunca un segundo POST.
+ */
+export async function ensureEstablishmentListed(
+  queryClient: QueryClient,
+  establishmentId: string,
+): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: establishmentKeys.mine });
+  const memberships = await queryClient.fetchQuery({
+    queryKey: establishmentKeys.mine,
+    queryFn: fetchMyEstablishments,
+    staleTime: 0,
+    // El reintento es explícito de la persona (botón), no un bucle silencioso
+    // que retrase el aviso.
+    retry: false,
+  });
+  if (!memberships.some((membership) => membership.id === establishmentId)) {
+    throw new Error('La sede todavía no aparece en tus sedes.');
+  }
+}
+
 /**
  * Alta de sede del portal.
  *
@@ -110,7 +169,27 @@ function VenueForSession({ user }: { user: PublicUser }) {
   const queryClient = useQueryClient();
   const { memberships, isLoading, error, refetch } = useMemberships();
   const [initialDraft] = useState(() => adoptEstablishmentDraft(user.id));
+  /**
+   * Respaldo del traspaso anónimo que llegó cuando la cuenta ya tenía un
+   * borrador propio: no se descarta en silencio, el asistente lo ofrece.
+   */
+  const [alternative, setAlternative] =
+    useState<OwnerEstablishmentValues | null>(() =>
+      readAlternativeDraft(user.id),
+    );
   const [problem, setProblem] = useState<unknown>(null);
+  /** Acuse de un 201 que no se pudo adoptar en su momento (salida o fallo). */
+  const [confirmation, setConfirmation] =
+    useState<EstablishmentConfirmation | null>(() =>
+      readEstablishmentConfirmation(user.id),
+    );
+  /** Intento de la cuenta sin respuesta confirmada (timeout, red, salida). */
+  const [pendingAttempt, setPendingAttempt] =
+    useState<PendingEstablishmentAttempt | null>(() =>
+      readEstablishmentAttempt(user.id),
+    );
+  const [notice, setNotice] = useState<string | null>(null);
+  const [adopting, setAdopting] = useState(false);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -124,8 +203,10 @@ function VenueForSession({ user }: { user: PublicUser }) {
     register,
     handleSubmit,
     watch,
+    getValues,
     setValue,
     setError,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<OwnerEstablishmentValues>({
     resolver: zodResolver(ownerEstablishmentSchema),
@@ -143,22 +224,74 @@ function VenueForSession({ user }: { user: PublicUser }) {
 
   const onSubmit = handleSubmit(async (values) => {
     setProblem(null);
+    setNotice(null);
     // El intento guarda cuerpo y clave exactos de esta cuenta: si la respuesta
     // se pierde, reintentar recupera el alta original en vez de duplicarla.
     const attempt = establishmentAttemptFor(user.id, values);
+    const sessionAtSubmit = currentSessionVersion();
     saveEstablishmentDraft(attempt.input, user.id);
+    setPendingAttempt(attempt);
     try {
       const created = await createPortalEstablishment(
         attempt.input,
         attempt.idempotencyKey,
       );
-      clearEstablishmentAttempt(user.id);
-      // Solo se borra el borrador que se envió: una respuesta anterior no puede
-      // borrar un borrador nuevo.
+      // El acuse se guarda antes de tocar el intento o el borrador: la sede ya
+      // existe y, si la pestaña se fue o la adopción falla, la misma cuenta lo
+      // recupera al volver sin un segundo POST.
+      const saved: EstablishmentConfirmation = {
+        userId: user.id,
+        establishmentId: created.id,
+        idempotencyKey: attempt.idempotencyKey,
+        name: attempt.input.name,
+        startedAt: attempt.startedAt,
+      };
+      // Un 201 de un intento que ya fue reemplazado no registra acuse: la
+      // cuenta está trabajando sobre un alta nueva. Y el acuse de un intento
+      // anterior nunca pisa el de un alta posterior de la misma cuenta, aunque
+      // su respuesta llegue más tarde o después de una recarga.
+      const vigente = readEstablishmentAttempt(user.id);
+      const previous = readEstablishmentConfirmation(user.id);
+      const replacesNewer = Boolean(
+        previous &&
+          previous.idempotencyKey !== attempt.idempotencyKey &&
+          previous.startedAt > attempt.startedAt,
+      );
+      if (
+        !replacesNewer &&
+        (!vigente || vigente.idempotencyKey === attempt.idempotencyKey)
+      ) {
+        saveEstablishmentConfirmation(saved);
+      }
+      // Solo se consume el intento y el borrador que produjeron este 201.
+      clearEstablishmentAttemptIfCurrent(user.id, attempt.idempotencyKey);
       clearEstablishmentDraftIfCurrent(attempt.input, user.id);
+
       if (!alive.current) return;
-      await queryClient.invalidateQueries({ queryKey: establishmentKeys.mine });
+      setPendingAttempt(readEstablishmentAttempt(user.id));
+      if (currentSessionVersion() !== sessionAtSubmit) return;
+      try {
+        // Lectura fresca de verdad: la sede ya existe y la lista del panel
+        // tiene que mostrarla antes de adoptarla.
+        await ensureEstablishmentListed(queryClient, created.id);
+      } catch {
+        // La sede existe; solo falló (o está obsoleta) la lectura del panel.
+        // El acuse queda para que «Continuar al panel» lo reintente, sin un
+        // segundo POST.
+        if (!alive.current) return;
+        setConfirmation(readEstablishmentConfirmation(user.id));
+        setProblem(
+          new Error(
+            'La sede se creó, pero tu lista de sedes todavía no la muestra. Intenta continuar.',
+          ),
+        );
+        return;
+      }
+      // La sesión pudo cambiar durante la invalidación: no se adopta la sede
+      // ni se navega a nombre de otra cuenta.
+      if (!alive.current || currentSessionVersion() !== sessionAtSubmit) return;
       selectEstablishment(created.id);
+      clearEstablishmentConfirmationIfKey(user.id, attempt.idempotencyKey);
       // `navigate` puede devolver una promesa (router de datos): se espera para
       // no dejar la navegación sin manejar dentro del flujo de creación.
       await navigate('/panel', { replace: true });
@@ -172,6 +305,14 @@ function VenueForSession({ user }: { user: PublicUser }) {
         });
         return;
       }
+      if (failure instanceof ApiError && failure.status === 0) {
+        // Sin respuesta no sabemos si la API creó la sede: el intento exacto
+        // sigue guardado para recuperarlo o descartarlo a mano.
+        setPendingAttempt(readEstablishmentAttempt(user.id) ?? attempt);
+        setNotice(
+          'No sabemos si la sede se creó. Puedes recuperar el intento exacto (mismo cuerpo y clave) o descartarlo antes de editar.',
+        );
+      }
       setProblem(
         failure instanceof ApiError
           ? failure
@@ -179,6 +320,126 @@ function VenueForSession({ user }: { user: PublicUser }) {
       );
     }
   });
+
+  /** Recupera datos y clave exactos del intento incierto de la cuenta. */
+  const recoverAttempt = () => {
+    if (!pendingAttempt) return;
+    reset(pendingAttempt.input);
+    setSlugTouched(true);
+    setProblem(null);
+    setNotice(
+      'Recuperamos el intento original: al enviar se reutiliza su clave exacta.',
+    );
+  };
+
+  /** Descarta explícitamente el intento incierto; el próximo envío estrena clave. */
+  const discardAttempt = () => {
+    if (!pendingAttempt) return;
+    clearEstablishmentAttempt(user.id);
+    setPendingAttempt(null);
+    setNotice(
+      'Descartamos el intento anterior. El próximo envío registrará de nuevo el alta.',
+    );
+  };
+
+  /**
+   * Trae el respaldo alternativo al formulario intercambiándolo con la edición
+   * ACTUAL (no con el borrador guardado).
+   *
+   * La edición actual se valida ANTES de consumir el respaldo: si no es una
+   * sede válida, el respaldo sigue disponible, se muestran los errores de sus
+   * campos y no se toca nada. Cuando es válida, el respaldo pasa al formulario
+   * y lo que la persona estaba editando ocupa el lugar del respaldo, así que se
+   * puede volver a él.
+   */
+  const recoverAlternative = () => {
+    if (!readAlternativeDraft(user.id)) return;
+    const edited = ownerEstablishmentSchema.safeParse(getValues());
+    if (!edited.success) {
+      for (const issue of edited.error.issues) {
+        const field = issue.path[0];
+        if (isVenueField(field)) {
+          setError(field, { type: 'manual', message: issue.message });
+        }
+      }
+      setProblem(null);
+      setNotice(
+        'Revisa los datos de la sede: el respaldo sigue disponible cuando el formulario sea válido.',
+      );
+      return;
+    }
+
+    const recovered = consumeAlternativeDraft(user.id);
+    if (!recovered) return;
+    if (JSON.stringify(edited.data) !== JSON.stringify(recovered)) {
+      stashAlternativeDraft(user.id, edited.data);
+    }
+    saveEstablishmentDraft(recovered, user.id);
+    reset(recovered);
+    setSlugTouched(true);
+    setProblem(null);
+    setAlternative(readAlternativeDraft(user.id));
+    setNotice(
+      'Recuperamos el respaldo. El borrador que tenías queda en su lugar, por si lo prefieres.',
+    );
+  };
+
+  /**
+   * Descarta el respaldo alternativo; el borrador activo no se toca. Si el
+   * navegador no dejó borrarlo, se dice tal cual: no se anuncia un descarte que
+   * el almacén conserva (la marca en memoria evita que reaparezca aquí).
+   */
+  const discardAlternative = () => {
+    if (!readAlternativeDraft(user.id)) return;
+    const removed = discardAlternativeDraft(user.id);
+    setAlternative(readAlternativeDraft(user.id));
+    setNotice(
+      removed
+        ? 'Descartamos el respaldo. Tu borrador actual sigue guardado.'
+        : 'El navegador no dejó borrar el respaldo: lo ocultamos en esta pestaña para que no vuelva a ofrecerse aquí.',
+    );
+  };
+
+  /**
+   * Adopta el acuse de un 201 que quedó pendiente: refresca de verdad la lista
+   * de sedes, comprueba que incluye la sede creada y abre el panel. Ni adopta
+   * ni navega si la sesión cambió, y si la lectura falla o está obsoleta
+   * conserva el acuse para reintentar sin un segundo POST.
+   */
+  const continueToPanel = async () => {
+    if (!confirmation) return;
+    const version = currentSessionVersion();
+    setProblem(null);
+    setAdopting(true);
+    try {
+      await ensureEstablishmentListed(queryClient, confirmation.establishmentId);
+      if (!alive.current || currentSessionVersion() !== version) return;
+      selectEstablishment(confirmation.establishmentId);
+      clearEstablishmentConfirmationIfKey(
+        user.id,
+        confirmation.idempotencyKey,
+      );
+      setConfirmation(null);
+      await navigate('/panel', { replace: true });
+    } catch {
+      if (!alive.current) return;
+      setConfirmation(readEstablishmentConfirmation(user.id) ?? confirmation);
+      setProblem(
+        new Error(
+          'La sede ya está creada, pero tu lista de sedes todavía no la muestra. Intenta de nuevo.',
+        ),
+      );
+    } finally {
+      if (alive.current) setAdopting(false);
+    }
+  };
+
+  /** Descarta el acuse explícitamente para poder crear otra sede. */
+  const discardConfirmation = () => {
+    if (!confirmation) return;
+    clearEstablishmentConfirmationIfKey(user.id, confirmation.idempotencyKey);
+    setConfirmation(null);
+  };
 
   return (
     <RegisterUserLayout
@@ -195,40 +456,136 @@ function VenueForSession({ user }: { user: PublicUser }) {
 
       <Alert error={problem} />
 
-      <form className="register-user-form" onSubmit={onSubmit} noValidate>
-        <h2 className="onboarding-heading">Datos de la sede</h2>
-        <VenueFields
-          register={register}
-          errors={errors}
-          slugTouched={slugTouched}
-          onSlugInput={() => setSlugTouched(true)}
-          disabled={isSubmitting}
-        />
-
-        <div className="register-user-callout" role="note">
-          <InfoIcon />
-          <p>
-            Crearemos una cancha principal según el deporte por defecto. Podrás
-            añadir más espacios desde el panel.
-          </p>
-        </div>
-
-        <button
-          className="button button-primary register-user-submit"
-          type="submit"
-          disabled={isSubmitting}
+      {confirmation ? (
+        <section
+          className="register-user-form"
+          aria-labelledby="venue-created-title"
         >
-          {isSubmitting ? 'Creando sede…' : 'Crear sede'}
-        </button>
-
-        {!isSubmitting && (
-          <p className="register-user-footer">
-            <Link className="text-link" to="/panel">
-              Cancelar
-            </Link>
+          <h2 id="venue-created-title" className="onboarding-heading">
+            Sede creada
+          </h2>
+          <p>
+            La sede <strong>{confirmation.name}</strong> ya está creada con esta
+            cuenta. Puedes continuar al panel sin volver a enviar el alta.
           </p>
-        )}
-      </form>
+          <button
+            className="button button-primary register-user-submit"
+            type="button"
+            onClick={() => void continueToPanel()}
+            disabled={adopting}
+          >
+            {adopting ? 'Abriendo el panel…' : 'Continuar al panel'}
+          </button>
+          <button
+            className="button button-ghost register-user-submit"
+            type="button"
+            onClick={discardConfirmation}
+            disabled={adopting}
+          >
+            Descartar aviso
+          </button>
+        </section>
+      ) : (
+        <form className="register-user-form" onSubmit={onSubmit} noValidate>
+          <h2 className="onboarding-heading">Datos de la sede</h2>
+
+          {pendingAttempt && (
+            <div className="register-user-callout" role="note">
+              <InfoIcon />
+              <p>
+                Hay un intento de alta anterior sin respuesta confirmada. Puedes
+                recuperar sus datos y su clave exacta, o descartarlo. Si editas
+                y envías, se usará una clave nueva.
+              </p>
+              <div className="content-actions">
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={recoverAttempt}
+                  disabled={isSubmitting}
+                >
+                  Recuperar intento
+                </button>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={discardAttempt}
+                  disabled={isSubmitting}
+                >
+                  Descartar intento
+                </button>
+              </div>
+            </div>
+          )}
+
+          {alternative && (
+            <div className="register-user-callout" role="note">
+              <InfoIcon />
+              <p>
+                Tenemos otro borrador de sede para esta cuenta que no cupo como
+                borrador activo: <strong>{alternative.name}</strong>. Puedes
+                recuperarlo aquí o descartarlo; lo que ves ahora no se toca.
+              </p>
+              <div className="content-actions">
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={recoverAlternative}
+                  disabled={isSubmitting}
+                >
+                  Recuperar respaldo
+                </button>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={discardAlternative}
+                  disabled={isSubmitting}
+                >
+                  Descartar respaldo
+                </button>
+              </div>
+            </div>
+          )}
+
+          {notice ? (
+            <p className="onboarding-account-note" role="status">
+              {notice}
+            </p>
+          ) : null}
+
+          <VenueFields
+            register={register}
+            errors={errors}
+            slugTouched={slugTouched}
+            onSlugInput={() => setSlugTouched(true)}
+            disabled={isSubmitting}
+          />
+
+          <div className="register-user-callout" role="note">
+            <InfoIcon />
+            <p>
+              Crearemos una cancha principal según el deporte por defecto. Podrás
+              añadir más espacios desde el panel.
+            </p>
+          </div>
+
+          <button
+            className="button button-primary register-user-submit"
+            type="submit"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? 'Creando sede…' : 'Crear sede'}
+          </button>
+
+          {!isSubmitting && (
+            <p className="register-user-footer">
+              <Link className="text-link" to="/panel">
+                Cancelar
+              </Link>
+            </p>
+          )}
+        </form>
+      )}
     </RegisterUserLayout>
   );
 }
