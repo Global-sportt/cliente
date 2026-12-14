@@ -146,6 +146,12 @@ export interface SubscriptionCheckout {
   reference: string;
   amountMinor: string;
   currency: string;
+  /**
+   * Período que paga esta sesión, si la API lo publica. La API actual no lo
+   * envía: la vista lo muestra como «período sin confirmar» en vez de reutilizar
+   * las fechas de una consulta anterior, que pueden ser de otro período.
+   */
+  period?: { startsAt: string; endsAt: string } | null;
   checkout: {
     sessionId: string;
     checkoutScriptUrl: string;
@@ -604,6 +610,11 @@ function normalizeCheckout(data: unknown): SubscriptionCheckout {
   const checkoutScriptUrl = safeCheckoutUrl(data.checkout.checkoutScriptUrl);
   const reference = readString(data.reference);
   const amountMinor = readMinor(data.amountMinor);
+  // El período es opcional en el contrato: solo se expone cuando la API lo
+  // publica completo, para no atribuir datos de otra lectura a esta sesión.
+  const rawPeriod = isRecord(data.period) ? data.period : null;
+  const periodStartsAt = rawPeriod ? readString(rawPeriod.startsAt) : null;
+  const periodEndsAt = rawPeriod ? readString(rawPeriod.endsAt) : null;
 
   if (!sessionId || !checkoutScriptUrl) {
     throw contractError(
@@ -624,6 +635,10 @@ function normalizeCheckout(data: unknown): SubscriptionCheckout {
     reference,
     amountMinor,
     currency: readString(data.currency) ?? 'COP',
+    period:
+      periodStartsAt && periodEndsAt
+        ? { startsAt: periodStartsAt, endsAt: periodEndsAt }
+        : null,
     checkout: {
       sessionId,
       checkoutScriptUrl,

@@ -16,9 +16,11 @@ import {
 } from '../../lib/davipayCheckout';
 import { useModalFocus } from '../dashboard/useModalFocus';
 import {
+  chargeOutcomeUncertain,
   checkoutFingerprint,
   classifyPendingPayment,
   periodKeyLabel,
+  sessionPeriodKey,
   type CheckoutFingerprint,
   type PendingPaymentCheck,
 } from '../../lib/subscriptionCheckout';
@@ -63,7 +65,6 @@ export function SubscriptionCheckoutDialog({
   establishmentId,
   plan,
   defaultPeriodicity,
-  paymentPeriod,
   paymentBlocked = false,
   onClose,
   onVerifying,
@@ -73,8 +74,6 @@ export function SubscriptionCheckoutDialog({
   establishmentId: string;
   plan: PlanOffer;
   defaultPeriodicity?: Periodicity;
-  /** Período que se paga, cuando la API lo publica; sirve para cotejar. */
-  paymentPeriod?: string | null;
   /** Con el estado de la suscripción sin verificar no se permite pagar. */
   paymentBlocked?: boolean;
   onClose: () => void;
@@ -105,6 +104,12 @@ export function SubscriptionCheckoutDialog({
   } | null>(null);
   const [opening, setOpening] = useState(false);
   const [providerError, setProviderError] = useState<string | null>(null);
+  /**
+   * El alta no devolvió respuesta (red, timeout, 5xx): la API pudo crearla. No
+   * se repite el POST a ciegas; se reconcilia y el pago se retoma por la sesión
+   * del período pendiente.
+   */
+  const [reconciling, setReconciling] = useState(false);
   /**
    * Cerrar el diálogo mientras la API o el SDK siguen en curso no debe abrir
    * un checkout que la persona ya descartó.
@@ -163,11 +168,20 @@ export function SubscriptionCheckoutDialog({
       // Guarda la sesión antes de abrir el SDK: si la apertura falla, el alta
       // ya existe y reintentar no debe volver a crearla.
       setCheckout(session);
-      setShownFingerprint(checkoutFingerprint(session, paymentPeriod));
+      setShownFingerprint(checkoutFingerprint(session));
       setChangedPayment(null);
+      setReconciling(false);
       void openSession(session);
     },
-    onError: () => setChangedPayment(null),
+    onError: (error) => {
+      setChangedPayment(null);
+      // Un 4xx es la negativa legítima del contrato: se muestra y no se
+      // reconcilia. Sin respuesta (red, timeout, 5xx) el alta pudo registrarse:
+      // se refresca el estado y no se ofrece repetir el POST a ciegas.
+      if (!chargeOutcomeUncertain(error)) return;
+      setReconciling(true);
+      onVerify?.();
+    },
   });
 
   const reopen = useMutation({
@@ -175,11 +189,12 @@ export function SubscriptionCheckoutDialog({
     onSuccess: (session) => {
       const verdict = classifyPendingPayment(
         shownFingerprint,
-        checkoutFingerprint(session, paymentPeriod),
+        checkoutFingerprint(session),
       );
       if (verdict === 'same') {
         setCheckout(session);
-        setShownFingerprint(checkoutFingerprint(session, paymentPeriod));
+        setShownFingerprint(checkoutFingerprint(session));
+        setReconciling(false);
         void openSession(session);
         return;
       }
@@ -194,16 +209,25 @@ export function SubscriptionCheckoutDialog({
     if (!changedPayment) return;
     const { session } = changedPayment;
     setCheckout(session);
-    setShownFingerprint(checkoutFingerprint(session, paymentPeriod));
+    setShownFingerprint(checkoutFingerprint(session));
     setChangedPayment(null);
     void openSession(session);
+  };
+
+  /**
+   * Cerrar con una sesión creada —o con un alta incierta— no puede dejar «Mi
+   * plan» con el estado anterior: se refresca la suscripción antes de cerrar.
+   */
+  const closeDialog = () => {
+    if (checkout || reconciling) onVerify?.();
+    onClose();
   };
 
   const unsupported = periodicities.length === 0;
   const busy = start.isPending || reopen.isPending || opening;
 
   return (
-    <div className="dash-modal" role="presentation" onClick={onClose}>
+    <div className="dash-modal" role="presentation" onClick={closeDialog}>
       <div
         ref={dialogRef}
         className="dash-modal-card plan-checkout"
@@ -224,7 +248,7 @@ export function SubscriptionCheckoutDialog({
                   : planPriceLabel(plan, periodicity)}
               </p>
             </div>
-            <button type="button" aria-label="Cerrar" onClick={onClose}>
+            <button type="button" aria-label="Cerrar" onClick={closeDialog}>
               ×
             </button>
           </header>
@@ -266,8 +290,8 @@ export function SubscriptionCheckoutDialog({
                     Referencia nueva{' '}
                     <strong>{changedPayment.session.reference}</strong>, importe{' '}
                     <strong>{formatPlanAmount(changedPayment.session.amountMinor)}</strong>{' '}
-                    ({periodKeyLabel(paymentPeriod)}). No abrimos el checkout
-                    hasta que lo confirmes.
+                    ({periodKeyLabel(sessionPeriodKey(changedPayment.session))}). No abrimos
+                    el checkout hasta que lo confirmes.
                   </p>
                   <div className="plan-checkout-actions">
                     <button
@@ -282,7 +306,7 @@ export function SubscriptionCheckoutDialog({
                       type="button"
                       className="dash-payment-secondary"
                       disabled={busy}
-                      onClick={onClose}
+                      onClick={closeDialog}
                     >
                       Cancelar
                     </button>
@@ -378,10 +402,20 @@ export function SubscriptionCheckoutDialog({
                 ))}
               </fieldset>
 
-              {start.isError && (
+              {start.isError && !reconciling && (
                 <p className="dash-form-error" role="alert">
                   {apiMessage(start.error)}
                 </p>
+              )}
+              {reconciling && (
+                <div className="plan-checkout-note" role="alert">
+                  <p>
+                    No recibimos la respuesta del alta: la API pudo registrarla,
+                    así que no repetimos la contratación. Refrescamos el estado de
+                    tu suscripción; si hay un período pendiente, retómalo para
+                    pagarlo con su referencia e importe reales.
+                  </p>
+                </div>
               )}
               {providerError && (
                 <p className="dash-form-error" role="alert">
@@ -390,23 +424,40 @@ export function SubscriptionCheckoutDialog({
               )}
 
               <div className="plan-checkout-actions">
-                <button
-                  type="button"
-                  className="dash-lime"
-                  disabled={start.isPending || opening || paymentBlocked}
-                  onClick={() => start.mutate()}
-                >
-                  {start.isPending || opening ? 'Abriendo checkout…' : 'Continuar al pago'}
-                </button>
+                {reconciling ? (
+                  <button
+                    type="button"
+                    className="dash-lime"
+                    disabled={busy || paymentBlocked}
+                    onClick={() => reopen.mutate()}
+                  >
+                    {reopen.isPending ? 'Buscando el pago…' : 'Retomar pago pendiente'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="dash-lime"
+                    disabled={start.isPending || opening || paymentBlocked}
+                    onClick={() => start.mutate()}
+                  >
+                    {start.isPending || opening ? 'Abriendo checkout…' : 'Continuar al pago'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="dash-payment-secondary"
-                  disabled={start.isPending}
-                  onClick={onClose}
+                  disabled={start.isPending || reopen.isPending}
+                  onClick={closeDialog}
                 >
-                  Cancelar
+                  {reconciling ? 'Verificar estado y cerrar' : 'Cancelar'}
                 </button>
               </div>
+
+              {reconciling && reopen.isError && (
+                <p className="dash-form-error" role="alert">
+                  {apiMessage(reopen.error)}
+                </p>
+              )}
             </>
           )}
         </div>

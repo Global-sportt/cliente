@@ -1,4 +1,5 @@
-import type { SubscriptionCheckout, VenueSubscription } from '../api/subscriptions';
+import { ApiError } from '../api/client';
+import type { SubscriptionCheckout } from '../api/subscriptions';
 
 /**
  * Cotejo de una reapertura de pago.
@@ -13,7 +14,7 @@ export interface CheckoutFingerprint {
   reference: string | null;
   amountMinor: string | null;
   currency: string | null;
-  /** Período que se paga (`startsAt/endsAt`), cuando la API lo publica. */
+  /** Período que paga la propia sesión, cuando la API lo publica. */
   period: string | null;
 }
 
@@ -23,15 +24,32 @@ function readText(value: string | null | undefined): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null;
 }
 
+/**
+ * Período que paga **la sesión**, no la consulta anterior de «Mi plan».
+ *
+ * La API actual no lo devuelve; entonces es `null` y la vista dice «período sin
+ * confirmar» en lugar de fechas de otra lectura, que pueden ser del período
+ * anterior al que la API acaba de devolver.
+ */
+export function sessionPeriodKey(
+  session: Pick<SubscriptionCheckout, 'period'> | null | undefined,
+): string | null {
+  const startsAt = readText(session?.period?.startsAt);
+  const endsAt = readText(session?.period?.endsAt);
+  return startsAt && endsAt ? `${startsAt}/${endsAt}` : null;
+}
+
 export function checkoutFingerprint(
-  session: Pick<SubscriptionCheckout, 'reference' | 'amountMinor' | 'currency'> | null | undefined,
-  period: string | null | undefined,
+  session: Pick<
+    SubscriptionCheckout,
+    'reference' | 'amountMinor' | 'currency' | 'period'
+  > | null | undefined,
 ): CheckoutFingerprint {
   return {
     reference: readText(session?.reference),
     amountMinor: session?.amountMinor ?? null,
     currency: readText(session?.currency),
-    period: readText(period),
+    period: sessionPeriodKey(session),
   };
 }
 
@@ -62,14 +80,16 @@ export function classifyPendingPayment(
 }
 
 /**
- * Clave del período pendiente según la API (`startsAt/endsAt`). Sin período
- * pendiente publicado devuelve `null`: la vista lo trata como desconocido.
+ * Una solicitud de pago sin respuesta llegó a la API y pudo registrarse igual:
+ * red, timeout, 5xx o una respuesta ilegible. Reintentar el mismo POST a ciegas
+ * puede duplicar el cobro o chocar con el 409 documentado. Un 4xx es una
+ * respuesta legítima del contrato (sede sin período pendiente, suscripción
+ * existente), así que no es incierto: se muestra su mensaje y no se reconcilia.
  */
-export function pendingPeriodKey(
-  subscription: Pick<VenueSubscription, 'periods'> | null | undefined,
-): string | null {
-  const pending = subscription?.periods.find((period) => period.status === 'pending');
-  return pending ? `${pending.startsAt}/${pending.endsAt}` : null;
+export function chargeOutcomeUncertain(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  if (error.status === 0) return true;
+  return error.status >= 500;
 }
 
 /** Etiqueta legible del período que se va a pagar; nunca lo inventa. */
