@@ -154,6 +154,25 @@ afterEach(() => {
 });
 
 describe('PromocionesPage · respuesta diferida al cambiar de sede', () => {
+  it('mantiene la edición abierta mientras se confirma otra promoción de la misma sede', async () => {
+    inFlight.post = defer();
+    renderPage(<PromocionesPage />);
+    const edit = await screen.findByRole('button', { name: 'Editar Promo Norte' });
+    fireEvent.change(screen.getByLabelText(/^Nombre/), { target: { value: 'Promo nueva' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar promoción' }));
+    await waitFor(() => expect(posted()).toBe(true));
+    fireEvent.click(edit);
+    await screen.findByDisplayValue('Promo Norte');
+    await act(async () => {
+      inFlight.post?.release({
+        status: 201,
+        data: { ...promotionNorte, id: 'otra', name: 'Promo nueva' },
+      });
+    });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect((screen.getByLabelText(/^Nombre/) as HTMLInputElement).value).toBe('Promo Norte');
+  });
+
   it('no borra el borrador nuevo y sigue invalidando la sede de origen', async () => {
     inFlight.post = defer();
     const client = renderPage(<PromocionesPage />);
@@ -189,6 +208,33 @@ describe('PromocionesPage · respuesta diferida al cambiar de sede', () => {
 });
 
 describe('CodigosPage · respuesta diferida al cambiar de sede', () => {
+  it('conserva el borrador creado al volver a la primera sede', async () => {
+    inFlight.post = defer();
+    renderPage(<CodigosPage />);
+    const field = () => screen.getByLabelText(/^Código promocional/) as HTMLInputElement;
+    await screen.findByLabelText(/^Código promocional/);
+    fireEvent.change(field(), { target: { value: 'VERANO10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear código promocional' }));
+    await waitFor(() => expect(posted()).toBe(true));
+    act(() => selectEstablishment('est-2'));
+    await waitFor(() => expect(field().value).toBe(''));
+    fireEvent.change(field(), { target: { value: 'SUR20' } });
+    act(() => selectEstablishment('est-1'));
+    await waitFor(() => expect(field().value).toBe(''));
+    fireEvent.change(field(), { target: { value: 'NORTE30' } });
+    await act(async () => {
+      inFlight.post?.release({
+        status: 201,
+        data: {
+          id: 'code-1', code: 'VERANO10', percentage: 10, active: true,
+          validFrom: '2026-12-13T05:00:00.000Z', validUntil: '2027-01-12T04:59:59.999Z',
+        },
+      });
+    });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(field().value).toBe('NORTE30');
+  });
+
   it('no borra el borrador nuevo al crear el código de la sede anterior', async () => {
     inFlight.post = defer();
     const client = renderPage(<CodigosPage />);
@@ -260,6 +306,34 @@ describe('CodigosPage · respuesta diferida al cambiar de sede', () => {
 });
 
 describe('NoticiasPage · respuesta diferida al cambiar de sede', () => {
+  it('invalida también el resumen del panel y conserva lo escrito durante el envío', async () => {
+    inFlight.post = defer();
+    const client = renderPage(<NoticiasPage />);
+    const title = await screen.findByLabelText(/^Título/) as HTMLInputElement;
+    const summary = newsKeys.venue('est-1', { limit: 3 });
+    const other = newsKeys.venue('est-2', { limit: 3 });
+    client.setQueryData(summary, []);
+    client.setQueryData(other, []);
+    fireEvent.change(title, { target: { value: 'Cancha nueva' } });
+    fireEvent.change(screen.getByLabelText(/^Contenido/), { target: { value: 'Ya está lista.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar noticia' }));
+    await waitFor(() => expect(posted()).toBe(true));
+    fireEvent.change(title, { target: { value: 'Próxima jornada' } });
+    await act(async () => {
+      inFlight.post?.release({
+        status: 201,
+        data: {
+          id: 'news-1', establishmentId: 'est-1', title: 'Cancha nueva',
+          body: 'Ya está lista.', publishedAt: '2026-12-13T10:00:00.000Z', endsAt: null,
+        },
+      });
+    });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(client.getQueryState(summary)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+    expect((screen.getByLabelText(/^Título/) as HTMLInputElement).value).toBe('Próxima jornada');
+  });
+
   it('no borra el borrador nuevo e invalida el listado de la sede de origen', async () => {
     inFlight.post = defer();
     const client = renderPage(<NoticiasPage />);

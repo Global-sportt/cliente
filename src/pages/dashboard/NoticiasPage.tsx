@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
+import { useDraftState } from '../../dashboard/useDraftState';
 import { shouldRetry } from '../../api/client';
 import {
   fetchGeneralNews,
@@ -95,7 +96,7 @@ export function NoticiasPage() {
   const canPublish = canPublishVenue || canPublishGeneral;
   const checkingPermissions = capabilities.isLoading || permissions.isLoading;
 
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [draft, setDraft, revision] = useDraftState<Draft>(emptyDraft);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -137,7 +138,8 @@ export function NoticiasPage() {
             body: input.body,
             ...(input.endsAt ? { endsAt: input.endsAt } : {}),
           }),
-    onMutate: (): { venueId: string | null } => ({
+    onMutate: () => ({
+      revision: revision.current,
       venueId: data.establishmentId ?? null,
     }),
     onSuccess: (_created, input, context) => {
@@ -152,15 +154,15 @@ export function NoticiasPage() {
       // no esté activa) y en el feed público.
       const origin = context?.venueId ?? null;
       if (input.scope === 'general') {
-        void queryClient.invalidateQueries({ queryKey: newsKeys.general(LIST_QUERY) });
+        void queryClient.invalidateQueries({ queryKey: newsKeys.generalLists() });
       } else if (origin) {
         void queryClient.invalidateQueries({
-          queryKey: newsKeys.venue(origin, LIST_QUERY),
+          queryKey: newsKeys.venueLists(origin),
         });
       }
       void queryClient.invalidateQueries({ queryKey: ['news', 'public'] });
       // Si el dueño ya escribe en otra sede, ese borrador no se toca.
-      if (venueRef.current !== origin) return;
+      if (venueRef.current !== origin || context?.revision !== revision.current) return;
       setDraft(emptyDraft());
       setErrors({});
     },

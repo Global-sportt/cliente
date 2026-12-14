@@ -101,7 +101,8 @@ convocatoria por reserva (409), cupos 1–50, unión idempotente en la negación
 - Promociones y códigos también van por HTTP (`src/api/discounts.ts`, contra
   `GET/POST /establishments/:id/promotions` y `.../discount-codes`). El
   `src/mocks/ownerContentStore.ts` que las guardaba en `localStorage` quedó sin
-  consumidores: nada del contenido del panel se persiste en el navegador.
+  consumidores en estas pantallas. El calendario del panel aún guarda eventos
+  en `localStorage` mediante `ownerEventsStore.ts`.
 - El panel lista las noticias de la sede (`GET /establishments/:id/news`) y, si
   el permiso es de plataforma, las generales (`GET /news`). No ofrece editar,
   desactivar ni borrar porque el API no tiene esos endpoints.
@@ -145,4 +146,4 @@ inventar destinatarios.
    la fecha de publicación, no el horario de la reserva.
 2. El panel no puede editar, desactivar ni borrar noticias (no hay endpoints).
 3. SEO en cliente: falta prerender/SSR en el despliegue.
-4. Promociones y códigos siguen en el store local de demostración.
+4. Los eventos del calendario del panel siguen en el almacenamiento local del navegador.

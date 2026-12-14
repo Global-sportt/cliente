@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
+import { useDraftState } from '../../dashboard/useDraftState';
 import { shouldRetry } from '../../api/client';
 import {
   createDiscountCode,
@@ -96,7 +97,7 @@ export function CodigosPage() {
   const codes = codesQuery.data ?? [];
   const promotions = promotionsQuery.data ?? [];
 
-  const [draft, setDraft] = useState<DiscountCodeDraft>(() =>
+  const [draft, setDraft, revision] = useDraftState<DiscountCodeDraft>(() =>
     emptyDiscountCodeDraft(today),
   );
   const [errors, setErrors] = useState<DiscountCodeFieldErrors>({});
@@ -140,7 +141,7 @@ export function CodigosPage() {
       }
       return createDiscountCode(establishmentId, discountCodeCreateInput(draft, timeZone));
     },
-    onMutate: (): VenueContext => ({ venueId: establishmentId }),
+    onMutate: () => ({ venueId: establishmentId, revision: revision.current }),
     onSuccess: async (created, _variables, context) => {
       const venueId = context?.venueId ?? null;
       await invalidate(venueId);
@@ -151,7 +152,7 @@ export function CodigosPage() {
         )}.`,
       });
       // Si el dueño ya escribe en otra sede, ese borrador no se toca.
-      if (venueId !== venueRef.current) return;
+      if (venueId !== venueRef.current || context?.revision !== revision.current) return;
       setDraft(emptyDiscountCodeDraft(today));
       setErrors({});
       setFormError(null);
@@ -164,7 +165,7 @@ export function CodigosPage() {
       ) {
         return;
       }
-      if ((context?.venueId ?? null) !== venueRef.current) return;
+      if (context?.venueId !== venueRef.current || context?.revision !== revision.current) return;
       const mapped = discountCodeFormErrors(error);
       setErrors(mapped.fields);
       // Lo escrito se conserva: el dueño corrige el código y reintenta.
