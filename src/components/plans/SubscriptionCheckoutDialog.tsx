@@ -135,7 +135,9 @@ export function SubscriptionCheckoutDialog({
     setProviderError(null);
     try {
       const opened = await (openCheckout ?? openProviderCheckout)(target, {
-        identity: () => sessionStillCurrent(),
+        // Cerrar el diálogo durante la carga también invalida la identidad: el
+        // SDK no debe abrir un cobro que la persona ya descartó.
+        identity: () => !closed.current && sessionStillCurrent(),
       });
       // Cerrar el diálogo o terminar la sesión mientras el SDK está abierto no
       // abre un cobro que la persona ya descartó ni anuncia nada.
@@ -323,6 +325,7 @@ export function SubscriptionCheckoutDialog({
                   <button
                     type="button"
                     className="dash-payment-secondary"
+                    disabled={busy || paymentBlocked}
                     onClick={() => reopen.mutate()}
                   >
                     Reintentar
@@ -335,7 +338,7 @@ export function SubscriptionCheckoutDialog({
                   <button
                     type="button"
                     className="dash-payment-secondary"
-                    disabled={busy}
+                    disabled={busy || paymentBlocked}
                     onClick={() => void openSession(checkout)}
                   >
                     Reintentar

@@ -64,8 +64,11 @@ function renderDialog(
   const onVerifying = vi.fn();
   const onVerify = vi.fn();
   const openCheckout = vi.fn().mockResolvedValue(undefined);
-  const dialog = (
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  });
+  const tree = (props: Partial<Parameters<typeof SubscriptionCheckoutDialog>[0]>) => (
+    <QueryClientProvider client={client}>
       <SubscriptionCheckoutDialog
         establishmentId="est-1"
         plan={plan}
@@ -73,12 +76,25 @@ function renderDialog(
         onVerifying={onVerifying}
         onVerify={onVerify}
         openCheckout={openCheckout}
-        {...overrides}
+        {...props}
       />
     </QueryClientProvider>
   );
-  const view = render(strict ? <StrictMode>{dialog}</StrictMode> : dialog);
-  return { onClose, onVerifying, onVerify, openCheckout, unmount: view.unmount };
+  const renderTree = strict
+    ? (props: Partial<Parameters<typeof SubscriptionCheckoutDialog>[0]>) => (
+        <StrictMode>{tree(props)}</StrictMode>
+      )
+    : tree;
+  const view = render(renderTree(overrides));
+  return {
+    onClose,
+    onVerifying,
+    onVerify,
+    openCheckout,
+    render: (props: Partial<Parameters<typeof SubscriptionCheckoutDialog>[0]>) =>
+      view.rerender(renderTree(props)),
+    unmount: view.unmount,
+  };
 }
 
 describe('SubscriptionCheckoutDialog', () => {
@@ -287,6 +303,63 @@ describe('SubscriptionCheckoutDialog', () => {
     expect(typeof options.identity).toBe('function');
     // Con la misma sesión la identidad sigue siendo la del diálogo…
     expect(options.identity()).toBe(true);
+  });
+
+  it('la identidad deja de valer si el diálogo se cierra antes de que el SDK abra', async () => {
+    const pendingOpen = deferred<void>();
+    const openCheckout = vi.fn().mockReturnValue(pendingOpen.promise);
+    const { unmount } = renderDialog({ openCheckout });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+
+    const options = openCheckout.mock.calls[0][1] as { identity: () => unknown };
+    expect(options.identity()).toBe(true);
+
+    // La persona cerró el diálogo mientras el SDK cargaba: el cobro ya no vale.
+    unmount();
+    expect(options.identity()).toBe(false);
+
+    pendingOpen.resolve();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+  });
+
+  it('deshabilita Reintentar con el pago bloqueado o mientras la apertura está en curso', async () => {
+    const pendingOpen = deferred<void>();
+    const openCheckout = vi.fn().mockRejectedValueOnce(new Error('sdk'));
+    const { render: rerender } = renderDialog({ openCheckout });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+
+    const retry = (await screen.findByRole('button', {
+      name: 'Reintentar',
+    })) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+
+    // Con el estado de la suscripción sin verificar no se reintenta el cobro.
+    rerender({ openCheckout, paymentBlocked: true });
+    expect(
+      (screen.getByRole('button', { name: 'Reintentar' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // Con el pago permitido, el reintento abre el SDK una sola vez.
+    openCheckout.mockReturnValue(pendingOpen.promise);
+    rerender({ openCheckout });
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: /Abriendo pago/ }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    pendingOpen.resolve();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
   });
 
   it('no abre el checkout ni anuncia el pago si la sesión cambió durante el SDK', async () => {

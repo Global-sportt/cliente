@@ -202,10 +202,16 @@ describe('PlansPage', () => {
     await waitFor(() => expect(api.confirmPlanUpgrade).toHaveBeenCalledWith('est-1', 'quote-1'));
     await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
     expect(davipay.openDavipayCheckout.mock.calls[0][0]).toEqual(checkoutSession);
-    // La apertura lleva la identidad de la sesión que inició el cobro.
-    expect(davipay.openDavipayCheckout.mock.calls[0][2]).toEqual({
-      identity: expect.any(Function),
-    });
+    // La apertura lleva la identidad de la sesión que inició el cobro: se
+    // invoca, no se compara como función opaca.
+    const options = davipay.openDavipayCheckout.mock.calls[0][2] as {
+      identity?: () => unknown;
+    };
+    expect(typeof options.identity).toBe('function');
+    expect(options.identity?.()).toBe(true);
+    // Un logout o cambio de cuenta la invalida de inmediato.
+    sessionClock.version += 1;
+    expect(options.identity?.()).toBe(false);
     expect(
       await screen.findByText(/el plan nuevo se aplica cuando el proveedor confirma el pago/i),
     ).toBeTruthy();
@@ -290,10 +296,15 @@ describe('PlansPage', () => {
     await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
     await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
     expect(davipay.openDavipayCheckout.mock.calls[0][0]).toEqual(checkoutSession);
-    // La apertura lleva la identidad de la sesión que inició el cobro.
-    expect(davipay.openDavipayCheckout.mock.calls[0][2]).toEqual({
-      identity: expect.any(Function),
-    });
+    // La identidad se invoca: vale con la sesión que abrió el pago y deja de
+    // valer en cuanto la cuenta cambia.
+    const options = davipay.openDavipayCheckout.mock.calls[0][2] as {
+      identity?: () => unknown;
+    };
+    expect(typeof options.identity).toBe('function');
+    expect(options.identity?.()).toBe(true);
+    sessionClock.version += 1;
+    expect(options.identity?.()).toBe(false);
     expect(await screen.findByText(/se aplica cuando el proveedor confirma/)).toBeTruthy();
     expect(screen.queryByText(/pago confirmado/i)).toBeNull();
     expect(screen.queryByText(/DaviPay recibió/i)).toBeNull();
