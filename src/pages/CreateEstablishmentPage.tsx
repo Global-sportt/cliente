@@ -48,8 +48,11 @@ import {
 import {
   adoptEstablishmentDraft,
   clearEstablishmentDraftIfCurrent,
+  consumeAlternativeDraft,
+  readAlternativeDraft,
   readEstablishmentDraft,
   saveEstablishmentDraft,
+  stashAlternativeDraft,
 } from '../lib/onboardingDraft';
 import {
   ownerAccountSchema,
@@ -119,6 +122,14 @@ function VenueForSession({ user }: { user: PublicUser }) {
   const queryClient = useQueryClient();
   const { memberships, isLoading, error, refetch } = useMemberships();
   const [initialDraft] = useState(() => adoptEstablishmentDraft(user.id));
+  /**
+   * Respaldo del traspaso anónimo que llegó cuando la cuenta ya tenía un
+   * borrador propio: no se descarta en silencio, el asistente lo ofrece.
+   */
+  const [alternative, setAlternative] =
+    useState<OwnerEstablishmentValues | null>(() =>
+      readAlternativeDraft(user.id),
+    );
   const [problem, setProblem] = useState<unknown>(null);
   /** Acuse de un 201 que no se pudo adoptar en su momento (salida o fallo). */
   const [confirmation, setConfirmation] =
@@ -185,11 +196,23 @@ function VenueForSession({ user }: { user: PublicUser }) {
         establishmentId: created.id,
         idempotencyKey: attempt.idempotencyKey,
         name: attempt.input.name,
+        startedAt: attempt.startedAt,
       };
       // Un 201 de un intento que ya fue reemplazado no registra acuse: la
-      // cuenta está trabajando sobre un alta nueva.
+      // cuenta está trabajando sobre un alta nueva. Y el acuse de un intento
+      // anterior nunca pisa el de un alta posterior de la misma cuenta, aunque
+      // su respuesta llegue más tarde o después de una recarga.
       const vigente = readEstablishmentAttempt(user.id);
-      if (!vigente || vigente.idempotencyKey === attempt.idempotencyKey) {
+      const previous = readEstablishmentConfirmation(user.id);
+      const replacesNewer = Boolean(
+        previous &&
+          previous.idempotencyKey !== attempt.idempotencyKey &&
+          previous.startedAt > attempt.startedAt,
+      );
+      if (
+        !replacesNewer &&
+        (!vigente || vigente.idempotencyKey === attempt.idempotencyKey)
+      ) {
         saveEstablishmentConfirmation(saved);
       }
       // Solo se consume el intento y el borrador que produjeron este 201.
@@ -266,6 +289,34 @@ function VenueForSession({ user }: { user: PublicUser }) {
     setNotice(
       'Descartamos el intento anterior. El próximo envío registrará de nuevo el alta.',
     );
+  };
+
+  /**
+   * Trae el respaldo alternativo al formulario. El borrador que estaba activo
+   * no se pierde: pasa a ocupar el respaldo, así que se puede volver a él.
+   */
+  const recoverAlternative = () => {
+    const recovered = consumeAlternativeDraft(user.id);
+    if (!recovered) return;
+    const current = readEstablishmentDraft(user.id);
+    if (current && JSON.stringify(current) !== JSON.stringify(recovered)) {
+      stashAlternativeDraft(user.id, current);
+    }
+    saveEstablishmentDraft(recovered, user.id);
+    reset(recovered);
+    setSlugTouched(true);
+    setProblem(null);
+    setAlternative(readAlternativeDraft(user.id));
+    setNotice(
+      'Recuperamos el respaldo. El borrador que tenías queda en su lugar, por si lo prefieres.',
+    );
+  };
+
+  /** Descarta el respaldo alternativo; el borrador activo no se toca. */
+  const discardAlternative = () => {
+    if (!consumeAlternativeDraft(user.id)) return;
+    setAlternative(null);
+    setNotice('Descartamos el respaldo. Tu borrador actual sigue guardado.');
   };
 
   /**
@@ -378,6 +429,35 @@ function VenueForSession({ user }: { user: PublicUser }) {
                   disabled={isSubmitting}
                 >
                   Descartar intento
+                </button>
+              </div>
+            </div>
+          )}
+
+          {alternative && (
+            <div className="register-user-callout" role="note">
+              <InfoIcon />
+              <p>
+                Tenemos otro borrador de sede para esta cuenta que no cupo como
+                borrador activo: <strong>{alternative.name}</strong>. Puedes
+                recuperarlo aquí o descartarlo; lo que ves ahora no se toca.
+              </p>
+              <div className="content-actions">
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={recoverAlternative}
+                  disabled={isSubmitting}
+                >
+                  Recuperar respaldo
+                </button>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={discardAlternative}
+                  disabled={isSubmitting}
+                >
+                  Descartar respaldo
                 </button>
               </div>
             </div>

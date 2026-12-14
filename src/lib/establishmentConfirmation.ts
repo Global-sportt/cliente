@@ -12,6 +12,11 @@ export interface EstablishmentConfirmation {
   establishmentId: string;
   idempotencyKey: string;
   name: string;
+  /**
+   * Marca del intento que produjo el acuse. Un 201 de un intento anterior no
+   * reemplaza la confirmación de un alta posterior de la misma cuenta.
+   */
+  startedAt: number;
 }
 
 export const ONBOARDING_CONFIRMATION_KEY_PREFIX =
@@ -62,6 +67,10 @@ export function readEstablishmentConfirmation(
       establishmentId: parsed.establishmentId,
       idempotencyKey: parsed.idempotencyKey,
       name: parsed.name,
+      startedAt:
+        typeof parsed.startedAt === 'number' && Number.isFinite(parsed.startedAt)
+          ? parsed.startedAt
+          : 0,
     };
   } catch {
     return null;

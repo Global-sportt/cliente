@@ -5,12 +5,14 @@ import {
   clearEstablishmentDraft,
   clearEstablishmentDraftIfCurrent,
   consumeAlternativeDraft,
+  ONBOARDING_ALTERNATIVE_DRAFT_PREFIX,
   ONBOARDING_DRAFT_CLAIM_KEY,
   ONBOARDING_DRAFT_KEY,
   ONBOARDING_OWNER_DRAFT_PREFIX,
   readAlternativeDraft,
   readEstablishmentDraft,
   saveEstablishmentDraft,
+  stashAlternativeDraft,
 } from './onboardingDraft';
 
 const draft = {
@@ -358,5 +360,60 @@ describe('borrador del alta de sede', () => {
         restore();
       }
     });
+  });
+});
+
+describe('respaldo alternativo del borrador', () => {
+  const own = { ...draft, name: 'Cancha Propia', slug: 'cancha-propia' };
+  const transfer = { ...draft, name: 'Cancha Traspaso', slug: 'cancha-traspaso' };
+
+  it('intercambia el borrador activo con el respaldo sin perder ninguno', () => {
+    saveEstablishmentDraft(own, 'u-1');
+    saveEstablishmentDraft(transfer);
+
+    // El traspaso no pisa el borrador de la cuenta: queda como respaldo.
+    expect(adoptEstablishmentDraft('u-1')).toEqual(own);
+    expect(readAlternativeDraft('u-1')).toEqual(transfer);
+
+    // Recuperar el respaldo deja el borrador que estaba activo en su lugar.
+    const recovered = consumeAlternativeDraft('u-1');
+    expect(recovered).toEqual(transfer);
+    stashAlternativeDraft('u-1', own);
+    saveEstablishmentDraft(transfer, 'u-1');
+
+    expect(readEstablishmentDraft('u-1')).toEqual(transfer);
+    expect(readAlternativeDraft('u-1')).toEqual(own);
+    // Y se puede volver: nada del trabajo anterior se perdió.
+    expect(consumeAlternativeDraft('u-1')).toEqual(own);
+    expect(readEstablishmentDraft('u-1')).toEqual(transfer);
+  });
+
+  it('conserva el respaldo en memoria si el almacén rechaza la escritura', () => {
+    saveEstablishmentDraft(own, 'u-1');
+    const alternativeKey = `${ONBOARDING_ALTERNATIVE_DRAFT_PREFIX}u-1`;
+    const data = new Map<string, string>();
+    const restore = installStorage({
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => {
+        if (key === alternativeKey) throw new Error('sin espacio');
+        data.set(key, value);
+      },
+      removeItem: (key) => {
+        data.delete(key);
+      },
+    });
+
+    try {
+      stashAlternativeDraft('u-1', transfer);
+      expect(data.has(alternativeKey)).toBe(false);
+      // La versión más reciente vive en memoria y solo la ve su dueño.
+      expect(readAlternativeDraft('u-1')).toEqual(transfer);
+      expect(readAlternativeDraft('u-2')).toBeNull();
+      expect(consumeAlternativeDraft('u-1')).toEqual(transfer);
+      expect(readAlternativeDraft('u-1')).toBeNull();
+    } finally {
+      restore();
+      clearEstablishmentDraft('u-1');
+    }
   });
 });

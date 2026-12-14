@@ -310,6 +310,29 @@ export function consumeAlternativeDraft(
 }
 
 /**
+ * Mueve el borrador vigente de la cuenta al respaldo alternativo.
+ *
+ * Lo usa el asistente al recuperar el respaldo: el borrador que estaba activo
+ * no se pierde, pasa a ocupar el lugar del respaldo y se puede recuperar de
+ * vuelta. Mismo criterio de persistencia que el resto: si `setItem` falla, la
+ * copia en memoria guarda la versión más reciente.
+ */
+export function stashAlternativeDraft(
+  ownerUserId: string,
+  values: OwnerEstablishmentValues,
+): void {
+  const storage = draftStorage();
+  if (!storage) {
+    unpersistedAlternativeDrafts.set(
+      ownerUserId,
+      ownerEstablishmentSchema.parse(values),
+    );
+    return;
+  }
+  saveAlternativeDraft(storage, ownerUserId, values);
+}
+
+/**
  * Primer borrador de la cuenta autenticada.
  *
  * Consume el borrador anónimo — el traspaso intencional tras iniciar sesión —
