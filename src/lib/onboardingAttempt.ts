@@ -21,6 +21,20 @@ export interface PendingEstablishmentAttempt {
   userId: string;
   input: PortalEstablishmentInput;
   idempotencyKey: string;
+  /**
+   * Marca monótona de cuándo empezó el intento. Ordena intentos y acuses de la
+   * misma cuenta: un acuse de un intento anterior nunca reemplaza al de un
+   * alta posterior, aunque su respuesta llegue después (o tras una recarga).
+   */
+  startedAt: number;
+}
+
+let lastStamp = 0;
+
+/** Marca estrictamente creciente, incluso con dos envíos en el mismo ms. */
+export function nextOnboardingStamp(): number {
+  lastStamp = Math.max(Date.now(), lastStamp + 1);
+  return lastStamp;
 }
 
 type AttemptStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -89,6 +103,12 @@ export function readEstablishmentAttempt(
       userId,
       input: toInput(input.data),
       idempotencyKey: parsed.idempotencyKey,
+      // Un intento guardado antes de existir la marca se ordena como el más
+      // antiguo: nunca desplaza a un acuse posterior.
+      startedAt:
+        typeof parsed.startedAt === 'number' && Number.isFinite(parsed.startedAt)
+          ? parsed.startedAt
+          : 0,
     };
   } catch {
     return null;
@@ -103,6 +123,20 @@ export function clearEstablishmentAttempt(userId: string): void {
   } catch {
     /* nada que limpiar */
   }
+}
+
+/**
+ * Borra el intento solo si sigue siendo el que produjo una respuesta (201):
+ * una respuesta tardía no puede consumir el intento nuevo que la persona
+ * guardó mientras esperaba.
+ */
+export function clearEstablishmentAttemptIfCurrent(
+  userId: string,
+  idempotencyKey: string,
+): void {
+  const stored = readEstablishmentAttempt(userId);
+  if (!stored || stored.idempotencyKey !== idempotencyKey) return;
+  clearEstablishmentAttempt(userId);
 }
 
 /**
@@ -124,6 +158,7 @@ export function establishmentAttemptFor(
     userId,
     input,
     idempotencyKey: establishmentIdempotencyKey(input),
+    startedAt: nextOnboardingStamp(),
   };
   const storage = attemptStorage();
   if (storage) {
