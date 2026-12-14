@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
+import { useQuery } from '@tanstack/react-query';
+import { Controller, useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
-import { register as apiRegister } from '../api/client';
+import { ResidenceCityField } from '../components/ResidenceCityField';
+import { fetchResidenceCities, register as apiRegister } from '../api/client';
 import type { RegisterResult } from '../api/types';
 import { PostAuthRedirect } from '../auth/PostAuthRedirect';
 import { useAuth } from '../auth/AuthProvider';
@@ -21,8 +23,18 @@ export function RegisterPage() {
   const [result, setResult] = useState<RegisterResult | null>(null);
   const [submittedEmail, setSubmittedEmail] = useState('');
 
+  const cities = useQuery({
+    queryKey: ['residence-cities', 'CO'],
+    queryFn: fetchResidenceCities,
+    enabled: status === 'anonymous' || status === 'restore-error',
+    staleTime: Infinity,
+    retry: false,
+  });
+
   const {
     register,
+    control,
+    setError,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<RegisterValues>({
@@ -33,7 +45,8 @@ export function RegisterPage() {
       nationalId: '',
       email: '',
       residenceAddress: '',
-      residenceCity: '',
+      residenceCountry: 'CO',
+      residenceCityCode: '',
       birthDate: '',
       sex: 'masculino',
       password: '',
@@ -45,6 +58,11 @@ export function RegisterPage() {
   if (status === 'authenticated') return <PostAuthRedirect />;
 
   const onSubmit = handleSubmit(async (values) => {
+    const city = cities.data?.find(item => item.code === values.residenceCityCode);
+    if (!city) {
+      setError('residenceCityCode', { message: 'Selecciona una ciudad de la lista.' });
+      return;
+    }
     setProblem(null);
     try {
       const response = await apiRegister({
@@ -54,7 +72,9 @@ export function RegisterPage() {
         lastName: values.lastName,
         nationalId: values.nationalId,
         residenceAddress: values.residenceAddress,
-        residenceCity: values.residenceCity,
+        residenceCountry: values.residenceCountry,
+        residenceCityCode: city.code,
+        residenceCity: city.name,
         birthDate: values.birthDate,
         sex: values.sex,
       });
@@ -200,22 +220,31 @@ export function RegisterPage() {
           {...register('residenceAddress')}
         />
 
-        <Field
-          label={
-            <>
-              Ciudad de residencia
-              {requiredMark()}
-            </>
-          }
-          type="text"
-          autoComplete="address-level2"
-          placeholder="Ej. Bogotá"
-          leading={<CityIcon />}
-          error={errors.residenceCity?.message}
-          required
-          aria-required={true}
-          {...register('residenceCity')}
-        />
+        <div className="form-grid register-user-grid">
+          <SelectField
+            label={<>País de residencia{requiredMark()}</>}
+            autoComplete="country"
+            required
+            error={errors.residenceCountry?.message}
+            {...register('residenceCountry')}
+          >
+            <option value="CO">Colombia</option>
+          </SelectField>
+          <Controller
+            name="residenceCityCode"
+            control={control}
+            render={({ field, fieldState }) => (
+              <ResidenceCityField
+                {...field}
+                leading={<CityIcon />}
+                cities={cities.data ?? []}
+                loading={cities.isFetching}
+                onRetry={cities.isError || cities.data?.length === 0 ? () => void cities.refetch() : undefined}
+                error={fieldState.error?.message}
+              />
+            )}
+          />
+        </div>
 
         <div className="form-grid register-user-grid">
           <Field

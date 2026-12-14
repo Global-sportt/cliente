@@ -81,11 +81,8 @@ export const registerSchema = z
       .trim()
       .min(1, 'Ingresa la dirección.')
       .max(300, 'La dirección es demasiado larga.'),
-    residenceCity: z
-      .string()
-      .trim()
-      .min(1, 'Ingresa la ciudad.')
-      .max(120, 'La ciudad es demasiado larga.'),
+    residenceCountry: z.literal('CO', { message: 'Selecciona Colombia.' }),
+    residenceCityCode: z.string().regex(/^\d{5}$/, 'Selecciona una ciudad de la lista.'),
     birthDate: birthDateSchema,
     sex: z.enum(PROFILE_SEX_VALUES, {
       message: 'Selecciona una opción.',

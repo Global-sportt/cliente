@@ -7831,6 +7831,48 @@ a.odash-action:hover {
   gap: 0 14px;
 }
 
+.residence-city {
+  position: relative;
+  min-width: 0;
+}
+
+.residence-options {
+  position: absolute;
+  inset: calc(100% - 12px) 0 auto;
+  z-index: 5;
+  max-height: min(240px, 35vh);
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  font-size: 14px;
+}
+
+.residence-options ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.residence-options li,
+.residence-options p {
+  padding: 12px;
+  margin: 0;
+}
+
+.residence-options li:hover,
+.residence-options li.active {
+  background: #e6f1ff;
+  color: #123564;
+  cursor: pointer;
+}
+
+.residence-options [aria-selected="true"] {
+  font-weight: 700;
+}
+
 .register-user-callout {
   display: flex;
   gap: 10px;
