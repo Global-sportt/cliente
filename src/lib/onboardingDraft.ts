@@ -19,6 +19,15 @@ export const ONBOARDING_DRAFT_KEY = 'globalsport.onboarding.establishment.v1';
 
 export const ONBOARDING_OWNER_DRAFT_PREFIX = `${ONBOARDING_DRAFT_KEY}.owner.`;
 
+/**
+ * Marca de a quién pertenece el traspaso anónimo ya adoptado. Es la barrera
+ * duradera: aunque borrar la clave anónima falle, ninguna otra cuenta la lee.
+ */
+export const ONBOARDING_DRAFT_CLAIM_KEY = `${ONBOARDING_DRAFT_KEY}.claim`;
+
+/** Respaldo del traspaso que no cupo como borrador principal del dueño. */
+export const ONBOARDING_ALTERNATIVE_DRAFT_PREFIX = `${ONBOARDING_DRAFT_KEY}.alternative.`;
+
 type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 function draftStorage(): DraftStorage | null {
@@ -35,6 +44,10 @@ function draftKey(ownerUserId?: string | null): string {
   return ownerUserId
     ? `${ONBOARDING_OWNER_DRAFT_PREFIX}${ownerUserId}`
     : ONBOARDING_DRAFT_KEY;
+}
+
+function alternativeKey(ownerUserId: string): string {
+  return `${ONBOARDING_ALTERNATIVE_DRAFT_PREFIX}${ownerUserId}`;
 }
 
 function readDraftAt(
@@ -79,6 +92,14 @@ function removeDraftAt(storage: DraftStorage, key: string): void {
   }
 }
 
+/** Compara ya normalizado: el orden de claves del parse es estable. */
+function sameDraft(
+  left: OwnerEstablishmentValues | null,
+  right: OwnerEstablishmentValues,
+): boolean {
+  return left !== null && JSON.stringify(left) === JSON.stringify(right);
+}
+
 /**
  * Copia en memoria del borrador de una cuenta cuando el navegador rechaza
  * persistirlo (cuota llena o política). Vive atada al id del dueño que lo
@@ -88,17 +109,109 @@ function removeDraftAt(storage: DraftStorage, key: string): void {
  */
 const unpersistedOwnerDrafts = new Map<string, OwnerEstablishmentValues>();
 
+/** Respaldo alternativo sin persistir, mismo criterio que el principal. */
+const unpersistedAlternativeDrafts = new Map<
+  string,
+  OwnerEstablishmentValues
+>();
+
+/**
+ * Marca en memoria del traspaso ya adoptado. Es el respaldo cuando ni siquiera
+ * se puede escribir la marca duradera (`setItem` por cuota): dentro de esta
+ * pestaña el borrador anónimo deja de estar disponible para otra cuenta.
+ */
+let claimedAnonymousOwner: string | null = null;
+
+function readAnonymousClaim(storage: DraftStorage): string | null {
+  if (claimedAnonymousOwner) return claimedAnonymousOwner;
+  let raw: string | null;
+  try {
+    raw = storage.getItem(ONBOARDING_DRAFT_CLAIM_KEY);
+  } catch {
+    return null;
+  }
+  return raw ? raw : null;
+}
+
+/**
+ * Vincula el traspaso a la cuenta ANTES de entregarle los datos. La marca en
+ * memoria se escribe primero: si `setItem` también falla, la pestaña igual no
+ * le entrega la clave de transferencia a otra cuenta.
+ */
+function claimAnonymousDraft(storage: DraftStorage, ownerUserId: string): void {
+  claimedAnonymousOwner = ownerUserId;
+  try {
+    storage.setItem(ONBOARDING_DRAFT_CLAIM_KEY, ownerUserId);
+  } catch {
+    /* la marca en memoria es la barrera mientras viva la pestaña */
+  }
+}
+
+function releaseAnonymousClaim(storage: DraftStorage | null): void {
+  claimedAnonymousOwner = null;
+  if (storage) removeDraftAt(storage, ONBOARDING_DRAFT_CLAIM_KEY);
+}
+
+/**
+ * Borra la clave anónima y solo suelta la marca cuando el borrado se verificó.
+ * Si `removeItem` falla (o no hace nada), la marca sigue vigente y bloquea la
+ * lectura anónima de cualquier otra cuenta.
+ */
+function removeAnonymousDraft(storage: DraftStorage): void {
+  removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
+  if (readDraftAt(storage, ONBOARDING_DRAFT_KEY)) return;
+  releaseAnonymousClaim(storage);
+}
+
+function alternativeDraftOf(
+  storage: DraftStorage,
+  ownerUserId: string,
+): OwnerEstablishmentValues | null {
+  return (
+    readDraftAt(storage, alternativeKey(ownerUserId)) ??
+    unpersistedAlternativeDrafts.get(ownerUserId) ??
+    null
+  );
+}
+
+function saveAlternativeDraft(
+  storage: DraftStorage,
+  ownerUserId: string,
+  values: OwnerEstablishmentValues,
+): void {
+  const key = alternativeKey(ownerUserId);
+  const saved = writeDraftAt(storage, key, values);
+  if (sameDraft(readDraftAt(storage, key), saved)) {
+    unpersistedAlternativeDrafts.delete(ownerUserId);
+  } else {
+    unpersistedAlternativeDrafts.set(ownerUserId, saved);
+  }
+}
+
 /** Devuelve el borrador solo si sigue siendo una sede válida. */
 export function readEstablishmentDraft(
   ownerUserId?: string | null,
 ): OwnerEstablishmentValues | null {
   const storage = draftStorage();
   if (!ownerUserId) {
-    return storage ? readDraftAt(storage, ONBOARDING_DRAFT_KEY) : null;
+    if (!storage) return null;
+    const claim = readAnonymousClaim(storage);
+    return claim ? null : readDraftAt(storage, ONBOARDING_DRAFT_KEY);
   }
+
   const backup = unpersistedOwnerDrafts.get(ownerUserId) ?? null;
   if (!storage) return backup;
-  return readDraftAt(storage, draftKey(ownerUserId)) ?? backup;
+  const own = readDraftAt(storage, draftKey(ownerUserId));
+  // La copia en memoria solo existe cuando la escritura falló, así que es más
+  // nueva que cualquier versión anterior que haya quedado en el almacén.
+  if (backup) return backup;
+  if (own) return own;
+  // Si la escritura por cuenta falló y la clave anónima no se pudo borrar,
+  // la marca dice que ese traspaso es de esta cuenta: se lo devolvemos solo a
+  // ella.
+  return readAnonymousClaim(storage) === ownerUserId
+    ? readDraftAt(storage, ONBOARDING_DRAFT_KEY)
+    : null;
 }
 
 /** Guarda y devuelve el borrador normalizado; descarta claves desconocidas. */
@@ -110,20 +223,38 @@ export function saveEstablishmentDraft(
   if (!storage) return ownerEstablishmentSchema.parse(values);
   const key = draftKey(ownerUserId);
   const saved = writeDraftAt(storage, key, values);
-  if (ownerUserId) {
-    // Si esta vez sí se persistió, la copia de emergencia ya no hace falta;
-    // si el navegador vuelve a rechazarla, se conserva la última versión.
-    if (readDraftAt(storage, key)) unpersistedOwnerDrafts.delete(ownerUserId);
-    else unpersistedOwnerDrafts.set(ownerUserId, saved);
+  const persisted = readDraftAt(storage, key);
+
+  if (!ownerUserId) {
+    // Un anónimo nuevo no pertenece a ninguna cuenta: vuelve a ser traspaso.
+    if (sameDraft(persisted, saved)) releaseAnonymousClaim(storage);
+    return saved;
+  }
+
+  // La escritura pudo fallar: si la copia guardada no es la nueva, la memoria
+  // conserva la versión más reciente aunque haya una anterior en el almacén.
+  if (sameDraft(persisted, saved)) {
+    unpersistedOwnerDrafts.delete(ownerUserId);
+  } else {
+    unpersistedOwnerDrafts.set(ownerUserId, saved);
   }
   return saved;
 }
 
 export function clearEstablishmentDraft(ownerUserId?: string | null): void {
-  if (ownerUserId) unpersistedOwnerDrafts.delete(ownerUserId);
+  if (ownerUserId) {
+    unpersistedOwnerDrafts.delete(ownerUserId);
+    unpersistedAlternativeDrafts.delete(ownerUserId);
+  }
   const storage = draftStorage();
   if (!storage) return;
-  removeDraftAt(storage, draftKey(ownerUserId));
+  if (ownerUserId) {
+    removeDraftAt(storage, draftKey(ownerUserId));
+    removeDraftAt(storage, alternativeKey(ownerUserId));
+    return;
+  }
+  removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
+  releaseAnonymousClaim(storage);
 }
 
 /**
@@ -144,7 +275,9 @@ export function clearEstablishmentDraftIfCurrent(
   const backup = ownerUserId
     ? (unpersistedOwnerDrafts.get(ownerUserId) ?? null)
     : null;
-  const current = stored ?? backup;
+  // El respaldo en memoria solo existe cuando la escritura falló, así que es
+  // la versión más nueva aunque el almacén tenga una anterior.
+  const current = backup ?? stored;
   if (!current) return;
   const submitted = ownerEstablishmentSchema.parse(values);
   if (JSON.stringify(current) !== JSON.stringify(submitted)) return;
@@ -153,40 +286,85 @@ export function clearEstablishmentDraftIfCurrent(
 }
 
 /**
+ * Respaldo alternativo del traspaso anónimo que no pudo ocupar la clave
+ * principal de la cuenta porque esa cuenta ya tenía un borrador propio.
+ * Solo lo lee esa cuenta; ninguna otra ni la lectura anónima lo ven.
+ */
+export function readAlternativeDraft(
+  ownerUserId: string,
+): OwnerEstablishmentValues | null {
+  const storage = draftStorage();
+  if (!storage) return unpersistedAlternativeDrafts.get(ownerUserId) ?? null;
+  return alternativeDraftOf(storage, ownerUserId);
+}
+
+/** Entrega una sola vez el respaldo alternativo y lo descarta. */
+export function consumeAlternativeDraft(
+  ownerUserId: string,
+): OwnerEstablishmentValues | null {
+  const draft = readAlternativeDraft(ownerUserId);
+  unpersistedAlternativeDrafts.delete(ownerUserId);
+  const storage = draftStorage();
+  if (storage) removeDraftAt(storage, alternativeKey(ownerUserId));
+  return draft;
+}
+
+/**
  * Primer borrador de la cuenta autenticada.
  *
- * Consume el borrador anónimo — el traspaso intencional tras iniciar sesión — y
- * lo mueve a la clave de la cuenta. Protecciones:
+ * Consume el borrador anónimo — el traspaso intencional tras iniciar sesión —
+ * y lo mueve a la clave de la cuenta. Protecciones:
  *
- * - El traspaso se consume siempre, también cuando la escritura por cuenta
- *   falla (cuota llena o política): dejarlo en la clave anónima lo expondría a
- *   otra cuenta que use la misma pestaña. En ese caso la copia queda en memoria
- *   atada a esta cuenta, que la recupera aunque el fallo persista.
- * - Si la cuenta ya tenía su propio borrador, ese se conserva y no se pisa con
- *   el de un alta anterior; el traspaso se consume para que otra cuenta en la
- *   misma pestaña no lo herede.
+ * - El traspaso se vincula a la cuenta antes de entregar sus datos. La marca
+ *   es duradera cuando `setItem` funciona y en memoria cuando también falla;
+ *   así una clave anónima que no se pudo borrar no queda a la vista de otra
+ *   cuenta de la misma pestaña.
+ * - Si la cuenta ya tenía su propio borrador, ese se conserva y el traspaso
+ *   queda en el respaldo alternativo de la misma cuenta, recuperable con
+ *   `readAlternativeDraft` / `consumeAlternativeDraft`; nunca se descarta en
+ *   silencio.
+ * - Si la escritura por cuenta falla, la copia en memoria conserva la versión
+ *   nueva aunque el almacén guarde una anterior.
  */
 export function adoptEstablishmentDraft(
   ownerUserId: string,
 ): OwnerEstablishmentValues | null {
   const storage = draftStorage();
-  const ownKey = draftKey(ownerUserId);
-  const storedOwn = storage ? readDraftAt(storage, ownKey) : null;
-  const own = storedOwn ?? unpersistedOwnerDrafts.get(ownerUserId) ?? null;
-  const anonymous = storage ? readDraftAt(storage, ONBOARDING_DRAFT_KEY) : null;
+  const storedOwn = storage ? readDraftAt(storage, draftKey(ownerUserId)) : null;
+  const backup = unpersistedOwnerDrafts.get(ownerUserId) ?? null;
+  // El respaldo solo se escribe cuando la persistencia falló, así que es más
+  // nuevo que cualquier copia anterior del almacén.
+  const own = backup ?? storedOwn;
 
-  if (!anonymous || !storage) return own;
+  if (!storage) return own;
+
+  const claim = readAnonymousClaim(storage);
+  // Si el traspaso ya es de otra cuenta, no hay nada que adoptar. Si ya es de
+  // esta, se permite releerlo para recuperarlo tras una recarga.
+  const anonymous =
+    claim && claim !== ownerUserId
+      ? null
+      : readDraftAt(storage, ONBOARDING_DRAFT_KEY);
+  if (!anonymous) return own;
+
+  const freshTransfer = claim !== ownerUserId;
+  if (freshTransfer) claimAnonymousDraft(storage, ownerUserId);
+
   if (own) {
-    removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
+    // No se pierde el anónimo: queda en el respaldo alternativo del dueño.
+    if (freshTransfer && !alternativeDraftOf(storage, ownerUserId)) {
+      saveAlternativeDraft(storage, ownerUserId, anonymous);
+    }
+    removeAnonymousDraft(storage);
     return own;
   }
 
-  const adopted = writeDraftAt(storage, ownKey, anonymous);
-  removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
-  if (readDraftAt(storage, ownKey)) {
+  const adopted = writeDraftAt(storage, draftKey(ownerUserId), anonymous);
+  if (sameDraft(readDraftAt(storage, draftKey(ownerUserId)), adopted)) {
     unpersistedOwnerDrafts.delete(ownerUserId);
   } else {
     unpersistedOwnerDrafts.set(ownerUserId, adopted);
   }
+  removeAnonymousDraft(storage);
   return adopted;
 }
