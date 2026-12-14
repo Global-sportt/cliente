@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   adoptEstablishmentDraft,
   clearEstablishmentDraft,
+  clearEstablishmentDraftIfCurrent,
   ONBOARDING_DRAFT_KEY,
   ONBOARDING_OWNER_DRAFT_PREFIX,
   readEstablishmentDraft,
@@ -151,6 +152,52 @@ describe('borrador del alta de sede', () => {
         // Y la copia se descarta cuando el dueño limpia su borrador.
         clearEstablishmentDraft('u-1');
         expect(readEstablishmentDraft('u-1')).toBeNull();
+      } finally {
+        clearEstablishmentDraft('u-1');
+        if (original) Object.defineProperty(window, 'sessionStorage', original);
+      }
+    });
+
+    it('limpia la copia en memoria al confirmar el alta y no la hereda otra cuenta', () => {
+      // Misma cuota llena: la copia por cuenta solo vive en memoria.
+      const data = new Map<string, string>([
+        [ONBOARDING_DRAFT_KEY, JSON.stringify(draft)],
+      ]);
+      const ownKey = `${ONBOARDING_OWNER_DRAFT_PREFIX}u-1`;
+      const storage = {
+        getItem: (key: string) => data.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          if (key === ownKey) throw new Error('sin espacio');
+          data.set(key, value);
+        },
+        removeItem: (key: string) => {
+          data.delete(key);
+        },
+      };
+      const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+      Object.defineProperty(window, 'sessionStorage', {
+        configurable: true,
+        value: storage,
+      });
+
+      try {
+        expect(adoptEstablishmentDraft('u-1')).toEqual(draft);
+        expect(readEstablishmentDraft('u-1')).toEqual(draft);
+
+        // Una respuesta tarde del submit anterior no borra lo que se escribió
+        // después (la copia en memoria ya tiene otra versión).
+        const newer = { ...draft, name: 'Cancha Nueva', slug: 'cancha-nueva' };
+        saveEstablishmentDraft(newer, 'u-1');
+        clearEstablishmentDraftIfCurrent(draft, 'u-1');
+        expect(readEstablishmentDraft('u-1')).toEqual(newer);
+
+        // El submit confirmado sí descarta la copia de esa cuenta…
+        clearEstablishmentDraftIfCurrent(newer, 'u-1');
+        expect(readEstablishmentDraft('u-1')).toBeNull();
+        expect(adoptEstablishmentDraft('u-1')).toBeNull();
+        // …y B, en la misma pestaña, nunca la vio.
+        expect(readEstablishmentDraft('u-2')).toBeNull();
+        expect(adoptEstablishmentDraft('u-2')).toBeNull();
       } finally {
         clearEstablishmentDraft('u-1');
         if (original) Object.defineProperty(window, 'sessionStorage', original);

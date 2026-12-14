@@ -129,19 +129,27 @@ export function clearEstablishmentDraft(ownerUserId?: string | null): void {
 /**
  * Borra el borrador solo si sigue guardado exactamente lo que se envió: una
  * respuesta que llega tarde no puede borrar un borrador nuevo del usuario.
+ *
+ * Cubre también la copia en memoria de una cuenta cuyo navegador rechazó la
+ * escritura (cuota llena): al confirmarse el alta esa copia también se
+ * descarta, para que un submit posterior de la misma cuenta no la recupere.
  */
 export function clearEstablishmentDraftIfCurrent(
   values: OwnerEstablishmentValues,
   ownerUserId?: string | null,
 ): void {
   const storage = draftStorage();
-  if (!storage) return;
   const key = draftKey(ownerUserId);
-  const stored = readDraftAt(storage, key);
-  if (!stored) return;
+  const stored = storage ? readDraftAt(storage, key) : null;
+  const backup = ownerUserId
+    ? (unpersistedOwnerDrafts.get(ownerUserId) ?? null)
+    : null;
+  const current = stored ?? backup;
+  if (!current) return;
   const submitted = ownerEstablishmentSchema.parse(values);
-  if (JSON.stringify(stored) !== JSON.stringify(submitted)) return;
-  removeDraftAt(storage, key);
+  if (JSON.stringify(current) !== JSON.stringify(submitted)) return;
+  if (ownerUserId) unpersistedOwnerDrafts.delete(ownerUserId);
+  if (storage) removeDraftAt(storage, key);
 }
 
 /**
