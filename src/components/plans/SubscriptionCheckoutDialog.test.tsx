@@ -145,7 +145,7 @@ describe('SubscriptionCheckoutDialog', () => {
         message: 'La sede ya tiene suscripción.',
       }),
     );
-    const { openCheckout, onVerifying } = renderDialog();
+    const { openCheckout, onVerify, onVerifying } = renderDialog();
 
     fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
 
@@ -153,6 +153,11 @@ describe('SubscriptionCheckoutDialog', () => {
     expect(screen.getByText(/ya tiene suscripción/i)).toBeTruthy();
     expect(openCheckout).not.toHaveBeenCalled();
     expect(onVerifying).not.toHaveBeenCalled();
+    // Un 409 es la negativa legítima del contrato: no se reconcilia ni se
+    // ofrece retomar un pago que la persona no pidió.
+    expect(onVerify).not.toHaveBeenCalled();
+    expect(screen.queryByText(/No recibimos la respuesta del alta/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continuar al pago' })).toBeTruthy();
   });
 
   it('no ofrece contratar un plan sin precio publicado', () => {
@@ -215,6 +220,12 @@ describe('SubscriptionCheckoutDialog', () => {
 
     expect(await screen.findByText(/El pago pendiente cambió/)).toBeTruthy();
     expect(screen.getByText('ref-2')).toBeTruthy();
+    // La API no publica el período de la sesión: se dice «sin confirmar» y no
+    // se heredan las fechas de la consulta de «Mi plan».
+    expect(screen.getByText(/período sin confirmar/)).toBeTruthy();
+    expect(screen.getByRole('dialog').textContent).not.toMatch(
+      /\d{1,2} de (enero|febrero|diciembre) de \d{4}/,
+    );
     // Nada nuevo se envía al SDK antes de la confirmación explícita.
     expect(openCheckout).toHaveBeenCalledTimes(1);
     expect(onVerifying).toHaveBeenCalledTimes(1);
@@ -238,6 +249,110 @@ describe('SubscriptionCheckoutDialog', () => {
     expect(await screen.findByText(/No pudimos comparar este pago/)).toBeTruthy();
     expect(openCheckout).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Confirmar y abrir el pago' })).toBeTruthy();
+  });
+
+  it('un alta sin respuesta no repite el alta y deja retomar el pago con su confirmación', async () => {
+    api.startSubscription.mockRejectedValue(
+      new ApiError(0, {
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: 'timeout del proveedor',
+      }),
+    );
+    api.startPendingPayment.mockResolvedValue({
+      ...session,
+      reference: 'ref-pendiente',
+      amountMinor: '50000',
+    });
+    const { openCheckout, onVerify, onVerifying } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+
+    expect(await screen.findByText(/No recibimos la respuesta del alta/)).toBeTruthy();
+    // Se refresca el estado real: el alta pudo registrarse igual.
+    expect(onVerify).toHaveBeenCalled();
+    // No se reenvía el alta, no se abre nada y no se anuncia ningún cobro.
+    expect(screen.queryByRole('button', { name: 'Continuar al pago' })).toBeNull();
+    expect(screen.queryByText(/DaviPay recibió/)).toBeNull();
+    // El texto técnico del fallo no se imprime.
+    expect(screen.queryByText(/timeout del proveedor/)).toBeNull();
+    expect(openCheckout).not.toHaveBeenCalled();
+    expect(onVerifying).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retomar pago pendiente' }));
+
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledWith('est-1'));
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+    // El pago retomado se enseña con la referencia, el importe y el período
+    // reales de la sesión…
+    expect(await screen.findByText('ref-pendiente')).toBeTruthy();
+    expect(screen.getByText(/\$ 50\.000/)).toBeTruthy();
+    expect(screen.getByText(/No pudimos comparar este pago/)).toBeTruthy();
+    expect(screen.getByText(/período sin confirmar/)).toBeTruthy();
+    // …y no se abre hasta que la persona lo confirme.
+    expect(openCheckout).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y abrir el pago' }));
+
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+    expect(openCheckout.mock.calls[0][0]).toMatchObject({ reference: 'ref-pendiente' });
+    await waitFor(() => expect(onVerifying).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: 'Volver a abrir el pago' })).toBeTruthy();
+  });
+
+  it('cerrar con el alta sin respuesta refresca el estado y no anuncia un pago', async () => {
+    api.startSubscription.mockRejectedValue(
+      new ApiError(502, { status: 502, code: 'BAD_GATEWAY', message: 'Bad Gateway' }),
+    );
+    const { onClose, onVerify, onVerifying } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await screen.findByText(/No recibimos la respuesta del alta/);
+    expect(onVerify).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Verificar estado y cerrar' }));
+
+    expect(onVerify).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onVerifying).not.toHaveBeenCalled();
+  });
+
+  it('no imprime el 5xx técnico al reconciliar y mantiene el pago bloqueado si el estado falla', async () => {
+    api.startSubscription.mockRejectedValue(
+      new ApiError(500, { status: 500, code: 'INTERNAL', message: 'Internal Server Error' }),
+    );
+    const { render: rerender, openCheckout } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await screen.findByText(/No recibimos la respuesta del alta/);
+    expect(screen.queryByText(/Internal Server Error/)).toBeNull();
+
+    // La verificación del estado falló: no se ofrece retomar el cobro.
+    rerender({ paymentBlocked: true });
+    const retake = screen.getByRole('button', {
+      name: 'Retomar pago pendiente',
+    }) as HTMLButtonElement;
+    expect(retake.disabled).toBe(true);
+    expect(screen.getByRole('status').textContent).toContain(
+      'No pudimos verificar el estado de tu suscripción',
+    );
+    fireEvent.click(retake);
+    expect(api.startPendingPayment).not.toHaveBeenCalled();
+    expect(openCheckout).not.toHaveBeenCalled();
+  });
+
+  it('no bloquea el pago ni pinta fechas cuando la API no publica el período de la sesión', async () => {
+    const { openCheckout } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('ref-1');
+    expect(dialog.textContent).toContain('$ 49.900');
+    expect(dialog.textContent).not.toMatch(/\d{1,2} de (enero|febrero|diciembre) de \d{4}/);
+    // El alta sigue adelante: sin fechas no se inventa ni se impide pagar.
+    expect(screen.queryByText(/no se puede contratar/i)).toBeNull();
   });
 
   it('bloquea la periodicidad mientras el alta está en curso y anunciar el importe de la sesión', async () => {
