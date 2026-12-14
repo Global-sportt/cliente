@@ -106,16 +106,29 @@ export function CodigosPage() {
     promotions.find((promotion) => promotion.discountCode?.id === code.id)?.name ??
     null;
 
-  const invalidate = async () => {
-    if (!establishmentId) return;
+  /**
+   * Sede del último render. La respuesta de una mutación lanzada en A no debe
+   * escribir en el borrador ni en los errores de la sede B.
+   */
+  const venueRef = useRef<string | null>(establishmentId);
+  venueRef.current = establishmentId;
+
+  /**
+   * Invalida la sede donde se lanzó la mutación aunque ya no esté activa: su
+   * listado sigue en caché y la API ya cambió.
+   */
+  const invalidate = async (venueId: string | null | undefined) => {
+    if (!venueId) return;
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: discountKeys.codes(establishmentId) }),
+      queryClient.invalidateQueries({ queryKey: discountKeys.codes(venueId) }),
       // El listado de promociones muestra el código asociado.
       queryClient.invalidateQueries({
-        queryKey: discountKeys.promotions(establishmentId),
+        queryKey: discountKeys.promotions(venueId),
       }),
     ]);
   };
+
+  type VenueContext = { venueId: string | null };
 
   const create = useMutation({
     mutationFn: async () => {
@@ -127,19 +140,23 @@ export function CodigosPage() {
       }
       return createDiscountCode(establishmentId, discountCodeCreateInput(draft, timeZone));
     },
-    onSuccess: async (created) => {
-      await invalidate();
+    onMutate: (): VenueContext => ({ venueId: establishmentId }),
+    onSuccess: async (created, _variables, context) => {
+      const venueId = context?.venueId ?? null;
+      await invalidate(venueId);
       toast.success({
         title: `Código ${created.code} creado`,
         message: `Descuento del ${created.percentage}% vigente hasta el ${formatDayKey(
           dayKeyFromInstant(created.validUntil, timeZone),
         )}.`,
       });
+      // Si el dueño ya escribe en otra sede, ese borrador no se toca.
+      if (venueId !== venueRef.current) return;
       setDraft(emptyDiscountCodeDraft(today));
       setErrors({});
       setFormError(null);
     },
-    onError: (error: unknown) => {
+    onError: (error: unknown, _variables, context) => {
       if (
         error &&
         typeof error === 'object' &&
@@ -147,6 +164,7 @@ export function CodigosPage() {
       ) {
         return;
       }
+      if ((context?.venueId ?? null) !== venueRef.current) return;
       const mapped = discountCodeFormErrors(error);
       setErrors(mapped.fields);
       // Lo escrito se conserva: el dueño corrige el código y reintenta.
@@ -175,14 +193,16 @@ export function CodigosPage() {
   const deactivate = useMutation({
     mutationFn: (code: DiscountCode) =>
       deactivateDiscountCode(establishmentId!, code.id),
-    onSuccess: async (saved) => {
-      await invalidate();
+    onMutate: (): VenueContext => ({ venueId: establishmentId }),
+    onSuccess: async (saved, _code, context) => {
+      await invalidate(context?.venueId ?? null);
       toast.success({
         title: 'Código desactivado',
         message: `${saved.code} ya no se puede canjear.`,
       });
     },
-    onError: (error: unknown) => {
+    onError: (error: unknown, _code, context) => {
+      if ((context?.venueId ?? null) !== venueRef.current) return;
       setFormError(discountCodeFormErrors(error).formError);
     },
   });

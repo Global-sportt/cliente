@@ -98,8 +98,10 @@ convocatoria por reserva (409), cupos 1–50, unión idempotente en la negación
 
 - Noticias y convocatorias van por HTTP (`src/api/news.ts`, `src/api/calls.ts`).
   No queda `localStorage` para ellas.
-- `src/mocks/ownerContentStore.ts` sigue guardando **solo promociones y
-  códigos** en `localStorage`: la API no expone esos módulos todavía.
+- Promociones y códigos también van por HTTP (`src/api/discounts.ts`, contra
+  `GET/POST /establishments/:id/promotions` y `.../discount-codes`). El
+  `src/mocks/ownerContentStore.ts` que las guardaba en `localStorage` quedó sin
+  consumidores: nada del contenido del panel se persiste en el navegador.
 - El panel lista las noticias de la sede (`GET /establishments/:id/news`) y, si
   el permiso es de plataforma, las generales (`GET /news`). No ofrece editar,
   desactivar ni borrar porque el API no tiene esos endpoints.

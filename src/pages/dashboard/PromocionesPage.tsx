@@ -166,21 +166,39 @@ export function PromocionesPage() {
     [codes, promotions, editingId],
   );
 
-  const invalidate = async () => {
-    if (!establishmentId) return;
+  /**
+   * Sede del último render. Las respuestas tardías se comparan contra ella:
+   * una mutación lanzada en la sede A no debe escribir en el borrador, el
+   * detalle ni los errores de la sede B.
+   */
+  const venueRef = useRef<string | null>(establishmentId);
+  venueRef.current = establishmentId;
+
+  /**
+   * Invalida siempre la sede donde se lanzó la mutación, aunque el dueño ya
+   * haya cambiado a otra: el listado de A sigue cacheado y la API ya cambió.
+   */
+  const invalidate = async (venueId: string | null | undefined) => {
+    if (!venueId) return;
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: discountKeys.promotions(establishmentId),
+        queryKey: discountKeys.promotions(venueId),
       }),
       // Asociar o desasociar un código cambia el listado de códigos.
       queryClient.invalidateQueries({
-        queryKey: discountKeys.codes(establishmentId),
+        queryKey: discountKeys.codes(venueId),
       }),
     ]);
   };
 
   const ZONE_PENDING_MESSAGE =
     'Esperando la zona horaria de la sede. Vuelve a intentarlo en un momento.';
+
+  /** La sede y el modo de la edición se fijan al enviar, no al responder. */
+  type SaveContext = {
+    venueId: string | null;
+    editing?: boolean;
+  };
 
   const save = useMutation({
     mutationFn: async () => {
@@ -213,20 +231,27 @@ export function PromocionesPage() {
       }
       return createPromotion(establishmentId, promotionCreateInput(draft, timeZone));
     },
-    onSuccess: async (saved) => {
-      await invalidate();
+    onMutate: (): SaveContext => ({
+      venueId: establishmentId,
+      editing: Boolean(editingId),
+    }),
+    onSuccess: async (saved, _variables, context) => {
+      const venueId = context?.venueId ?? null;
+      await invalidate(venueId);
       toast.success({
-        title: editingId ? 'Promoción actualizada' : 'Promoción publicada',
+        title: context?.editing ? 'Promoción actualizada' : 'Promoción publicada',
         message: `${saved.name} quedó ${
           saved.active ? 'activa' : 'inactiva'
         } para la sede.`,
       });
+      // Lo que el dueño escribió en otra sede mientras tanto es suyo.
+      if (venueId !== venueRef.current) return;
       setEditingId(null);
       setDraft(emptyDraft(today));
       setErrors({});
       setFormError(null);
     },
-    onError: (error: unknown) => {
+    onError: (error: unknown, _variables, context) => {
       if (
         error &&
         typeof error === 'object' &&
@@ -234,6 +259,7 @@ export function PromocionesPage() {
       ) {
         return;
       }
+      if ((context?.venueId ?? null) !== venueRef.current) return;
       const mapped = promotionFormErrors(error);
       setErrors(mapped.fields);
       // El formulario conserva lo escrito para que el dueño corrija o reintente.
@@ -246,14 +272,18 @@ export function PromocionesPage() {
       updatePromotion(establishmentId!, promotion.id, {
         active: !promotion.active,
       }),
-    onSuccess: async (saved) => {
-      await invalidate();
+    onMutate: (): SaveContext => ({
+      venueId: establishmentId,
+    }),
+    onSuccess: async (saved, _promotion, context) => {
+      await invalidate(context?.venueId ?? null);
       toast.success({
         title: saved.active ? 'Promoción reactivada' : 'Promoción desactivada',
         message: saved.name,
       });
     },
-    onError: (error: unknown) => {
+    onError: (error: unknown, _promotion, context) => {
+      if ((context?.venueId ?? null) !== venueRef.current) return;
       setFormError(promotionFormErrors(error).formError);
     },
   });
@@ -269,16 +299,20 @@ export function PromocionesPage() {
         endsAt: dayEndIso(value, timeZone),
       });
     },
-    onSuccess: async (saved) => {
-      await invalidate();
+    onMutate: (): SaveContext & { timeZone: string } => ({
+      venueId: establishmentId,
+      timeZone,
+    }),
+    onSuccess: async (saved, _value, context) => {
+      await invalidate(context?.venueId ?? null);
       toast.success({
         title: 'Vigencia actualizada',
         message: `Ahora termina el ${formatDayKey(
-          promotionDraftFrom(saved, timeZone).endsAt,
+          promotionDraftFrom(saved, context?.timeZone ?? timeZone).endsAt,
         )}.`,
       });
     },
-    onError: (error: unknown) => {
+    onError: (error: unknown, _value, context) => {
       if (
         error &&
         typeof error === 'object' &&
@@ -286,6 +320,8 @@ export function PromocionesPage() {
       ) {
         return;
       }
+      // El aviso es del detalle de la sede que guardó, no del que se ve ahora.
+      if ((context?.venueId ?? null) !== venueRef.current) return;
       const mapped = promotionFormErrors(error);
       setValidityError(mapped.formError ?? mapped.fields.endsAt ?? null);
     },

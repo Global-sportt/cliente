@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
@@ -117,6 +117,13 @@ export function NoticiasPage() {
     retry: shouldRetry,
   });
 
+  /**
+   * Sede del último render: una respuesta tardía de la sede A no escribe en el
+   * borrador ni en los errores de la sede B.
+   */
+  const venueRef = useRef<string | null>(data.establishmentId ?? null);
+  venueRef.current = data.establishmentId ?? null;
+
   const publish = useMutation({
     mutationFn: (input: { title: string; body: string; endsAt?: string; scope: NewsScope }) =>
       input.scope === 'general'
@@ -130,7 +137,10 @@ export function NoticiasPage() {
             body: input.body,
             ...(input.endsAt ? { endsAt: input.endsAt } : {}),
           }),
-    onSuccess: (_created, input) => {
+    onMutate: (): { venueId: string | null } => ({
+      venueId: data.establishmentId ?? null,
+    }),
+    onSuccess: (_created, input, context) => {
       toast.success({
         title: 'Noticia publicada',
         message:
@@ -138,10 +148,21 @@ export function NoticiasPage() {
             ? 'Ya está en el feed público de todo el portal.'
             : 'Ya está en el feed público de esta sede.',
       });
+      // La noticia entra en el listado de la sede donde se publicó (aunque ya
+      // no esté activa) y en el feed público.
+      const origin = context?.venueId ?? null;
+      if (input.scope === 'general') {
+        void queryClient.invalidateQueries({ queryKey: newsKeys.general(LIST_QUERY) });
+      } else if (origin) {
+        void queryClient.invalidateQueries({
+          queryKey: newsKeys.venue(origin, LIST_QUERY),
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['news', 'public'] });
+      // Si el dueño ya escribe en otra sede, ese borrador no se toca.
+      if (venueRef.current !== origin) return;
       setDraft(emptyDraft());
       setErrors({});
-      // La noticia entra en el listado de la sede y en el feed público.
-      void queryClient.invalidateQueries({ queryKey: ['news'] });
     },
     onError: (error) => {
       toast.error({ message: newsErrorMessage(error, 'publish') });
