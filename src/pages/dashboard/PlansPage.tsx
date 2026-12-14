@@ -84,8 +84,10 @@ export function PlansPage() {
   const [pendingVenueId, setPendingVenueId] = useState<string | null>(null);
   /** Sede visible ahora mismo, para juzgar respuestas que llegan tarde. */
   const currentVenue = useRef<string | null>(establishmentId ?? null);
+  const venueVersion = useRef(0);
   useEffect(() => {
     currentVenue.current = establishmentId ?? null;
+    venueVersion.current += 1;
     pendingIdentity.current = null;
     setPendingVenueId(null);
     setPendingSession(null);
@@ -196,9 +198,14 @@ export function PlansPage() {
       // La sede se captura al pedir la sesión: la respuesta vale para ella, no
       // para la que el dueño esté viendo cuando llegue.
       const venue = establishmentId!;
+      const version = venueVersion.current;
       const session = await startPendingPayment(venue);
       // Otra cuenta u otra sede: la sesión no se muestra ni se cobra.
-      if (currentSessionVersion() !== identity || currentVenue.current !== venue) {
+      if (
+        currentSessionVersion() !== identity ||
+        currentVenue.current !== venue ||
+        venueVersion.current !== version
+      ) {
         return null;
       }
       pendingIdentity.current = identity;
@@ -251,6 +258,7 @@ export function PlansPage() {
       // las del clic: entre ambas puede haber un logout, otra cuenta u otra sede.
       const identity = pendingIdentity.current;
       const venue = pendingVenueId;
+      const version = venueVersion.current;
       if (identity === null || venue === null) return false;
       if (!canOpenPending) return false;
       if (currentSessionVersion() !== identity || currentVenue.current !== venue) {
@@ -258,7 +266,7 @@ export function PlansPage() {
       }
       const opened = await openDavipayCheckout(session, 'onpage', {
         identity: () =>
-          pendingIdentity.current === identity &&
+          venueVersion.current === version &&
           currentSessionVersion() === identity &&
           currentVenue.current === venue,
       });
