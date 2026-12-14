@@ -264,8 +264,43 @@ describe('editor de datos de la sede', () => {
     );
   });
 
+  it('deshabilita todos los campos editables, incluida la llave, mientras guarda', async () => {
+    renderForm({ canEditTransferKey: true });
+    let finishPatch!: (value: EstablishmentDetail) => void;
+    api.updateEstablishment.mockImplementation(
+      () =>
+        new Promise<EstablishmentDetail>((resolve) => {
+          finishPatch = resolve;
+        }),
+    );
+
+    fireEvent.change(field('Dirección'), { target: { value: 'Calle 99' } });
+    fireEvent.change(field('Llave de transferencia'), {
+      target: { value: 'llave-nueva' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar datos de la sede' }));
+
+    await waitFor(() =>
+      expect(api.updateEstablishment).toHaveBeenCalledTimes(1),
+    );
+
+    // Mientras la mutación está en vuelo no se puede editar nada: ni el
+    // contacto ni la llave, para que el cuerpo enviado no quede a medias.
+    expect(field('Dirección').disabled).toBe(true);
+    expect(field('Ciudad').disabled).toBe(true);
+    expect(field('Teléfono de contacto').disabled).toBe(true);
+    expect(field('Llave de transferencia').disabled).toBe(true);
+
+    finishPatch(detail({ address: 'Calle 99' }));
+    await waitFor(() => expect(field('Dirección').disabled).toBe(false));
+    expect(field('Llave de transferencia').disabled).toBe(false);
+  });
+
   it('no encadena el PUT de la llave si la sesión cambió tras el PATCH', async () => {
     renderForm({ canEditTransferKey: true });
+    // La operación empieza con una sesión real: el cambio de versión se prueba
+    // con la misma cuenta, no entre anónimo y autenticado.
+    await login('first@example.test', 'password');
     let finishPatch!: (value: EstablishmentDetail) => void;
     api.updateEstablishment.mockImplementation(
       () =>
@@ -294,6 +329,9 @@ describe('editor de datos de la sede', () => {
 
   it('no rota la llave tras un 401 tardío del PATCH en otra sesión', async () => {
     renderForm({ canEditTransferKey: true });
+    // Igual que el caso anterior: first-user abre sesión antes del PATCH y
+    // vuelve a entrar como la misma cuenta para mover solo la versión.
+    await login('first@example.test', 'password');
     let rejectPatch!: (error: unknown) => void;
     api.updateEstablishment.mockImplementation(
       () =>

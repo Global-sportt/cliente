@@ -79,13 +79,26 @@ function removeDraftAt(storage: DraftStorage, key: string): void {
   }
 }
 
+/**
+ * Copia en memoria del borrador de una cuenta cuando el navegador rechaza
+ * persistirlo (cuota llena o política). Vive atada al id del dueño que lo
+ * adoptó: nunca se lee desde una clave anónima, así que otra cuenta de la
+ * misma pestaña no puede heredarla. Se descarta en cuanto la copia se guarda
+ * de verdad o el dueño limpia su borrador.
+ */
+const unpersistedOwnerDrafts = new Map<string, OwnerEstablishmentValues>();
+
 /** Devuelve el borrador solo si sigue siendo una sede válida. */
 export function readEstablishmentDraft(
   ownerUserId?: string | null,
 ): OwnerEstablishmentValues | null {
   const storage = draftStorage();
-  if (!storage) return null;
-  return readDraftAt(storage, draftKey(ownerUserId));
+  if (!ownerUserId) {
+    return storage ? readDraftAt(storage, ONBOARDING_DRAFT_KEY) : null;
+  }
+  const backup = unpersistedOwnerDrafts.get(ownerUserId) ?? null;
+  if (!storage) return backup;
+  return readDraftAt(storage, draftKey(ownerUserId)) ?? backup;
 }
 
 /** Guarda y devuelve el borrador normalizado; descarta claves desconocidas. */
@@ -95,10 +108,19 @@ export function saveEstablishmentDraft(
 ): OwnerEstablishmentValues {
   const storage = draftStorage();
   if (!storage) return ownerEstablishmentSchema.parse(values);
-  return writeDraftAt(storage, draftKey(ownerUserId), values);
+  const key = draftKey(ownerUserId);
+  const saved = writeDraftAt(storage, key, values);
+  if (ownerUserId) {
+    // Si esta vez sí se persistió, la copia de emergencia ya no hace falta;
+    // si el navegador vuelve a rechazarla, se conserva la última versión.
+    if (readDraftAt(storage, key)) unpersistedOwnerDrafts.delete(ownerUserId);
+    else unpersistedOwnerDrafts.set(ownerUserId, saved);
+  }
+  return saved;
 }
 
 export function clearEstablishmentDraft(ownerUserId?: string | null): void {
+  if (ownerUserId) unpersistedOwnerDrafts.delete(ownerUserId);
   const storage = draftStorage();
   if (!storage) return;
   removeDraftAt(storage, draftKey(ownerUserId));
@@ -126,11 +148,12 @@ export function clearEstablishmentDraftIfCurrent(
  * Primer borrador de la cuenta autenticada.
  *
  * Consume el borrador anónimo — el traspaso intencional tras iniciar sesión — y
- * lo mueve a la clave de la cuenta. Dos protecciones:
+ * lo mueve a la clave de la cuenta. Protecciones:
  *
- * - El traspaso se borra solo cuando la copia de la cuenta quedó realmente
- *   guardada: si el navegador rechaza la escritura, el borrador sigue en la
- *   clave anónima en vez de perderse.
+ * - El traspaso se consume siempre, también cuando la escritura por cuenta
+ *   falla (cuota llena o política): dejarlo en la clave anónima lo expondría a
+ *   otra cuenta que use la misma pestaña. En ese caso la copia queda en memoria
+ *   atada a esta cuenta, que la recupera aunque el fallo persista.
  * - Si la cuenta ya tenía su propio borrador, ese se conserva y no se pisa con
  *   el de un alta anterior; el traspaso se consume para que otra cuenta en la
  *   misma pestaña no lo herede.
@@ -139,20 +162,23 @@ export function adoptEstablishmentDraft(
   ownerUserId: string,
 ): OwnerEstablishmentValues | null {
   const storage = draftStorage();
-  if (!storage) return null;
-
   const ownKey = draftKey(ownerUserId);
-  const own = readDraftAt(storage, ownKey);
-  const anonymous = readDraftAt(storage, ONBOARDING_DRAFT_KEY);
+  const storedOwn = storage ? readDraftAt(storage, ownKey) : null;
+  const own = storedOwn ?? unpersistedOwnerDrafts.get(ownerUserId) ?? null;
+  const anonymous = storage ? readDraftAt(storage, ONBOARDING_DRAFT_KEY) : null;
 
-  if (!anonymous) return own;
+  if (!anonymous || !storage) return own;
   if (own) {
     removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
     return own;
   }
 
   const adopted = writeDraftAt(storage, ownKey, anonymous);
-  if (!readDraftAt(storage, ownKey)) return adopted;
   removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
+  if (readDraftAt(storage, ownKey)) {
+    unpersistedOwnerDrafts.delete(ownerUserId);
+  } else {
+    unpersistedOwnerDrafts.set(ownerUserId, adopted);
+  }
   return adopted;
 }

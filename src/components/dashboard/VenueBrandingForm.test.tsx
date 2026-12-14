@@ -310,7 +310,7 @@ describe('VenueBrandingForm', () => {
           finishUpload = resolve;
         }),
     );
-    const view = renderForm();
+    const { queryClient, unmount } = renderForm();
     const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {
       type: 'image/png',
     });
@@ -326,13 +326,20 @@ describe('VenueBrandingForm', () => {
     );
 
     // El formulario ya no está en pantalla, pero la mutación sigue en vuelo.
-    view.unmount();
+    unmount();
     await reenterSameAccount();
     finishUpload('https://cdn.example.com/est-1/profile/new.png');
 
-    await waitFor(() =>
-      expect(api.updateEstablishment).not.toHaveBeenCalled(),
-    );
+    // Sin el formulario, la única prueba de que la aserción negativa no es
+    // prematura es esperar a que QueryClient dé la mutación por terminada.
+    await waitFor(() => {
+      const mutations = queryClient.getMutationCache().getAll();
+      expect(mutations.length).toBeGreaterThan(0);
+      expect(mutations.every((entry) => entry.state.status !== 'pending')).toBe(
+        true,
+      );
+    });
+    expect(api.updateEstablishment).not.toHaveBeenCalled();
   });
 
   it('sin permiso muestra el aviso y no ofrece guardar ni quitar', () => {
