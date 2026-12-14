@@ -165,8 +165,15 @@ export function CodigosPage() {
       ) {
         return;
       }
-      if (context?.venueId !== venueRef.current || context?.revision !== revision.current) return;
+      if (context?.venueId !== venueRef.current) return;
       const mapped = discountCodeFormErrors(error);
+      if (context?.revision !== revision.current) {
+        toast.error({
+          title: 'No se creó el código enviado',
+          message: mapped.formError ?? 'Revisa los datos antes de volver a enviar.',
+        });
+        return;
+      }
       setErrors(mapped.fields);
       // Lo escrito se conserva: el dueño corrige el código y reintenta.
       setFormError(mapped.formError);

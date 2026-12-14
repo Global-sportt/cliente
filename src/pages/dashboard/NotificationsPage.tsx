@@ -23,21 +23,27 @@ import { formatMinor } from '../../dashboard/model';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { formatSchedule } from '../../dashboard/venueTime';
 
-// Las mutaciones pueden sobrevivir al desmontaje de la bandeja. La propiedad
-// del intento debe durar lo mismo que la caché donde se aplica la respuesta.
-const readAttempts = new WeakMap<QueryClient, Map<string, symbol>>();
+// Una confirmación de lectura prevalece sobre los fallos de cualquier otro
+// intento en vuelo, incluso si la bandeja se desmontó y volvió a abrirse.
+type ReadGroup = { pending: number; confirmed: boolean; latest: symbol };
+const readAttempts = new WeakMap<QueryClient, Map<string, ReadGroup>>();
 
 function beginRead(client: QueryClient, venueId: string, noticeId: string) {
-  const attempts = readAttempts.get(client) ?? new Map<string, symbol>();
+  const attempts = readAttempts.get(client) ?? new Map<string, ReadGroup>();
   readAttempts.set(client, attempts);
-  const key = JSON.stringify([venueId, noticeId]);
-  const token = Symbol();
   const session = currentSessionScope();
-  attempts.set(key, token);
-  return () => {
-    if (attempts.get(key) !== token) return false;
-    attempts.delete(key);
-    return currentSessionScope() === session;
+  const key = JSON.stringify([session, venueId, noticeId]);
+  const token = Symbol();
+  const group = attempts.get(key) ?? { pending: 0, confirmed: false, latest: token };
+  group.pending += 1;
+  group.latest = token;
+  attempts.set(key, group);
+  return (success: boolean) => {
+    group.pending -= 1;
+    if (!group.pending) attempts.delete(key);
+    if (currentSessionScope() !== session || group.confirmed) return false;
+    if (success) group.confirmed = true;
+    return success || group.latest === token;
   };
 }
 
@@ -100,8 +106,8 @@ export function NotificationsPage() {
     onSuccess: (receipt, input, context) => {
       // El leído pertenece a la sesión que lo marcó: una respuesta que llega
       // tras cambiar de cuenta no se escribe en la caché nueva.
-      if (!context?.finish()) return;
-      setReadFailedId(null);
+      if (!context?.finish(true)) return;
+      setReadFailedId((id) => (id === input.notice.id ? null : id));
       queryClient.setQueryData<BookingNotice[]>(
         bookingNoticeKeys.list(input.establishmentId),
         (current) =>
@@ -118,7 +124,7 @@ export function NotificationsPage() {
     onError: (error, input, context) => {
       // Tras un cambio de sesión la caché ya no es la del aviso: revertir ahí
       // insertaría una lista vieja bajo otra cuenta.
-      if (!context?.finish()) return;
+      if (!context?.finish(false)) return;
       queryClient.setQueryData<BookingNotice[]>(context.key, (current) =>
         current?.map((item) =>
           item.id === context.noticeId && item.recipient.readAt === context.optimisticReadAt

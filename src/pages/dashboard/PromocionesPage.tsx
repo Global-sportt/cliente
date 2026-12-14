@@ -260,8 +260,15 @@ export function PromocionesPage() {
       ) {
         return;
       }
-      if (context?.venueId !== venueRef.current || context?.revision !== revision.current) return;
+      if (context?.venueId !== venueRef.current) return;
       const mapped = promotionFormErrors(error);
+      if (context?.revision !== revision.current) {
+        toast.error({
+          title: 'No se guardó la promoción enviada',
+          message: mapped.formError ?? 'Revisa los datos antes de volver a enviar.',
+        });
+        return;
+      }
       setErrors(mapped.fields);
       // El formulario conserva lo escrito para que el dueño corrija o reintente.
       setFormError(mapped.formError);

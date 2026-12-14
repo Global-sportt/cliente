@@ -95,7 +95,7 @@ function defer(): Deferred {
   return { promise, release };
 }
 
-/** POST en vuelo: la prueba decide cuándo responde. */
+/** Escritura en vuelo: la prueba decide cuándo responde. */
 const inFlight = { post: null as Deferred | null };
 
 function handler(config: { url?: string; method?: string }): TransportReply | Promise<TransportReply> {
@@ -118,7 +118,7 @@ function handler(config: { url?: string; method?: string }): TransportReply | Pr
   if (url.endsWith('/news') && method === 'get') {
     return { status: 200, data: { items: [], nextCursor: null, hasMore: false } };
   }
-  if (method === 'post' && inFlight.post) {
+  if ((method === 'post' || method === 'patch') && inFlight.post) {
     return inFlight.post.promise;
   }
   return { status: 404, data: { code: 'NOT_FOUND' } };
@@ -154,6 +154,29 @@ afterEach(() => {
 });
 
 describe('PromocionesPage · respuesta diferida al cambiar de sede', () => {
+  it('avisa del rechazo de la promoción y conserva la descripción posterior', async () => {
+    inFlight.post = defer();
+    renderPage(<PromocionesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar Promo Norte' }));
+    await screen.findByDisplayValue('Promo Norte');
+    const description = screen.getByLabelText(/^Descripción/) as HTMLTextAreaElement;
+    fireEvent.change(description, { target: { value: 'Enviada' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() =>
+      expect(transport.requests.some((r) => r.method?.toLowerCase() === 'patch')).toBe(true),
+    );
+    fireEvent.change(description, { target: { value: 'Nueva edición' } });
+    inFlight.post.release({ status: 403, data: { code: 'FORBIDDEN' } });
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith({
+        title: 'No se guardó la promoción enviada',
+        message: expect.stringMatching(/no tiene permiso/i),
+      }),
+    );
+    expect(description.value).toBe('Nueva edición');
+    expect(description.getAttribute('aria-invalid')).toBeNull();
+  });
+
   it('mantiene la edición abierta mientras se confirma otra promoción de la misma sede', async () => {
     inFlight.post = defer();
     renderPage(<PromocionesPage />);
@@ -208,6 +231,27 @@ describe('PromocionesPage · respuesta diferida al cambiar de sede', () => {
 });
 
 describe('CodigosPage · respuesta diferida al cambiar de sede', () => {
+  it('avisa del rechazo del código y conserva el nuevo porcentaje', async () => {
+    inFlight.post = defer();
+    renderPage(<CodigosPage />);
+    fireEvent.change(await screen.findByLabelText(/^Código promocional/), {
+      target: { value: 'VERANO10' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear código promocional' }));
+    await waitFor(() => expect(posted()).toBe(true));
+    const percentage = screen.getByLabelText(/^Porcentaje de descuento/) as HTMLInputElement;
+    fireEvent.change(percentage, { target: { value: '32' } });
+    inFlight.post.release({ status: 403, data: { code: 'FORBIDDEN' } });
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith({
+        title: 'No se creó el código enviado',
+        message: expect.stringMatching(/no tiene permiso/i),
+      }),
+    );
+    expect(percentage.value).toBe('32');
+    expect(percentage.getAttribute('aria-invalid')).toBeNull();
+  });
+
   it('conserva el borrador creado al volver a la primera sede', async () => {
     inFlight.post = defer();
     renderPage(<CodigosPage />);
