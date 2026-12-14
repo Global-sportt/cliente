@@ -172,6 +172,21 @@ function serverFieldErrors(error: unknown): SpaceFormErrors {
   return errors;
 }
 
+/**
+ * `true` si la operación sigue perteneciendo a la sesión que la inició. Se usa
+ * antes y después de cada paso que espera (una escritura, la subida o una
+ * invalidación de caché que dispara refetches) para no cerrar el formulario
+ * como guardado bajo otra cuenta.
+ */
+function sameSession(startedBy: SessionScope): boolean {
+  try {
+    assertSessionScope(startedBy);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface CourtFormProps {
   establishmentId: string;
   currency: string;
@@ -312,17 +327,29 @@ export function CourtForm({
       return saved;
     },
     onSuccess: async (saved, input) => {
-      try {
-        assertSessionScope(input.startedBy);
-      } catch {
-        // La cancha quedó en la API, pero este formulario ya no pertenece a la
-        // sesión que la guardó: no se invalida la lista ni se cierra como
-        // guardada.
-        return;
-      }
+      // La cancha quedó en la API, pero este formulario ya no pertenece a la
+      // sesión que la guardó: no se invalida la lista ni se cierra como
+      // guardada.
+      if (!sameSession(input.startedBy)) return;
       await queryClient.invalidateQueries({
         queryKey: establishmentKeys.spaces(establishmentId),
       });
+      // La invalidación dispara refetches: si la sesión cambió mientras
+      // viajaban, la disponibilidad no se pide bajo la cuenta nueva.
+      if (!sameSession(input.startedBy)) return;
+      // Guardar la grilla o la tarifa cambia las franjas que la API devuelve:
+      // la disponibilidad cacheada de esta cancha (todas las fechas) deja de
+      // valer, incluso cuando ya era la cancha seleccionada en la página y no
+      // hay cambio de selección que la refresque.
+      await queryClient.invalidateQueries({
+        queryKey: establishmentKeys.availabilityForSpace(
+          establishmentId,
+          saved.id,
+        ),
+      });
+      // Último paso tardío: la caché ya quedó invalidada, pero cerrar el
+      // formulario como guardado es del envío original, no de la sesión nueva.
+      if (!sameSession(input.startedBy)) return;
       onSaved(saved);
     },
   });

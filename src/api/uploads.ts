@@ -1,3 +1,7 @@
+import {
+  assertSessionScope,
+  currentSessionScope,
+} from './sessionScope';
 import { requestForCurrentSession } from './client';
 
 /**
@@ -174,12 +178,20 @@ export async function uploadToSignedUrl(
   }
 }
 
-/** Firma, sube y devuelve la URL pública que se guarda en la cancha. */
+/**
+ * Firma, sube y devuelve la URL pública que se guarda en la cancha.
+ *
+ * Se ata a la sesión que abre la subida: el PUT firmado no pasa por el cliente
+ * del portal, así que una carga iniciada por A que termina tras entrar B
+ * devolvería a quien llamó una URL que ya no le pertenece. En ese caso se
+ * descarta con `SESSION_CHANGED` en vez de entregarla.
+ */
 export async function uploadSpaceImage(
   establishmentId: string,
   spaceId: string,
   file: File,
 ): Promise<string> {
+  const startedBy = currentSessionScope();
   const validation = validateImageFile(file);
   if (!validation.ok) throw new Error(validation.error);
 
@@ -188,7 +200,9 @@ export async function uploadSpaceImage(
     contentType: validation.contentType,
     sizeBytes: validation.sizeBytes,
   });
+  assertSessionScope(startedBy);
   await uploadToSignedUrl(ticket, file);
+  assertSessionScope(startedBy);
   return ticket.publicUrl;
 }
 
@@ -215,6 +229,7 @@ export async function uploadEstablishmentImage(
   establishmentId: string,
   file: File,
 ): Promise<string> {
+  const startedBy = currentSessionScope();
   const validation = validateImageFile(file);
   if (!validation.ok) throw new Error(validation.error);
 
@@ -222,6 +237,8 @@ export async function uploadEstablishmentImage(
     contentType: validation.contentType,
     sizeBytes: validation.sizeBytes,
   });
+  assertSessionScope(startedBy);
   await uploadToSignedUrl(ticket, file);
+  assertSessionScope(startedBy);
   return ticket.publicUrl;
 }
