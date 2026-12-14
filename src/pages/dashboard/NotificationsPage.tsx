@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   bookingNoticeKeys,
   fetchBookingNotices,
@@ -22,6 +22,24 @@ import {
 import { formatMinor } from '../../dashboard/model';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { formatSchedule } from '../../dashboard/venueTime';
+
+// Las mutaciones pueden sobrevivir al desmontaje de la bandeja. La propiedad
+// del intento debe durar lo mismo que la caché donde se aplica la respuesta.
+const readAttempts = new WeakMap<QueryClient, Map<string, symbol>>();
+
+function beginRead(client: QueryClient, venueId: string, noticeId: string) {
+  const attempts = readAttempts.get(client) ?? new Map<string, symbol>();
+  readAttempts.set(client, attempts);
+  const key = JSON.stringify([venueId, noticeId]);
+  const token = Symbol();
+  const session = currentSessionScope();
+  attempts.set(key, token);
+  return () => {
+    if (attempts.get(key) !== token) return false;
+    attempts.delete(key);
+    return currentSessionScope() === session;
+  };
+}
 
 export function NotificationsPage() {
   const data = useVenueData();
@@ -75,13 +93,14 @@ export function NotificationsPage() {
         key,
         noticeId: input.notice.id,
         previousReadAt,
-        startedBy: currentSessionScope(),
+        optimisticReadAt: readAt,
+        finish: beginRead(queryClient, input.establishmentId, input.notice.id),
       };
     },
     onSuccess: (receipt, input, context) => {
       // El leído pertenece a la sesión que lo marcó: una respuesta que llega
       // tras cambiar de cuenta no se escribe en la caché nueva.
-      if (context && currentSessionScope() !== context.startedBy) return;
+      if (!context?.finish()) return;
       setReadFailedId(null);
       queryClient.setQueryData<BookingNotice[]>(
         bookingNoticeKeys.list(input.establishmentId),
@@ -99,18 +118,17 @@ export function NotificationsPage() {
     onError: (error, input, context) => {
       // Tras un cambio de sesión la caché ya no es la del aviso: revertir ahí
       // insertaría una lista vieja bajo otra cuenta.
-      if (context && currentSessionScope() === context.startedBy) {
-        queryClient.setQueryData<BookingNotice[]>(context.key, (current) =>
-          current?.map((item) =>
-            item.id === context.noticeId
-              ? {
-                  ...item,
-                  recipient: { ...item.recipient, readAt: context.previousReadAt },
-                }
-              : item,
-          ),
-        );
-      }
+      if (!context?.finish()) return;
+      queryClient.setQueryData<BookingNotice[]>(context.key, (current) =>
+        current?.map((item) =>
+          item.id === context.noticeId && item.recipient.readAt === context.optimisticReadAt
+            ? {
+                ...item,
+                recipient: { ...item.recipient, readAt: context.previousReadAt },
+              }
+            : item,
+        ),
+      );
       setReadFailedId(input.notice.id);
       toast.error(apiMessage(error));
     },
