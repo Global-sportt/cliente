@@ -115,10 +115,11 @@ describe('borrador del alta de sede', () => {
       expect(readEstablishmentDraft('u-2')).toBeNull();
     });
 
-    it('conserva el traspaso si la copia de la cuenta no se pudo guardar', () => {
-      // El navegador rechaza escribir en la clave de la cuenta (cuota llena o
-      // política), pero el traspaso anónimo sigue guardado.
-      const data = new Map<string, string>([[ONBOARDING_DRAFT_KEY, JSON.stringify(draft)]]);
+    it('con la cuota llena no expone el traspaso a otra cuenta y el dueño lo recupera', () => {
+      // El navegador rechaza escribir la clave de la cuenta (cuota llena).
+      const data = new Map<string, string>([
+        [ONBOARDING_DRAFT_KEY, JSON.stringify(draft)],
+      ]);
       const ownKey = `${ONBOARDING_OWNER_DRAFT_PREFIX}u-1`;
       const storage = {
         getItem: (key: string) => data.get(key) ?? null,
@@ -137,12 +138,21 @@ describe('borrador del alta de sede', () => {
       });
 
       try {
-        // El formulario sigue mostrando los datos aunque no se hayan persistido.
+        // A adopta el traspaso aunque la copia por cuenta no se guarde.
         expect(adoptEstablishmentDraft('u-1')).toEqual(draft);
-        // Y el borrador no se da por consumido: sigue en la clave anónima.
-        expect(data.get(ONBOARDING_DRAFT_KEY)).toBe(JSON.stringify(draft));
-        expect(data.has(ownKey)).toBe(false);
+        // La clave anónima se consumió: B, en la misma pestaña, no lo ve.
+        expect(data.has(ONBOARDING_DRAFT_KEY)).toBe(false);
+        expect(adoptEstablishmentDraft('u-2')).toBeNull();
+        expect(readEstablishmentDraft('u-2')).toBeNull();
+        // A vuelve: lo recupera de memoria aunque el fallo de cuota persista.
+        expect(readEstablishmentDraft('u-1')).toEqual(draft);
+        expect(adoptEstablishmentDraft('u-1')).toEqual(draft);
+
+        // Y la copia se descarta cuando el dueño limpia su borrador.
+        clearEstablishmentDraft('u-1');
+        expect(readEstablishmentDraft('u-1')).toBeNull();
       } finally {
+        clearEstablishmentDraft('u-1');
         if (original) Object.defineProperty(window, 'sessionStorage', original);
       }
     });

@@ -251,7 +251,7 @@ export function VenueProfileForm({
         <input
           value={draft.address}
           maxLength={300}
-          disabled={!canEditProfile}
+          disabled={!canEditProfile || mutation.isPending}
           onChange={(event) => update('address', event.target.value)}
         />
       </label>
@@ -266,7 +266,7 @@ export function VenueProfileForm({
         <input
           value={draft.city}
           maxLength={120}
-          disabled={!canEditProfile}
+          disabled={!canEditProfile || mutation.isPending}
           onChange={(event) => update('city', event.target.value)}
         />
       </label>
@@ -281,7 +281,7 @@ export function VenueProfileForm({
         <input
           value={draft.contactPhone}
           maxLength={40}
-          disabled={!canEditProfile}
+          disabled={!canEditProfile || mutation.isPending}
           onChange={(event) => update('contactPhone', event.target.value)}
         />
       </label>
@@ -298,6 +298,7 @@ export function VenueProfileForm({
             <input
               value={draft.transferKey}
               maxLength={120}
+              disabled={mutation.isPending}
               onChange={(event) => updateKey(event.target.value)}
             />
           </label>
