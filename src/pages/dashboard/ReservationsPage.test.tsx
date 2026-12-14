@@ -700,6 +700,64 @@ describe('ReservationsPage', () => {
     expect(pressed.filter((value) => value === 'true')).toHaveLength(1);
   });
 
+  it('tras un 409 elige otra hora y reintenta con el cliente, el código y el pago intactos', async () => {
+    api.createTenantBooking.mockRejectedValueOnce(
+      new ApiError(409, {
+        status: 409,
+        code: 'SLOT_TAKEN',
+        message: 'La franja ya no está disponible.',
+        details: {
+          spaceId: 'c1',
+          alternatives: [
+            {
+              startsAt: '2026-12-05T17:00:00.000Z',
+              endsAt: '2026-12-05T18:00:00.000Z',
+              priceMinor: '4500000',
+              currency: 'COP',
+            },
+          ],
+        },
+      }),
+    );
+
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.change(screen.getByLabelText(/Código de descuento/), {
+      target: { value: 'VERANO10' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /Tarjeta/ }));
+    pickSlot(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() =>
+      expect(document.querySelector('.dash-range.is-conflict')).toBeTruthy(),
+    );
+
+    // El dueño suelta la franja que se ocupó y elige otra hora en la grilla.
+    pickSlot(0);
+    pickSlot(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(2));
+    // El reintento conserva cliente, código y método: solo cambió el horario.
+    expect(api.createTenantBooking).toHaveBeenLastCalledWith(
+      'est-1',
+      expect.objectContaining({
+        spaceId: 'c1',
+        playerId: 'player-1',
+        paymentMethod: 'card',
+        discountCode: 'VERANO10',
+        startsAt: '2026-12-05T16:00:00.000Z',
+        endsAt: '2026-12-05T17:00:00.000Z',
+      }),
+      expect.any(String),
+    );
+    expect(document.querySelector('.dash-range.is-conflict')).toBeNull();
+  });
+
   it('permite deseleccionar una franja que otra reserva ocupó después', async () => {
     const { client } = renderPage();
 

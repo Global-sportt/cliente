@@ -35,8 +35,18 @@ vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => ({ user: { displayName: 'Ana Pérez', email: 'ana@mock.test' } }),
 }));
 
-import { ApiError } from '../api/client';
+import { ApiError, login, logout } from '../api/client';
+import { installTransport } from '../api/testTransport';
 import { SpacesPage } from './SpacesPage';
+
+/** Promesa con resolvedor manual: sostiene una respuesta en vuelo. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolver) => {
+    resolve = resolver;
+  });
+  return { promise, resolve };
+}
 
 afterEach(cleanup);
 
@@ -332,6 +342,79 @@ describe('SpacesPage', () => {
     expect(
       await screen.findByText(/Esta sede está suspendida/),
     ).toBeTruthy();
+  });
+
+  it('reconsulta la disponibilidad de la cancha ya seleccionada al guardar su tarifa', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: 'Cancha Norte' });
+    // La primera cancha ya está consultada: guardarla no cambia la selección.
+    expect(await screen.findByText('10:00 – 11:00')).toBeTruthy();
+    const callsBefore = api.fetchSpaceAvailability.mock.calls.length;
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[0]);
+    fireEvent.change(screen.getByLabelText('Tarifa base por hora (COP)'), {
+      target: { value: '50000' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => expect(api.updateSpace).toHaveBeenCalledTimes(1));
+    // Guardar la tarifa cambia el precio de las franjas: la disponibilidad de
+    // la cancha seleccionada se vuelve a pedir sin esperar otro cambio.
+    await waitFor(() =>
+      expect(api.fetchSpaceAvailability.mock.calls.length).toBe(callsBefore + 1),
+    );
+    expect(api.fetchSpaceAvailability).toHaveBeenLastCalledWith(
+      'est-1',
+      'space-1',
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    );
+  });
+
+  it('no cierra el editor ni cambia la selección si la sesión cambió al guardar', async () => {
+    const transport = installTransport(({ url, data }) => {
+      if (url === '/auth/login') {
+        const body = JSON.parse(String(data ?? '{}')) as { email?: string };
+        return {
+          status: 200,
+          data: { user: { id: body.email ?? 'user-1' }, accessToken: 'tok' },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+    // El PATCH queda en vuelo mientras otra cuenta entra en la pestaña.
+    const gate = deferred<SpaceSummary>();
+    api.updateSpace.mockImplementation(() => gate.promise);
+
+    try {
+      await login('ana@test.com', 'secreta');
+      renderPage();
+      await screen.findByRole('heading', { name: 'Cancha Norte' });
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[0]);
+      fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+        target: { value: 'Cancha Norte 1' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await waitFor(() => expect(api.updateSpace).toHaveBeenCalledTimes(1));
+
+      await logout();
+      await login('beto@test.com', 'secreta');
+      gate.resolve({ ...space1, name: 'Cancha Norte 1' });
+
+      expect(
+        await screen.findByText(/La sesión cambió durante la operación/),
+      ).toBeTruthy();
+      // La respuesta llegó tarde para esta vista: el editor sigue abierto y la
+      // página no adopta la cancha guardada por la cuenta anterior.
+      expect(screen.getByRole('heading', { name: 'Editar cancha' })).toBeTruthy();
+      expect((screen.getByLabelText('Cancha') as HTMLSelectElement).value).toBe(
+        'space-1',
+      );
+    } finally {
+      await logout();
+      transport.restore();
+    }
   });
 
   it('usa la estructura y los estados del portal, sin cambiar el alta', async () => {
