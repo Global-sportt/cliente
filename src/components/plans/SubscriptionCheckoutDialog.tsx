@@ -66,6 +66,7 @@ export function SubscriptionCheckoutDialog({
   plan,
   defaultPeriodicity,
   paymentBlocked = false,
+  lastReadCount = 0,
   onClose,
   onVerifying,
   onVerify,
@@ -76,6 +77,12 @@ export function SubscriptionCheckoutDialog({
   defaultPeriodicity?: Periodicity;
   /** Con el estado de la suscripción sin verificar no se permite pagar. */
   paymentBlocked?: boolean;
+  /**
+   * Contador de lecturas exitosas del estado de la suscripción
+   * (`dataUpdateCount`). Retomar un pago tras perder una respuesta exige una
+   * lectura posterior a la del fallo: sin lectura nueva no se repite el POST.
+   */
+  lastReadCount?: number;
   onClose: () => void;
   /** Se invoca al cerrar el checkout del proveedor para refrescar el estado real. */
   onVerifying?: () => void;
@@ -100,6 +107,8 @@ export function SubscriptionCheckoutDialog({
   const [changedPayment, setChangedPayment] = useState<{
     session: SubscriptionCheckout;
     verdict: PendingPaymentCheck;
+    /** Llegó después de una respuesta perdida: se confirma a mano siempre. */
+    retaken?: boolean;
   } | null>(null);
   const [opening, setOpening] = useState(false);
   const [providerError, setProviderError] = useState<string | null>(null);
@@ -109,6 +118,12 @@ export function SubscriptionCheckoutDialog({
    * del período pendiente.
    */
   const [reconciling, setReconciling] = useState(false);
+  /**
+   * Retomar el pago tampoco se repite a ciegas: aquí se guarda el contador de
+   * lecturas que había cuando la respuesta se perdió. El POST vuelve a estar
+   * disponible solo cuando llega una lectura **posterior y exitosa**.
+   */
+  const [reopenReads, setReopenReads] = useState<number | null>(null);
   /**
    * Cerrar el diálogo mientras la API o el SDK siguen en curso no debe abrir
    * un checkout que la persona ya descartó.
@@ -190,19 +205,49 @@ export function SubscriptionCheckoutDialog({
         shownFingerprint,
         checkoutFingerprint(session),
       );
-      if (verdict === 'same') {
+      // Tras una respuesta perdida la sesión se confirma a mano aunque los datos
+      // coincidan: la que se mostró antes pudo quedar desfasada.
+      const retaken = reopenReads !== null;
+      setReopenReads(null);
+      if (verdict === 'same' && !retaken) {
         setCheckout(session);
         setShownFingerprint(checkoutFingerprint(session));
         setReconciling(false);
         void openSession(session);
         return;
       }
-      // Distinto o desconocido: se muestran los datos nuevos y no se envía
-      // nada al SDK hasta la confirmación explícita.
-      setChangedPayment({ session, verdict });
+      // Distinto, desconocido o retomado tras un fallo: se muestran los datos
+      // reales y no se envía nada al SDK hasta la confirmación explícita.
+      setChangedPayment({ session, verdict, retaken });
       setProviderError(null);
     },
+    onError: (error) => {
+      // Un 4xx es la negativa legítima del contrato: su mensaje se muestra tal
+      // cual y no se reconcilia nada.
+      if (!chargeOutcomeUncertain(error)) {
+        setReopenReads(null);
+        return;
+      }
+      // Sin respuesta, el POST pudo aplicarse: se bloquea repetirlo hasta que
+      // una lectura nueva y exitosa confirme el estado.
+      setReopenReads(lastReadCount);
+      setProviderError(null);
+      onVerify?.();
+    },
   });
+
+  /**
+   * Repetir el POST del pago pendiente exige una lectura del estado posterior al
+   * fallo: mientras no llegue —o si falla— el botón queda deshabilitado.
+   */
+  const reopenUnlocked =
+    reopenReads === null || lastReadCount > reopenReads;
+
+  /** Única entrada del reintento: nada se reenvía sin estado verificado. */
+  const retake = () => {
+    if (paymentBlocked || !reopenUnlocked) return;
+    reopen.mutate();
+  };
 
   const confirmChanged = () => {
     if (!changedPayment) return;
@@ -241,9 +286,11 @@ export function SubscriptionCheckoutDialog({
   const confirmation = changedPayment && (
     <div className="plan-checkout-note" role="alert">
       <p>
-        {changedPayment.verdict === 'changed'
-          ? 'El pago pendiente cambió respecto al que viste: revisa los datos nuevos antes de continuar.'
-          : 'No pudimos comparar este pago con el anterior: revisa los datos antes de continuar.'}{' '}
+        {changedPayment.retaken
+          ? 'No recibimos la respuesta cuando retomaste el pago: esta es la sesión que publica la API ahora. Revisa sus datos antes de continuar.'
+          : changedPayment.verdict === 'changed'
+            ? 'El pago pendiente cambió respecto al que viste: revisa los datos nuevos antes de continuar.'
+            : 'No pudimos comparar este pago con el anterior: revisa los datos antes de continuar.'}{' '}
         Referencia nueva{' '}
         <strong>{changedPayment.session.reference}</strong>, importe{' '}
         <strong>{formatPlanAmount(changedPayment.session.amountMinor)}</strong>{' '}
@@ -333,13 +380,13 @@ export function SubscriptionCheckoutDialog({
                   <button
                     type="button"
                     className="dash-lime"
-                    disabled={busy}
-                    onClick={() => reopen.mutate()}
+                    disabled={busy || !reopenUnlocked}
+                    onClick={retake}
                   >
                     {busy ? 'Abriendo pago…' : 'Volver a abrir el pago'}
                   </button>
                 )}
-                {paymentBlocked && onVerify && (
+                {(paymentBlocked || !reopenUnlocked) && onVerify && (
                   <button type="button" className="dash-lime" onClick={onVerify}>
                     Verificar estado
                   </button>
@@ -353,14 +400,34 @@ export function SubscriptionCheckoutDialog({
                 </button>
               </div>
 
-              {reopen.isError && (
+              {reopen.isError && chargeOutcomeUncertain(reopen.error) && (
+                <div className="plan-checkout-note" role="alert">
+                  <p>
+                    No recibimos la respuesta del pago pendiente: la API pudo
+                    abrirlo, así que no repetimos la solicitud.{' '}
+                    {reopenUnlocked
+                      ? 'El estado ya se verificó: puedes retomarlo cuando quieras.'
+                      : 'Verifica el estado; cuando la consulta llegue bien podrás retomarlo.'}
+                  </p>
+                  {!reopenUnlocked && onVerify && (
+                    <button
+                      type="button"
+                      className="dash-payment-secondary"
+                      onClick={onVerify}
+                    >
+                      Verificar estado
+                    </button>
+                  )}
+                </div>
+              )}
+              {reopen.isError && !chargeOutcomeUncertain(reopen.error) && (
                 <p className="dash-form-error" role="alert">
                   {apiMessage(reopen.error)}{' '}
                   <button
                     type="button"
                     className="dash-payment-secondary"
-                    disabled={busy || paymentBlocked}
-                    onClick={() => reopen.mutate()}
+                    disabled={busy || paymentBlocked || !reopenUnlocked}
+                    onClick={retake}
                   >
                     Reintentar
                   </button>
@@ -400,10 +467,16 @@ export function SubscriptionCheckoutDialog({
                 <legend>Periodicidad del cobro</legend>
                 {periodicities.map((option) => (
                   <label key={option} className="plan-consent">
+                    {/*
+                     * El nombre accesible explícito junta periodicidad y precio
+                     * por opción (Sonar S6853); el texto visual de al lado no se
+                     * duplica para lectores de pantalla.
+                     */}
                     <input
                       type="radio"
                       name="plan-periodicity"
                       value={option}
+                      aria-label={`${periodicityName(option)}: ${planPriceLabel(plan, option)}`}
                       checked={periodicity === option}
                       onChange={() => setPeriodicity(option)}
                     />
@@ -443,8 +516,8 @@ export function SubscriptionCheckoutDialog({
                   <button
                     type="button"
                     className="dash-lime"
-                    disabled={busy || paymentBlocked}
-                    onClick={() => reopen.mutate()}
+                    disabled={busy || paymentBlocked || !reopenUnlocked}
+                    onClick={retake}
                   >
                     {reopen.isPending ? 'Buscando el pago…' : 'Retomar pago pendiente'}
                   </button>

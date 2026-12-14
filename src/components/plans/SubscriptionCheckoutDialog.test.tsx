@@ -536,4 +536,90 @@ describe('SubscriptionCheckoutDialog', () => {
 
     expect(api.startSubscription).not.toHaveBeenCalled();
   });
+
+  it('nombra cada periodicidad con su precio para lectores de pantalla', () => {
+    renderDialog();
+
+    // El nombre accesible junta nombre y precio sin repetir el texto visible.
+    expect(screen.getByRole('radio', { name: 'Mensual: $ 49.900 / mes' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Trimestral: $ 134.730 / trimestre' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Anual: $ 479.040 / año' })).toBeTruthy();
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+  });
+
+  it('retomar sin respuesta no repite el POST hasta una lectura nueva y confirma la sesión', async () => {
+    api.startPendingPayment.mockRejectedValueOnce(
+      new ApiError(0, {
+        status: 0,
+        code: 'TIMEOUT',
+        message: 'timeout del proveedor',
+      }),
+    );
+    const { onVerify, render: rerender, openCheckout } = renderDialog({ lastReadCount: 1 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a abrir el pago' }));
+
+    expect(
+      await screen.findByText(/No recibimos la respuesta del pago pendiente/),
+    ).toBeTruthy();
+    // Se reconcilia el estado sin repetir el POST ni imprimir el texto técnico.
+    expect(onVerify).toHaveBeenCalledTimes(1);
+    expect(api.startPendingPayment).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/timeout del proveedor/)).toBeNull();
+    const blocked = screen.getByRole('button', {
+      name: 'Volver a abrir el pago',
+    }) as HTMLButtonElement;
+    expect(blocked.disabled).toBe(true);
+    fireEvent.click(blocked);
+    expect(api.startPendingPayment).toHaveBeenCalledTimes(1);
+
+    // Una lectura posterior y exitosa desbloquea el reintento.
+    rerender({ lastReadCount: 2 });
+    const unlocked = screen.getByRole('button', {
+      name: 'Volver a abrir el pago',
+    }) as HTMLButtonElement;
+    expect(unlocked.disabled).toBe(false);
+
+    api.startPendingPayment.mockResolvedValue(session);
+    fireEvent.click(unlocked);
+
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledTimes(2));
+    // La sesión retomada se confirma a mano: no se entrega sola al SDK.
+    expect(
+      await screen.findByText(/No recibimos la respuesta cuando retomaste el pago/),
+    ).toBeTruthy();
+    expect(openCheckout).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y abrir el pago' }));
+
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(2));
+    expect(openCheckout.mock.calls[1][0]).toEqual(session);
+  });
+
+  it('un 4xx al retomar muestra su mensaje directo, sin reconciliar ni bloquear', async () => {
+    api.startPendingPayment.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'NOTHING_TO_PAY',
+        message: 'No hay un período pendiente de pago.',
+      }),
+    );
+    const { onVerify } = renderDialog({ lastReadCount: 1 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a abrir el pago' }));
+
+    expect(await screen.findByText(/No hay un período pendiente de pago/)).toBeTruthy();
+    expect(screen.queryByText(/No recibimos la respuesta del pago pendiente/)).toBeNull();
+    expect(onVerify).not.toHaveBeenCalled();
+    const retry = screen.getByRole('button', { name: 'Reintentar' }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledTimes(2));
+  });
 });
