@@ -17,6 +17,9 @@ const session = vi.hoisted(() => ({
 }));
 
 vi.mock('../api/client', () => ({
+  fetchResidenceCities: vi.fn().mockResolvedValue([
+    { code: '11001', name: 'Bogotá', department: 'Bogotá D.C.' },
+  ]),
   restoreSession: vi.fn().mockResolvedValue(null),
   setSessionListener: vi.fn((listener: (value: unknown) => void) => {
     session.listener = listener;
