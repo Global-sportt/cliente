@@ -144,6 +144,10 @@ function deferDetail() {
 }
 
 beforeEach(() => {
+  // Fecha fija (solo `Date`, no los temporizadores): hoy es el 18 de diciembre
+  // en Auckland, antes del cierre del 20 que la prueba compara.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-18T00:00:00.000Z'));
   toast.success.mockReset();
   toast.error.mockReset();
   venueDetail.mode = 'pending';
@@ -157,6 +161,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   transport.restore();
+  vi.useRealTimers();
 });
 
 describe('PromocionesPage · zona real de la sede', () => {
@@ -259,5 +264,34 @@ describe('PromocionesPage · zona real de la sede', () => {
     expect((screen.getByLabelText(/^Fecha de fin/) as HTMLInputElement).value).toBe(
       '2026-12-20',
     );
+  });
+
+  it('no pisa el borrador escrito a mano cuando la zona llega después', async () => {
+    deferDetail();
+    renderPage();
+    await screen.findByText('Noche de fútbol');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Noche de fútbol' }));
+    expect(screen.getByText(/para precargar la vigencia/)).toBeTruthy();
+
+    // Sin esperar la zona, la persona empieza a redactar una promoción nueva.
+    fireEvent.change(screen.getByLabelText(/^Nombre/), {
+      target: { value: 'Promo escrita a mano' },
+    });
+    expect(screen.queryByText(/para precargar la vigencia/)).toBeNull();
+
+    venueDetail.mode = 'ready';
+    await act(async () => {
+      venueDetail.resolve?.();
+    });
+    // La zona ya llegó: la edición diferida quedó cancelada por el tecleo.
+    await waitFor(() =>
+      expect(screen.queryByText(/Cargando la zona horaria/)).toBeNull(),
+    );
+
+    expect((screen.getByLabelText(/^Nombre/) as HTMLInputElement).value).toBe(
+      'Promo escrita a mano',
+    );
+    expect(screen.getByRole('button', { name: 'Publicar promoción' })).toBeTruthy();
   });
 });

@@ -376,6 +376,9 @@ export function PromocionesPage() {
   };
 
   const set = <K extends keyof PromotionDraft>(key: K, value: PromotionDraft[K]) => {
+    // Escribir a mano cancela la edición diferida: cuando llegue la zona no
+    // puede pisar el borrador que la persona está redactando.
+    setPendingEditId(null);
     setDraft((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: undefined }));
     setFormError(null);
