@@ -213,6 +213,60 @@ describe('checkout y cotización: campos opcionales', () => {
     });
   });
 
+  it('no publica período: la sesión nunca hereda fechas de «Mi plan»', async () => {
+    // `checkoutView` de la API real devuelve solo subscriptionId, chargeId,
+    // reference, amountMinor, currency y checkout.
+    transport.setHandler(() => ({ status: 201, data: checkout }));
+
+    const session = await startSubscription('est-1', {
+      planId: 'basic',
+      periodicity: 'monthly',
+    });
+
+    expect(session.period).toBeNull();
+    expect(session).not.toHaveProperty('currentPeriod');
+    expect(session).toMatchObject({
+      reference: 'ref-1',
+      amountMinor: '49900',
+      currency: 'COP',
+      checkout: { sessionId: 'session-1' },
+    });
+  });
+
+  it('solo toma el período de la sesión cuando la API lo publica completo', async () => {
+    transport.setHandler(() => ({
+      status: 201,
+      data: { ...checkout, period: { startsAt: '2027-01-01T00:00:00.000Z' } },
+    }));
+
+    const partial = await startSubscription('est-1', {
+      planId: 'basic',
+      periodicity: 'monthly',
+    });
+    // Un período a medias es desconocido: no se completa con otra lectura.
+    expect(partial.period).toBeNull();
+
+    transport.setHandler(() => ({
+      status: 201,
+      data: {
+        ...checkout,
+        period: {
+          startsAt: '2027-01-01T00:00:00.000Z',
+          endsAt: '2027-02-01T00:00:00.000Z',
+        },
+      },
+    }));
+
+    const full = await startSubscription('est-1', {
+      planId: 'basic',
+      periodicity: 'monthly',
+    });
+    expect(full.period).toEqual({
+      startsAt: '2027-01-01T00:00:00.000Z',
+      endsAt: '2027-02-01T00:00:00.000Z',
+    });
+  });
+
   it('completa la cotización y rechaza la que no es objeto', async () => {
     transport.setHandler(() => ({
       status: 201,

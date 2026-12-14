@@ -111,6 +111,13 @@ usan las rutas y el menú del panel.
   `http(s)`: `SUBSCRIPTION_CHECKOUT_*` (502).
 - Al cerrar el checkout el portal **no** declara el pago: refresca la suscripción y muestra que
   el plan espera la confirmación del proveedor.
+- La sesión solo publica `subscriptionId`, `chargeId`, `reference`, `amountMinor`, `currency` y
+  `checkout`: **no trae el período**. El portal nunca hereda las fechas de «Mi plan» para esa
+  sesión; enseña la referencia y el importe reales y, si el pago cambió o no se puede comprobar,
+  exige una confirmación explícita antes de abrir el checkout.
+- Un alta o un pago **sin respuesta** (red, timeout, 5xx) no se repite a ciegas: se refresca la
+  suscripción y se puede retomar el período pendiente con su referencia e importe reales. Los
+  `4xx` del contrato (`SUBSCRIPTION_ALREADY_EXISTS`, `NOTHING_TO_PAY`, …) se muestran tal cual.
 - Ascenso en dos pasos: `upgrade-quote` devuelve el importe prorrateado del resto del ciclo
   (`amountMinor`, `remainingDays`, `expiresAt`); `upgrade` exige `confirmed: true` y cobra ese
   importe. El plan nuevo se aplica con el webhook.

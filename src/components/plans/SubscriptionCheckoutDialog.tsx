@@ -88,7 +88,6 @@ export function SubscriptionCheckoutDialog({
   ) => Promise<boolean | void>;
 }) {
   const titleId = useId();
-  const dialogRef = useModalFocus<HTMLDivElement>({ onEscape: onClose });
   const periodicities = planPeriodicities(plan);
   const [periodicity, setPeriodicity] = useState<Periodicity>(
     defaultPeriodicity && periodicities.includes(defaultPeriodicity)
@@ -211,20 +210,66 @@ export function SubscriptionCheckoutDialog({
     setCheckout(session);
     setShownFingerprint(checkoutFingerprint(session));
     setChangedPayment(null);
+    // La confirmación explícita cierra la reconciliación: el alta dejó de ser
+    // incierta y la apertura ya lleva los datos que la persona aceptó.
+    setReconciling(false);
     void openSession(session);
   };
 
   /**
    * Cerrar con una sesión creada —o con un alta incierta— no puede dejar «Mi
    * plan» con el estado anterior: se refresca la suscripción antes de cerrar.
+   * Escape pasa por aquí por la misma razón.
    */
   const closeDialog = () => {
-    if (checkout || reconciling) onVerify?.();
+    if (checkout || reconciling || changedPayment) onVerify?.();
     onClose();
   };
 
+  const dialogRef = useModalFocus<HTMLDivElement>({ onEscape: closeDialog });
+
   const unsupported = periodicities.length === 0;
   const busy = start.isPending || reopen.isPending || opening;
+
+  /**
+   * Pago pendiente que la API devolvió al retomarlo —también cuando el alta se
+   * quedó sin respuesta—: se muestran la referencia, el importe y el período
+   * reales de esa sesión y no se entrega nada al SDK hasta que la persona lo
+   * confirme. La API no publica el período, así que se dice «sin confirmar» en
+   * vez de reutilizar fechas de una consulta anterior.
+   */
+  const confirmation = changedPayment && (
+    <div className="plan-checkout-note" role="alert">
+      <p>
+        {changedPayment.verdict === 'changed'
+          ? 'El pago pendiente cambió respecto al que viste: revisa los datos nuevos antes de continuar.'
+          : 'No pudimos comparar este pago con el anterior: revisa los datos antes de continuar.'}{' '}
+        Referencia nueva{' '}
+        <strong>{changedPayment.session.reference}</strong>, importe{' '}
+        <strong>{formatPlanAmount(changedPayment.session.amountMinor)}</strong>{' '}
+        ({periodKeyLabel(sessionPeriodKey(changedPayment.session))}). No abrimos
+        el checkout hasta que lo confirmes.
+      </p>
+      <div className="plan-checkout-actions">
+        <button
+          type="button"
+          className="dash-lime"
+          disabled={busy || paymentBlocked}
+          onClick={confirmChanged}
+        >
+          {opening ? 'Abriendo pago…' : 'Confirmar y abrir el pago'}
+        </button>
+        <button
+          type="button"
+          className="dash-payment-secondary"
+          disabled={busy}
+          onClick={closeDialog}
+        >
+          Cancelar
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="dash-modal" role="presentation" onClick={closeDialog}>
@@ -281,38 +326,7 @@ export function SubscriptionCheckoutDialog({
                 cuenta.
               </p>
 
-              {changedPayment && (
-                <div className="plan-checkout-note" role="alert">
-                  <p>
-                    {changedPayment.verdict === 'changed'
-                      ? 'El pago pendiente cambió respecto al que viste: revisa los datos nuevos antes de continuar.'
-                      : 'No pudimos comparar este pago con el anterior: revisa los datos antes de continuar.'}{' '}
-                    Referencia nueva{' '}
-                    <strong>{changedPayment.session.reference}</strong>, importe{' '}
-                    <strong>{formatPlanAmount(changedPayment.session.amountMinor)}</strong>{' '}
-                    ({periodKeyLabel(sessionPeriodKey(changedPayment.session))}). No abrimos
-                    el checkout hasta que lo confirmes.
-                  </p>
-                  <div className="plan-checkout-actions">
-                    <button
-                      type="button"
-                      className="dash-lime"
-                      disabled={busy || paymentBlocked}
-                      onClick={confirmChanged}
-                    >
-                      {opening ? 'Abriendo pago…' : 'Confirmar y abrir el pago'}
-                    </button>
-                    <button
-                      type="button"
-                      className="dash-payment-secondary"
-                      disabled={busy}
-                      onClick={closeDialog}
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-                </div>
-              )}
+              {confirmation}
 
               <div className="plan-checkout-actions">
                 {!paymentBlocked && !changedPayment && (
@@ -333,11 +347,7 @@ export function SubscriptionCheckoutDialog({
                 <button
                   type="button"
                   className="dash-payment-secondary"
-                  onClick={() => {
-                    // Consultar el estado real no envía ninguna solicitud de pago.
-                    onVerify?.();
-                    onClose();
-                  }}
+                  onClick={closeDialog}
                 >
                   {paymentBlocked ? 'Cerrar' : 'Verificar estado'}
                 </button>
@@ -370,6 +380,11 @@ export function SubscriptionCheckoutDialog({
                 </p>
               )}
             </>
+          ) : changedPayment ? (
+            // La API devolvió el pago pendiente (alta sin respuesta o reintento):
+            // ni el formulario ni el alta se repiten; solo los datos reales de
+            // la sesión y su confirmación explícita.
+            confirmation
           ) : (
             <>
               <p className="plan-checkout-note">
