@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
+import type { CapabilityCode } from '../api/capabilities';
 import { Alert } from '../components/Alert';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { AccessDeniedPage } from '../pages/AccessDeniedPage';
@@ -6,6 +8,7 @@ import { useAuth } from './AuthProvider';
 import { SessionRestoreError } from './SessionRestoreError';
 import { authzGuardEnabled } from './guardMode';
 import type { PermissionScopeRequirement } from './permissionScope';
+import { useCapabilities } from './useCapabilities';
 import { usePermissions } from './usePermissions';
 import { routesPreviewOpen } from './routePreview';
 
@@ -38,30 +41,51 @@ export function ProtectedRoute() {
 }
 
 /**
- * Guardián por clave de permiso y alcance. La ruta declara la misma clave que
- * exige la API (`establishment:read`, `space:read`, `report:read`, …); nunca se
- * compara un grupo, un slug ni un rol.
+ * Guardián por clave de permiso y, si aplica, capacidad de plan. La ruta
+ * declara las mismas claves que exige la API (`establishment:read`,
+ * `space:read`, `report:read`, `noticias.crear`, …); nunca se compara un
+ * grupo, un slug, un rol ni un nombre de plan.
  *
- * Con `VITE_AUTHZ_GUARD=off` (por defecto) solo exige sesión: el portal se
- * desarrolla con el fixture porque `/auth/me/permissions` aún no está en
- * `develop`. Con `strict` aplica la instantánea que devuelve la API.
+ * En desarrollo el guard está apagado salvo `VITE_AUTHZ_GUARD=strict`; en una
+ * compilación de producción es estricto por defecto. Cuando la clave o la
+ * capacidad faltan se muestra la denegación y los `children` no se montan.
  */
 export function PermissionRoute({
   permission,
   scope = 'tenant',
+  capability,
+  platformPermission,
+  establishmentId: explicitEstablishmentId,
+  children,
 }: {
   permission: string;
   scope?: PermissionScopeRequirement;
+  capability?: CapabilityCode;
+  /**
+   * Permiso de plataforma que sustituye a la capacidad de la sede. Lo declara
+   * la misma tabla del menú (`panelAccess`): una noticia general la publica el
+   * Maestro sin depender del plan de una sede.
+   */
+  platformPermission?: string;
+  /**
+   * Sede contra la que se evalúan permiso y capacidad. En las rutas con
+   * `:establishmentId` se omite y se toma del parámetro; las pantallas del panel
+   * pasan la sede activa porque su URL no la lleva.
+   */
+  establishmentId?: string | null;
+  children?: ReactNode;
 }) {
   const { status } = useAuth();
-  const { establishmentId } = useParams();
+  const params = useParams();
+  const establishmentId = explicitEstablishmentId ?? params.establishmentId;
   const permissions = usePermissions(establishmentId);
+  const capabilities = useCapabilities(establishmentId, Boolean(capability));
   const location = useLocation();
 
   if (status === 'restore-error') return <SessionRestoreError />;
 
   if (routesPreviewOpen()) {
-    return <Outlet />;
+    return children ? <>{children}</> : <Outlet />;
   }
 
   if (status === 'loading') {
@@ -79,22 +103,30 @@ export function PermissionRoute({
   }
 
   if (!authzGuardEnabled) {
-    return <Outlet />;
+    return children ? <>{children}</> : <Outlet />;
   }
 
-  if (permissions.isLoading) {
+  const capabilityLoading = Boolean(capability) && capabilities.isLoading;
+  if (permissions.isLoading || capabilityLoading) {
     return <FullPageLoader label="Comprobando tu acceso…" />;
   }
 
-  if (permissions.error) {
+  // Un fallo al leer las capacidades no concede ni niega: el guard no inventa
+  // una decisión de plan y la pantalla (con la API como autoridad) decide. Ese
+  // es el modo compatible con una API que aún no publica el endpoint.
+  const error = permissions.error;
+  if (error) {
     return (
       <main className="app-main">
-        <Alert error={permissions.error} />
+        <Alert error={error} />
         <div className="inline-actions">
           <button
             className="button button-ghost button-compact"
             type="button"
-            onClick={() => void permissions.refetch()}
+            onClick={() => {
+              void permissions.refetch();
+              if (capability) void capabilities.refetch();
+            }}
           >
             Reintentar
           </button>
@@ -109,18 +141,47 @@ export function PermissionRoute({
       permissions.membershipStatus === 'removed') &&
     permissions.permissions[permission] !== 'platform';
 
-  if (
-    membershipBlocked ||
-    !permissions.requirePermission(permission, { scope })
-  ) {
+  const missingPermission = !permissions.requirePermission(permission, {
+    scope,
+  });
+  // Una capacidad no acreditada no abre la ruta: ni el plan la excluye (contexto
+  // leído) ni el contrato no se pudo leer (404 sin publicar o 5xx transitorio).
+  // Sin verificación no se montan los `children`; el error se recupera con
+  // `Reintentar`. Una ruta sin `capability` no depende de esta lectura.
+  const capabilityKnown = capabilities.context !== null;
+  const capabilityUnverified = Boolean(capability) && capabilities.unverified;
+  /**
+   * Un permiso de plataforma sustituye a la capacidad de la sede: la pantalla
+   * opera sobre la plataforma (noticia general), no sobre el plan de una sede.
+   */
+  const platformScoped =
+    Boolean(platformPermission) &&
+    permissions.requirePermission(platformPermission!, { scope: 'platform' });
+  const missingCapability =
+    Boolean(capability) &&
+    !platformScoped &&
+    (capabilityUnverified ||
+      (capabilityKnown && !capabilities.hasCapability(capability!)));
+
+  if (membershipBlocked || missingPermission || missingCapability) {
     return (
       <AccessDeniedPage
         permission={permission}
+        capability={missingCapability ? capability : undefined}
+        capabilityUnverified={capabilityUnverified}
+        capabilityUnverifiedReason={
+          capabilities.contractMissing ? 'not-published' : 'unavailable'
+        }
+        onRetry={
+          capabilityUnverified && !capabilities.contractMissing
+            ? () => void capabilities.refetch()
+            : undefined
+        }
         scope={scope}
         membershipStatus={permissions.membershipStatus}
       />
     );
   }
 
-  return <Outlet />;
+  return children ? <>{children}</> : <Outlet />;
 }

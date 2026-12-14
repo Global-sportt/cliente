@@ -19,10 +19,12 @@ import { personName, STATUS_LABEL, type BookingView } from '../../dashboard/book
 import { formatMinor } from '../../dashboard/model';
 import { removeBookingById } from '../../dashboard/bookingList';
 import { useOwnerEvents } from '../../dashboard/useOwnerEvents';
+import { useCapabilities } from '../../auth/useCapabilities';
 import { useVenueData } from '../../dashboard/useVenueData';
 import { formatMonthTitle, formatSchedule, monthStart, shiftDate } from '../../dashboard/venueTime';
 import {
   EVENT_KIND_LABEL,
+  eventDurationLabel,
   eventRange,
   eventsForSpace,
   eventsOnDate,
@@ -44,6 +46,10 @@ export function CalendarPage() {
   const monthAnchor = visibleMonth ?? data.today;
 
   const ownerEvents = useOwnerEvents(data.establishmentId, data.today);
+  const capabilities = useCapabilities(data.establishmentId ?? undefined);
+  // `eventos.gestionar` es la capacidad de plan que exige la API para crear o
+  // borrar eventos; ver el calendario y las reservas no la necesita.
+  const canManageEvents = capabilities.hasCapability('eventos.gestionar');
 
   const agenda = useQuery({
     queryKey: venueKeys.agenda(data.establishmentId ?? 'none', day ?? ''),
@@ -96,6 +102,7 @@ export function CalendarPage() {
   const courtDayEvents = dayEvents.filter((event) => event.spaceId !== null);
 
   function removeEvent(event: OwnerEvent) {
+    if (!canManageEvents) return;
     const persisted = ownerEvents.removeEvent(event.id);
     if (persisted) {
       toast.success({
@@ -122,15 +129,21 @@ export function CalendarPage() {
           </p>
         </div>
         <div className="dash-page-actions">
-          <button
-            type="button"
-            className="button button-primary button-compact"
-            onClick={() => setEventOpen(true)}
-            disabled={!data.establishmentId}
-          >
-            <PlusGlyph />
-            Nuevo evento
-          </button>
+          {!data.establishmentId || canManageEvents ? (
+            <button
+              type="button"
+              className="button button-primary button-compact"
+              onClick={() => setEventOpen(true)}
+              disabled={!data.establishmentId}
+            >
+              <PlusGlyph />
+              Nuevo evento
+            </button>
+          ) : (
+            <span className="dash-demo-note">
+              Tu plan no incluye la gestión de eventos.
+            </span>
+          )}
           <VenueSwitch />
         </div>
       </header>
@@ -198,7 +211,10 @@ export function CalendarPage() {
         {globalDayEvents.length > 0 && (
           <article className="dash-card">
             <h3>Toda la sede</h3>
-            <EventList events={globalDayEvents} onRemove={removeEvent} />
+            <EventList
+              events={globalDayEvents}
+              onRemove={canManageEvents ? removeEvent : undefined}
+            />
           </article>
         )}
         {agenda.data?.spaces.map((space) => {
@@ -229,14 +245,22 @@ export function CalendarPage() {
                   })}
                 </ul>
               )}
-              {spaceEvents.length > 0 && <EventList events={spaceEvents} onRemove={removeEvent} />}
+              {spaceEvents.length > 0 && (
+                <EventList
+                  events={spaceEvents}
+                  onRemove={canManageEvents ? removeEvent : undefined}
+                />
+              )}
             </article>
           );
         })}
         {!agenda.data && courtDayEvents.length > 0 && (
           <article className="dash-card">
             <h3>Eventos por cancha</h3>
-            <EventList events={courtDayEvents} onRemove={removeEvent} />
+            <EventList
+              events={courtDayEvents}
+              onRemove={canManageEvents ? removeEvent : undefined}
+            />
           </article>
         )}
       </section>
@@ -250,7 +274,7 @@ export function CalendarPage() {
         }
         statusPending={statusChange.isPending}
       />
-      {eventOpen && data.establishmentId && (
+      {eventOpen && canManageEvents && data.establishmentId && (
         <OwnerEventDialog
           open={eventOpen}
           establishmentId={data.establishmentId}
@@ -269,7 +293,7 @@ function EventList({
   onRemove,
 }: {
   events: readonly OwnerEvent[];
-  onRemove: (event: OwnerEvent) => void;
+  onRemove?: (event: OwnerEvent) => void;
 }) {
   return (
     <ul className="dash-events">
@@ -278,19 +302,24 @@ function EventList({
           <span className="dash-event-dot" aria-hidden="true" />
           <span className="dash-event-body">
             <strong>{event.title}</strong>
-            <small>{eventRange(event)}</small>
+            <small>
+              {eventRange(event)}
+              {eventDurationLabel(event) ? ` · ${eventDurationLabel(event)}` : ''}
+            </small>
             {event.notes ? <small className="dash-event-notes">{event.notes}</small> : null}
           </span>
           <em className={`dash-event-kind is-${event.kind}`}>{EVENT_KIND_LABEL[event.kind]}</em>
-          <button
-            type="button"
-            className="content-icon-btn"
-            aria-label={`Eliminar ${event.title}`}
-            title="Eliminar evento"
-            onClick={() => onRemove(event)}
-          >
-            <TrashGlyph />
-          </button>
+          {onRemove ? (
+            <button
+              type="button"
+              className="content-icon-btn"
+              aria-label={`Eliminar ${event.title}`}
+              title="Eliminar evento"
+              onClick={() => onRemove(event)}
+            >
+              <TrashGlyph />
+            </button>
+          ) : null}
         </li>
       ))}
     </ul>

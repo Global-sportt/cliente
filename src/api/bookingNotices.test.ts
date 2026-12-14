@@ -4,12 +4,14 @@ import {
   approveBookingNotice,
   denyBookingNotice,
   fetchBookingNotices,
+  markBookingNoticeRead,
 } from './bookingNotices';
-import { setSessionListener } from './client';
-import { installTransport } from './testTransport';
+import { login, logout, setSessionListener } from './client';
+import { installTransport, runLateSessionSwitch } from './testTransport';
 
 const notice = {
   id: 'notice-1',
+  kind: 'created' as const,
   status: 'delivered' as const,
   attempts: 1,
   failureReason: null,
@@ -24,7 +26,11 @@ const notice = {
   totalMinor: '4500000',
   currency: 'COP',
   paymentMethod: 'cash' as const,
-  recipient: { role: 'staff' as const, status: 'delivered' as const },
+  recipient: {
+    role: 'staff' as const,
+    status: 'delivered' as const,
+    readAt: null,
+  },
   createdAt: '2026-12-04T19:00:00.000Z',
 };
 
@@ -70,6 +76,25 @@ describe('bookingNotices API', () => {
     expect(request.url).toBe('/establishments/est-1/booking-notices');
     expect(request.method).toBe('get');
     expect(request.params).toEqual({ limit: 25 });
+  });
+
+  it('marca el aviso como leído del destinatario autenticado', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: { noticeId: 'notice-1', readAt: '2026-12-13T10:00:00.000Z' },
+    }));
+
+    await expect(markBookingNoticeRead('est-1', 'notice-1')).resolves.toEqual({
+      noticeId: 'notice-1',
+      readAt: '2026-12-13T10:00:00.000Z',
+    });
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe(
+      '/establishments/est-1/booking-notices/notice-1/read',
+    );
+    expect(request.method).toBe('post');
+    expect(request.headers.get('X-CSRF-Token')).toBe('csrf-1');
   });
 
   it('aprueba la reserva del aviso con CSRF y sin cuerpo extra', async () => {
@@ -159,6 +184,13 @@ describe('bookingNotices API', () => {
   it('renueva la sesión una vez y reintenta la aprobación', async () => {
     let approveCalls = 0;
     transport.setHandler((config) => {
+      if (config.url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { id: 'user-1' }, accessToken: 'access-1' },
+        };
+      }
+      if (config.url === '/auth/logout') return { status: 204 };
       if (config.url?.endsWith('/approve')) {
         approveCalls += 1;
         if (approveCalls === 1) {
@@ -191,11 +223,17 @@ describe('bookingNotices API', () => {
       return { status: 200, data: {} };
     });
 
-    await expect(approveBookingNotice('est-1', 'bk-1')).resolves.toEqual(booking);
-    expect(approveCalls).toBe(2);
-    expect(
-      transport.requests.filter((request) => request.url === '/auth/refresh'),
-    ).toHaveLength(1);
+    // La renovación legítima de la misma cuenta sí reenvía la aprobación.
+    await login('ana@test.com', 'secreta');
+    try {
+      await expect(approveBookingNotice('est-1', 'bk-1')).resolves.toEqual(booking);
+      expect(approveCalls).toBe(2);
+      expect(
+        transport.requests.filter((request) => request.url === '/auth/refresh'),
+      ).toHaveLength(1);
+    } finally {
+      await logout();
+    }
   });
 
   it('una renovación fallida deja un solo intento y limpia la sesión', async () => {
@@ -271,5 +309,82 @@ describe('bookingNotices API', () => {
     expect(
       transport.requests.filter((request) => request.url === '/auth/csrf'),
     ).toHaveLength(1);
+  });
+
+  it('no marca leído bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () => markBookingNoticeRead('est-1', 'notice-1'),
+      { url: '/establishments/est-1/booking-notices/notice-1/read', method: 'post' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    // La marca no se reenvía: el leído pertenece a la sesión que lo abrió.
+    expect(
+      urls.filter(
+        (url) => url === '/establishments/est-1/booking-notices/notice-1/read',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('no lista los avisos bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () => fetchBookingNotices('est-1'),
+      { url: '/establishments/est-1/booking-notices', method: 'get' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(
+      urls.filter((url) => url === '/establishments/est-1/booking-notices'),
+    ).toHaveLength(1);
+  });
+
+  it('renueva la sesión de la misma cuenta y reintenta el marcado de leído', async () => {
+    let readCalls = 0;
+    transport.setHandler((config) => {
+      switch (config.url) {
+        case '/auth/login':
+          return {
+            status: 200,
+            data: { user: { id: 'user-1' }, accessToken: 'access-1' },
+          };
+        case '/auth/logout':
+          return { status: 204 };
+        case '/auth/refresh':
+          return {
+            status: 200,
+            data: { user: { id: 'user-1' }, accessToken: 'access-2' },
+          };
+        case '/establishments/est-1/booking-notices/notice-1/read':
+          readCalls += 1;
+          if (readCalls === 1) {
+            return {
+              status: 401,
+              data: { code: 'UNAUTHENTICATED', message: 'Sesión vencida.' },
+            };
+          }
+          return {
+            status: 200,
+            data: { noticeId: 'notice-1', readAt: '2026-12-13T10:00:00.000Z' },
+          };
+        default:
+          throw new Error(`Solicitud inesperada: ${config.url}`);
+      }
+    });
+
+    await login('ana@test.com', 'secreta');
+    try {
+      await expect(markBookingNoticeRead('est-1', 'notice-1')).resolves.toEqual({
+        noticeId: 'notice-1',
+        readAt: '2026-12-13T10:00:00.000Z',
+      });
+      expect(readCalls).toBe(2);
+      expect(
+        transport.requests.filter((request) => request.url === '/auth/refresh'),
+      ).toHaveLength(1);
+    } finally {
+      await logout();
+    }
   });
 });

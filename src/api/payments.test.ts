@@ -37,6 +37,7 @@ const recaudoPayload = {
       status: 'confirmed' as const,
       paymentMethod: 'cash' as const,
       totalMinor: '25000',
+      discountMinor: '0',
       currency: 'COP',
       cancelledAt: null,
     },

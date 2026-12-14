@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { PostAuthRedirect } from '../auth/PostAuthRedirect';
 import { useAuth } from '../auth/AuthProvider';
+import { safeInternalPath } from '../auth/safeRedirect';
 import { Alert } from '../components/Alert';
 import { AuthLayout } from '../components/AuthLayout';
 import { Field } from '../components/Field';
@@ -25,6 +26,10 @@ function rememberedEmail(): string {
 
 export function LoginPage() {
   const { status, login } = useAuth();
+  const location = useLocation();
+  const from = safeInternalPath(
+    (location.state as { from?: string } | null)?.from,
+  );
   const [problem, setProblem] = useState<unknown>(null);
   const [showPassword, setShowPassword] = useState(false);
   const storedEmail = rememberedEmail();
@@ -123,7 +128,7 @@ export function LoginPage() {
       </form>
 
       <ProviderDivider label="o" />
-      <GoogleButton />
+      <GoogleButton returnTo={from} />
 
       <p className="auth-switch">
         ¿Aún no tienes usuario?{' '}

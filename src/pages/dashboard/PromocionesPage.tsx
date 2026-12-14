@@ -1,8 +1,26 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { shouldRetry } from '../../api/client';
+import {
+  createPromotion,
+  discountKeys,
+  listDiscountCodes,
+  listPromotions,
+  promotionFormErrors,
+  updatePromotion,
+  type Promotion,
+} from '../../api/discounts';
+import {
+  establishmentKeys,
+  fetchSpaces,
+  type SpaceSummary,
+} from '../../api/establishments';
+import { usePermissions } from '../../auth/usePermissions';
+import { Alert } from '../../components/Alert';
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
 import { ContentDialog } from '../../components/dashboard/content/ContentDialog';
-import { ContentImageField } from '../../components/dashboard/content/ContentImageField';
 import {
   CalendarGlyph,
   CloseGlyph,
@@ -12,174 +30,341 @@ import {
   TagGlyph,
 } from '../../components/dashboard/content/ContentIcons';
 import {
-  CategoryChip,
   ContentField,
   ContentFilters,
-  DemoBadge,
   StatusPill,
   type ContentFilterCounts,
 } from '../../components/dashboard/content/ContentUi';
-import { useOwnerContent } from '../../dashboard/useOwnerContent';
-import { useVenueContext } from '../../dashboard/useVenueContext';
 import {
-  contentLabel,
-  contentState,
-  formatDate,
-  matchesFilter,
-  MOCK_CITY,
-  PROMOTION_CATEGORIES,
-  shiftDay,
-  todayKey,
+  assignableCodes,
+  emptyPromotionDraft,
+  formatDayKey,
+  promotionCreateInput,
+  promotionDraftFrom,
+  promotionFilterGroup,
+  promotionState,
+  promotionUpdateInput,
+  promoteStateLabel,
   validatePromotionDraft,
-  type ContentFilter,
-  type FieldErrors,
-  type Promotion,
-  type PromotionCategory,
   type PromotionDraft,
-} from '../../mocks/ownerContent';
-import {
-  createPromotion,
-  setPromotionStatus,
-  updatePromotion,
-} from '../../mocks/ownerContentStore';
+  type PromotionFieldErrors,
+  type PromotionStateName,
+} from '../../dashboard/promotions';
+import { useVenueContext } from '../../dashboard/useVenueContext';
+import { dayEndIso, dateInTimeZone } from '../../dashboard/venueTime';
+import type { ContentFilter } from '../../mocks/ownerContent';
 
-const TITLE_LIMIT = 100;
+const NAME_LIMIT = 80;
+const DESCRIPTION_LIMIT = 300;
+const FALLBACK_TIME_ZONE = 'America/Bogota';
 
-function emptyDraft(): PromotionDraft {
-  return {
-    title: '',
-    category: '',
-    description: '',
-    imageUrl: null,
-    startsAt: todayKey(),
-    endsAt: shiftDay(todayKey(), 7),
-  };
+const STATE_TONE: Record<PromotionStateName, 'ok' | 'off' | 'warn' | 'expired'> = {
+  active: 'ok',
+  scheduled: 'warn',
+  expired: 'expired',
+  inactive: 'off',
+};
+
+function emptyDraft(today: string): PromotionDraft {
+  return emptyPromotionDraft(today);
 }
 
+/**
+ * Promociones de la sede contra `src/modules/discounts` de la API.
+ *
+ * El código de descuento es opcional: la promoción se guarda igual y se puede
+ * asociar o desasociar después. La lista de códigos se lee del mismo contrato
+ * para ofrecer solo los que no están tomados por otra promoción.
+ */
 export function PromocionesPage() {
   const data = useVenueContext();
-  const content = useOwnerContent(data.establishmentId);
   const toast = useToast();
-  const today = data.today ?? todayKey();
+  const queryClient = useQueryClient();
+  const { requirePermission } = usePermissions(data.establishmentId ?? undefined);
 
-  const [draft, setDraft] = useState<PromotionDraft>(emptyDraft);
-  const [errors, setErrors] = useState<FieldErrors>({});
+  const timeZone = data.timeZone ?? FALLBACK_TIME_ZONE;
+  const today = data.today ?? dateInTimeZone(timeZone);
+  // Hasta que la ficha de la sede diga su zona real, `timeZone` es un relleno:
+  // guardar con él desplazaría la vigencia (un día entero en algunos casos), así
+  // que el formulario no guarda mientras la zona sea provisional.
+  const zoneReady = Boolean(data.timeZone);
+  const establishmentId = data.establishmentId;
+  const canRead = requirePermission('price:read');
+  const canManage = requirePermission('price:manage');
+
+  const promotionsQuery = useQuery({
+    queryKey: discountKeys.promotions(establishmentId ?? 'none'),
+    queryFn: () => listPromotions(establishmentId!),
+    enabled: Boolean(establishmentId) && canRead,
+    retry: shouldRetry,
+  });
+
+  const codesQuery = useQuery({
+    queryKey: discountKeys.codes(establishmentId ?? 'none'),
+    queryFn: () => listDiscountCodes(establishmentId!),
+    enabled: Boolean(establishmentId) && canRead,
+    retry: shouldRetry,
+  });
+
+  const spacesQuery = useQuery({
+    queryKey: establishmentKeys.spaces(establishmentId ?? 'none'),
+    queryFn: () => fetchSpaces(establishmentId!),
+    enabled: Boolean(establishmentId),
+    retry: shouldRetry,
+  });
+
+  const promotions = promotionsQuery.data ?? [];
+  const codes = codesQuery.data ?? [];
+  const spaces: SpaceSummary[] = spacesQuery.data ?? [];
+
+  const [draft, setDraft] = useState<PromotionDraft>(() => emptyDraft(today));
+  const [errors, setErrors] = useState<PromotionFieldErrors>({});
+  const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** Edición pedida antes de conocer la zona real de la sede. */
+  const [pendingEditId, setPendingEditId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ContentFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [validity, setValidity] = useState('');
   const [validityError, setValidityError] = useState<string | null>(null);
+  /** Si el dueño ya escribió la vigencia del detalle, su valor manda. */
+  const validityTouched = useRef(false);
 
-  useEffect(() => {
-    setSelectedId(null);
-    setEditingId(null);
-    setDraft(emptyDraft());
-    setErrors({});
-    setValidityError(null);
-  }, [data.establishmentId]);
+  const selected = promotions.find((item) => item.id === selectedId) ?? null;
 
-  const selected =
-    content.promotions.find((item) => item.id === selectedId) ?? null;
-
-  useEffect(() => {
-    setValidity(selected?.endsAt ?? '');
-    setValidityError(null);
-  }, [selected?.id, selected?.endsAt]);
+  const states = useMemo(
+    () =>
+      new Map(
+        promotions.map((promotion) => [
+          promotion.id,
+          promotionState(promotion, today, timeZone),
+        ]),
+      ),
+    [promotions, today, timeZone],
+  );
 
   const counts = useMemo<ContentFilterCounts>(() => {
     let active = 0;
-    for (const item of content.promotions) {
-      if (contentState(item.status, item.endsAt, today) === 'active') active += 1;
+    for (const state of states.values()) {
+      if (promotionFilterGroup(state) === 'active') active += 1;
     }
     return {
-      all: content.promotions.length,
+      all: promotions.length,
       active,
-      inactive: content.promotions.length - active,
+      inactive: promotions.length - active,
     };
-  }, [content.promotions, today]);
+  }, [promotions.length, states]);
 
-  const visible = content.promotions.filter((item) =>
-    matchesFilter(contentState(item.status, item.endsAt, today), filter),
+  const visible = promotions.filter((promotion) => {
+    if (filter === 'all') return true;
+    const state = states.get(promotion.id) ?? 'inactive';
+    return promotionFilterGroup(state) === filter;
+  });
+
+  const selectableCodes = useMemo(
+    () => assignableCodes(codes, promotions, editingId),
+    [codes, promotions, editingId],
   );
 
-  const startEdit = (item: Promotion) => {
-    setEditingId(item.id);
-    setErrors({});
-    setDraft({
-      title: item.title,
-      category: item.category,
-      description: item.description,
-      imageUrl: item.imageUrl,
-      startsAt: item.startsAt,
-      endsAt: item.endsAt,
-    });
-    document
-      .getElementById('promo-form')
-      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  /**
+   * Sede del último render. Las respuestas tardías se comparan contra ella:
+   * una mutación lanzada en la sede A no debe escribir en el borrador, el
+   * detalle ni los errores de la sede B.
+   */
+  const venueRef = useRef<string | null>(establishmentId);
+  venueRef.current = establishmentId;
+
+  /**
+   * Invalida siempre la sede donde se lanzó la mutación, aunque el dueño ya
+   * haya cambiado a otra: el listado de A sigue cacheado y la API ya cambió.
+   */
+  const invalidate = async (venueId: string | null | undefined) => {
+    if (!venueId) return;
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: discountKeys.promotions(venueId),
+      }),
+      // Asociar o desasociar un código cambia el listado de códigos.
+      queryClient.invalidateQueries({
+        queryKey: discountKeys.codes(venueId),
+      }),
+    ]);
   };
 
-  const reset = () => {
-    setEditingId(null);
-    setDraft(emptyDraft());
-    setErrors({});
+  const ZONE_PENDING_MESSAGE =
+    'Esperando la zona horaria de la sede. Vuelve a intentarlo en un momento.';
+
+  /** La sede y el modo de la edición se fijan al enviar, no al responder. */
+  type SaveContext = {
+    venueId: string | null;
+    editing?: boolean;
   };
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!data.establishmentId) return;
-
-    const nextErrors = validatePromotionDraft(draft, today);
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-
-    const category = draft.category as PromotionCategory;
-    if (editingId) {
-      updatePromotion(editingId, {
-        title: draft.title.trim(),
-        category,
-        description: draft.description.trim(),
-        imageUrl: draft.imageUrl,
-        startsAt: draft.startsAt,
-        endsAt: draft.endsAt,
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!establishmentId) throw new Error('No hay una sede activa.');
+      if (!zoneReady) {
+        setFormError(ZONE_PENDING_MESSAGE);
+        throw Object.assign(new Error('zona-provisional'), { handled: true });
+      }
+      const current = editingId
+        ? promotions.find((item) => item.id === editingId)
+        : null;
+      if (editingId && !current) {
+        throw new Error('La promoción ya no está en el listado.');
+      }
+      const nextErrors = validatePromotionDraft(draft, today, {
+        previous: current
+          ? promotionDraftFrom(current, timeZone)
+          : undefined,
       });
+      if (Object.keys(nextErrors).length > 0) {
+        setErrors(nextErrors);
+        throw Object.assign(new Error('datos-invalidos'), {
+          handled: true,
+        });
+      }
+      if (current) {
+        const patch = promotionUpdateInput(current, draft, timeZone);
+        if (Object.keys(patch).length === 0) return current;
+        return updatePromotion(establishmentId, current.id, patch);
+      }
+      return createPromotion(establishmentId, promotionCreateInput(draft, timeZone));
+    },
+    onMutate: (): SaveContext => ({
+      venueId: establishmentId,
+      editing: Boolean(editingId),
+    }),
+    onSuccess: async (saved, _variables, context) => {
+      const venueId = context?.venueId ?? null;
+      await invalidate(venueId);
       toast.success({
-        title: 'Promoción actualizada',
-        message: 'Los cambios se verán cuando la API exista; por ahora es local.',
+        title: context?.editing ? 'Promoción actualizada' : 'Promoción publicada',
+        message: `${saved.name} quedó ${
+          saved.active ? 'activa' : 'inactiva'
+        } para la sede.`,
       });
-    } else {
-      createPromotion({
-        establishmentId: data.establishmentId,
-        title: draft.title.trim(),
-        category,
-        description: draft.description.trim(),
-        imageUrl: draft.imageUrl,
-        startsAt: draft.startsAt,
-        endsAt: draft.endsAt,
-      });
+      // Lo que el dueño escribió en otra sede mientras tanto es suyo.
+      if (venueId !== venueRef.current) return;
+      setEditingId(null);
+      setDraft(emptyDraft(today));
+      setErrors({});
+      setFormError(null);
+    },
+    onError: (error: unknown, _variables, context) => {
+      if (
+        error &&
+        typeof error === 'object' &&
+        (error as { handled?: boolean }).handled
+      ) {
+        return;
+      }
+      if ((context?.venueId ?? null) !== venueRef.current) return;
+      const mapped = promotionFormErrors(error);
+      setErrors(mapped.fields);
+      // El formulario conserva lo escrito para que el dueño corrija o reintente.
+      setFormError(mapped.formError);
+    },
+  });
+
+  const toggle = useMutation({
+    mutationFn: (promotion: Promotion) =>
+      updatePromotion(establishmentId!, promotion.id, {
+        active: !promotion.active,
+      }),
+    onMutate: (): SaveContext => ({
+      venueId: establishmentId,
+    }),
+    onSuccess: async (saved, _promotion, context) => {
+      await invalidate(context?.venueId ?? null);
       toast.success({
-        title: 'Promoción publicada',
-        message: `Visible para jugadores de ${MOCK_CITY} (demo local).`,
+        title: saved.active ? 'Promoción reactivada' : 'Promoción desactivada',
+        message: saved.name,
       });
+    },
+    onError: (error: unknown, _promotion, context) => {
+      if ((context?.venueId ?? null) !== venueRef.current) return;
+      setFormError(promotionFormErrors(error).formError);
+    },
+  });
+
+  const saveValidity = useMutation({
+    mutationFn: (value: string) => {
+      if (!selected) throw new Error('No hay una promoción seleccionada.');
+      if (!zoneReady) {
+        setValidityError(ZONE_PENDING_MESSAGE);
+        throw Object.assign(new Error('zona-provisional'), { handled: true });
+      }
+      return updatePromotion(establishmentId!, selected.id, {
+        endsAt: dayEndIso(value, timeZone),
+      });
+    },
+    onMutate: (): SaveContext & { timeZone: string } => ({
+      venueId: establishmentId,
+      timeZone,
+    }),
+    onSuccess: async (saved, _value, context) => {
+      await invalidate(context?.venueId ?? null);
+      toast.success({
+        title: 'Vigencia actualizada',
+        message: `Ahora termina el ${formatDayKey(
+          promotionDraftFrom(saved, context?.timeZone ?? timeZone).endsAt,
+        )}.`,
+      });
+    },
+    onError: (error: unknown, _value, context) => {
+      if (
+        error &&
+        typeof error === 'object' &&
+        (error as { handled?: boolean }).handled
+      ) {
+        return;
+      }
+      // El aviso es del detalle de la sede que guardó, no del que se ve ahora.
+      if ((context?.venueId ?? null) !== venueRef.current) return;
+      const mapped = promotionFormErrors(error);
+      setValidityError(mapped.formError ?? mapped.fields.endsAt ?? null);
+    },
+  });
+
+  /**
+   * El borrador pertenece a la sede donde se escribió. Al cambiar de sede se
+   * descartan borrador, edición y vigencia en curso: guardar desde la sede
+   * nueva no debe reutilizar lo que se estaba escribiendo en la anterior.
+   */
+  const lastVenueRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (lastVenueRef.current === undefined) {
+      lastVenueRef.current = establishmentId;
+      return;
     }
-    reset();
-  };
+    if (lastVenueRef.current === establishmentId) return;
+    lastVenueRef.current = establishmentId;
+    setDraft(emptyDraft(today));
+    setErrors({});
+    setFormError(null);
+    setEditingId(null);
+    setPendingEditId(null);
+    setSelectedId(null);
+    setValidity('');
+    setValidityError(null);
+    save.reset();
+  }, [establishmentId, today, save]);
 
-  const toggle = (item: Promotion) => {
-    const next = item.status === 'active' ? 'inactive' : 'active';
-    setPromotionStatus(item.id, next);
-    toast.success({
-      title: next === 'active' ? 'Promoción reactivada' : 'Promoción desactivada',
-      message: item.title,
-    });
-  };
-
-  const saveValidity = () => {
+  /**
+   * La vigencia se valida antes de llamar a la API: el aviso aparece en el
+   * mismo gesto y no se gasta una petición en una fecha imposible.
+   */
+  const handleSaveValidity = () => {
     if (!selected) return;
+    const startKey = selected.startsAt
+      ? promotionDraftFrom(selected, timeZone).startsAt
+      : '';
     if (!validity) {
       setValidityError('Selecciona una fecha de fin.');
       return;
     }
-    if (validity < selected.startsAt) {
+    if (startKey && validity < startKey) {
       setValidityError('La fecha de fin no puede ser anterior al inicio.');
       return;
     }
@@ -187,23 +372,114 @@ export function PromocionesPage() {
       setValidityError('La promoción quedaría vencida.');
       return;
     }
-    updatePromotion(selected.id, { endsAt: validity });
-    toast.success({
-      title: 'Vigencia actualizada',
-      message: `Ahora termina el ${formatDate(validity)}.`,
+    saveValidity.mutate(validity);
+  };
+
+  const set = <K extends keyof PromotionDraft>(key: K, value: PromotionDraft[K]) => {
+    // Escribir a mano cancela la edición diferida: cuando llegue la zona no
+    // puede pisar el borrador que la persona está redactando.
+    setPendingEditId(null);
+    setDraft((current) => ({ ...current, [key]: value }));
+    setErrors((current) => ({ ...current, [key]: undefined }));
+    setFormError(null);
+  };
+
+  /**
+   * Precarga la promoción con la zona real de la sede. Los días de vigencia se
+   * leen del instante, así que precargar con una zona provisional (la de
+   * relleno o la del navegador) mostraría un día distinto del que la API tiene
+   * y el PATCH movería la promoción sin que el dueño lo pida.
+   */
+  const applyEdit = useCallback(
+    (promotion: Promotion) => {
+      setEditingId(promotion.id);
+      setDraft(promotionDraftFrom(promotion, timeZone));
+      setErrors({});
+      setFormError(null);
+      save.reset();
+      const form = document.getElementById('promo-form');
+      // jsdom no implementa scrollIntoView; en el navegador lleva al formulario.
+      if (form && typeof form.scrollIntoView === 'function') {
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+    [timeZone, save],
+  );
+
+  const startEdit = (promotion: Promotion) => {
+    if (!zoneReady) {
+      // Sin la zona real el borrador sería de otra zona: se abre en cuanto
+      // llegue, en vez de mostrar fechas que no son las de la sede.
+      setPendingEditId(promotion.id);
+      setFormError(null);
+      return;
+    }
+    applyEdit(promotion);
+  };
+
+  /** La zona llegó (o se reintentó con éxito): se abre la edición pendiente. */
+  useEffect(() => {
+    if (!pendingEditId || !zoneReady) return;
+    const promotion = promotions.find((item) => item.id === pendingEditId);
+    setPendingEditId(null);
+    if (promotion) applyEdit(promotion);
+  }, [pendingEditId, zoneReady, promotions, applyEdit]);
+
+  /** Reintento de la ficha de la sede: sin su zona no se puede editar. */
+  const retryZone = () => {
+    if (!establishmentId) return;
+    void queryClient.invalidateQueries({
+      queryKey: establishmentKeys.detail(establishmentId),
     });
   };
+
+  const reset = () => {
+    setEditingId(null);
+    setPendingEditId(null);
+    setDraft(emptyDraft(today));
+    setErrors({});
+    setFormError(null);
+    save.reset();
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canManage) return;
+    setFormError(null);
+    if (!zoneReady) {
+      setFormError(ZONE_PENDING_MESSAGE);
+      return;
+    }
+    save.mutate();
+  };
+
+  const openDetail = (promotion: Promotion) => {
+    setSelectedId(promotion.id);
+    setValidityError(null);
+    validityTouched.current = false;
+    setValidity(promotionDraftFrom(promotion, timeZone).endsAt);
+  };
+
+  /**
+   * La vigencia del detalle también se lee del instante: si el detalle se abrió
+   * antes de conocer la zona, se corrige cuando llega (salvo que el dueño ya la
+   * haya escrito), en vez de guardar el día de otra zona.
+   */
+  useEffect(() => {
+    if (!selected || !zoneReady || validityTouched.current) return;
+    setValidity(promotionDraftFrom(selected, timeZone).endsAt);
+  }, [selected, zoneReady, timeZone]);
+
+  const pending = save.isPending || toggle.isPending || saveValidity.isPending;
 
   return (
     <section className="dash-page content-page">
       <header className="dash-page-head content-page-head">
         <div>
-          <h2>
-            Promociones <DemoBadge />
-          </h2>
+          <h2>Promociones</h2>
           <p>
-            Crea y administra promociones especiales para tus clientes. Se
-            mostrarán a los jugadores de {MOCK_CITY}.
+            Crea y administra las promociones de la sede. El código de descuento
+            es opcional y lo valida el servidor al reservar.
           </p>
         </div>
         <VenueSwitch />
@@ -212,150 +488,193 @@ export function PromocionesPage() {
       {data.pendingEstablishments ? (
         <p className="dash-empty">Cargando tu sede…</p>
       ) : null}
-      {!data.pendingEstablishments && !data.establishmentId ? (
+      {!data.pendingEstablishments && !establishmentId ? (
         <p className="dash-empty">No administras una sede activa.</p>
       ) : null}
 
-      {data.establishmentId ? (
+      {/* La vigencia se guarda en la zona de la sede: sin ella no se edita ni se
+          guarda, y si la ficha falló se puede reintentar la lectura. */}
+      {establishmentId && !zoneReady ? (
+        data.detailError ? (
+          <div className="content-list-head">
+            <Alert
+              error="No se pudo leer la zona horaria de la sede: sin ella la vigencia se guardaría en otra zona."
+            />
+            <button type="button" className="button button-ghost" onClick={retryZone}>
+              Reintentar
+            </button>
+          </div>
+        ) : (
+          <p className="dash-empty" role="status">
+            Cargando la zona horaria de la sede…
+          </p>
+        )
+      ) : null}
+
+      {establishmentId && !canRead ? (
+        <p className="dash-empty">
+          Tu membresía no puede consultar las promociones de esta sede.
+        </p>
+      ) : null}
+
+      {establishmentId && canRead ? (
         <div className="content-grid">
-          <section
-            className="dash-card content-card"
-            aria-labelledby="promo-form-title"
-            id="promo-form"
-          >
-            <h3 id="promo-form-title" className="content-card-title">
-              <TagGlyph /> {editingId ? 'Editar promoción' : 'Crear promoción'}
-            </h3>
+          {canManage ? (
+            <section
+              className="dash-card content-card"
+              aria-labelledby="promo-form-title"
+              id="promo-form"
+            >
+              <h3 id="promo-form-title" className="content-card-title">
+                <TagGlyph /> {editingId ? 'Editar promoción' : 'Crear promoción'}
+              </h3>
 
-            <form className="content-form" onSubmit={submit} noValidate>
-              <ContentImageField
-                value={draft.imageUrl}
-                onChange={(imageUrl) => setDraft((current) => ({ ...current, imageUrl }))}
-              />
+              {pendingEditId ? (
+                <p className="content-empty" role="status">
+                  Esperando la zona horaria de la sede para precargar la vigencia…
+                </p>
+              ) : null}
 
-              <ContentField
-                id="promo-title"
-                label="Título"
-                required
-                error={errors.title}
-                counter={`${draft.title.length}/${TITLE_LIMIT}`}
-              >
-                <input
-                  id="promo-title"
-                  value={draft.title}
-                  maxLength={TITLE_LIMIT}
-                  aria-invalid={Boolean(errors.title) || undefined}
-                  aria-describedby={errors.title ? 'promo-title-error' : undefined}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, title: event.target.value }))
-                  }
-                />
-              </ContentField>
+              {formError ? <Alert error={formError} /> : null}
 
-              <ContentField
-                id="promo-category"
-                label="Categoría"
-                required
-                error={errors.category}
-              >
-                <select
-                  id="promo-category"
-                  value={draft.category}
-                  aria-invalid={Boolean(errors.category) || undefined}
-                  aria-describedby={errors.category ? 'promo-category-error' : undefined}
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      category: event.target.value as PromotionCategory | '',
-                    }))
-                  }
+              <form className="content-form" onSubmit={submit} noValidate>
+                <ContentField
+                  id="promo-name"
+                  label="Nombre"
+                  required
+                  error={errors.name}
+                  counter={`${draft.name.length}/${NAME_LIMIT}`}
                 >
-                  <option value="">Selecciona una categoría</option>
-                  {PROMOTION_CATEGORIES.map((category) => (
-                    <option key={category} value={category}>
-                      {category}
-                    </option>
-                  ))}
-                </select>
-              </ContentField>
+                  <input
+                    id="promo-name"
+                    value={draft.name}
+                    maxLength={NAME_LIMIT}
+                    aria-invalid={Boolean(errors.name) || undefined}
+                    aria-describedby={errors.name ? 'promo-name-error' : undefined}
+                    onChange={(event) => set('name', event.target.value)}
+                  />
+                </ContentField>
 
-              <ContentField
-                id="promo-description"
-                label="Descripción"
-                error={errors.description}
-              >
-                <textarea
+                <ContentField
                   id="promo-description"
-                  rows={5}
-                  maxLength={1000}
-                  value={draft.description}
-                  aria-invalid={Boolean(errors.description) || undefined}
-                  aria-describedby={
-                    errors.description ? 'promo-description-error' : undefined
-                  }
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      description: event.target.value,
-                    }))
-                  }
-                />
-              </ContentField>
-
-              <div className="content-field-row">
-                <ContentField
-                  id="promo-start"
-                  label="Fecha de inicio"
-                  required
-                  error={errors.startsAt}
+                  label="Descripción"
+                  error={errors.description}
+                  counter={`${draft.description.length}/${DESCRIPTION_LIMIT}`}
                 >
-                  <input
-                    id="promo-start"
-                    type="date"
-                    value={draft.startsAt}
-                    aria-invalid={Boolean(errors.startsAt) || undefined}
+                  <textarea
+                    id="promo-description"
+                    rows={4}
+                    maxLength={DESCRIPTION_LIMIT}
+                    value={draft.description}
+                    aria-invalid={Boolean(errors.description) || undefined}
                     aria-describedby={
-                      errors.startsAt ? 'promo-start-error' : undefined
+                      errors.description ? 'promo-description-error' : undefined
                     }
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        startsAt: event.target.value,
-                      }))
-                    }
+                    onChange={(event) => set('description', event.target.value)}
                   />
                 </ContentField>
+
+                <ContentField id="promo-space" label="Cancha (opcional)" error={errors.spaceId}>
+                  <select
+                    id="promo-space"
+                    value={draft.spaceId}
+                    aria-invalid={Boolean(errors.spaceId) || undefined}
+                    aria-describedby={
+                      errors.spaceId ? 'promo-space-error' : undefined
+                    }
+                    onChange={(event) => set('spaceId', event.target.value)}
+                  >
+                    <option value="">Toda la sede</option>
+                    {spaces.map((space) => (
+                      <option key={space.id} value={space.id}>
+                        {space.name}
+                      </option>
+                    ))}
+                  </select>
+                </ContentField>
+
+                <div className="content-field-row">
+                  <ContentField
+                    id="promo-start"
+                    label="Fecha de inicio"
+                    required
+                    error={errors.startsAt}
+                  >
+                    <input
+                      id="promo-start"
+                      type="date"
+                      value={draft.startsAt}
+                      aria-invalid={Boolean(errors.startsAt) || undefined}
+                      aria-describedby={
+                        errors.startsAt ? 'promo-start-error' : undefined
+                      }
+                      onChange={(event) => set('startsAt', event.target.value)}
+                    />
+                  </ContentField>
+
+                  <ContentField
+                    id="promo-end"
+                    label="Fecha de fin"
+                    required
+                    error={errors.endsAt}
+                  >
+                    <input
+                      id="promo-end"
+                      type="date"
+                      value={draft.endsAt}
+                      min={draft.startsAt || today}
+                      aria-invalid={Boolean(errors.endsAt) || undefined}
+                      aria-describedby={errors.endsAt ? 'promo-end-error' : undefined}
+                      onChange={(event) => set('endsAt', event.target.value)}
+                    />
+                  </ContentField>
+                </div>
 
                 <ContentField
-                  id="promo-end"
-                  label="Fecha de fin"
-                  required
-                  error={errors.endsAt}
+                  id="promo-code"
+                  label="Código de descuento (opcional)"
+                  error={errors.codeId}
                 >
-                  <input
-                    id="promo-end"
-                    type="date"
-                    value={draft.endsAt}
-                    min={draft.startsAt || today}
-                    aria-invalid={Boolean(errors.endsAt) || undefined}
-                    aria-describedby={errors.endsAt ? 'promo-end-error' : undefined}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, endsAt: event.target.value }))
-                    }
-                  />
+                  <select
+                    id="promo-code"
+                    value={draft.codeId}
+                    aria-invalid={Boolean(errors.codeId) || undefined}
+                    aria-describedby={errors.codeId ? 'promo-code-error' : undefined}
+                    onChange={(event) => set('codeId', event.target.value)}
+                  >
+                    <option value="">Sin código</option>
+                    {selectableCodes.map((code) => (
+                      <option key={code.id} value={code.id}>
+                        {code.code} · {code.percentage}%
+                      </option>
+                    ))}
+                  </select>
+                  <span className="field-hint">
+                    {selectableCodes.length === 0
+                      ? 'No hay códigos libres en esta sede: puedes guardar la promoción sin código.'
+                      : 'Puedes guardar sin código y asociarlo después desde Códigos.'}
+                  </span>
                 </ContentField>
-              </div>
 
-              <div className="content-actions">
-                <button type="button" className="button button-ghost" onClick={reset}>
-                  Limpiar
-                </button>
-                <button type="submit" className="button button-primary">
-                  {editingId ? 'Guardar cambios' : 'Publicar promoción'}
-                </button>
-              </div>
-            </form>
-          </section>
+                <div className="content-actions">
+                  <button type="button" className="button button-ghost" onClick={reset}>
+                    Limpiar
+                  </button>
+                  <button
+                    type="submit"
+                    className="button button-primary"
+                    disabled={save.isPending || !zoneReady}
+                  >
+                    {save.isPending
+                      ? 'Guardando…'
+                      : editingId
+                        ? 'Guardar cambios'
+                        : 'Publicar promoción'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          ) : null}
 
           <section className="dash-card content-card" aria-labelledby="promo-list-title">
             <div className="content-list-head">
@@ -365,8 +684,21 @@ export function PromocionesPage() {
               <ContentFilters value={filter} onChange={setFilter} counts={counts} />
             </div>
 
-            {!content.ready ? (
+            {promotionsQuery.isPending ? (
               <p className="content-empty">Cargando promociones…</p>
+            ) : promotionsQuery.isError ? (
+              <>
+                <p className="content-empty">
+                  {promotionFormErrors(promotionsQuery.error).formError}
+                </p>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={() => void promotionsQuery.refetch()}
+                >
+                  Reintentar
+                </button>
+              </>
             ) : visible.length === 0 ? (
               <p className="content-empty">No hay promociones en este filtro.</p>
             ) : (
@@ -374,9 +706,9 @@ export function PromocionesPage() {
                 <table className="content-table">
                   <thead>
                     <tr>
-                      <th scope="col">Imagen</th>
-                      <th scope="col">Título</th>
-                      <th scope="col">Categoría</th>
+                      <th scope="col">Nombre</th>
+                      <th scope="col">Cancha</th>
+                      <th scope="col">Código</th>
                       <th scope="col">Estado</th>
                       <th scope="col">Vigencia</th>
                       <th scope="col">
@@ -385,62 +717,62 @@ export function PromocionesPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map((item) => {
-                      const state = contentState(item.status, item.endsAt, today);
+                    {visible.map((promotion) => {
+                      const state = states.get(promotion.id) ?? 'inactive';
+                      const draftOf = promotionDraftFrom(promotion, timeZone);
                       return (
-                        <tr key={item.id}>
+                        <tr key={promotion.id}>
                           <td>
-                            <Thumb item={item} />
+                            <strong className="content-row-title">{promotion.name}</strong>
                           </td>
+                          <td>{promotion.space?.name ?? 'Toda la sede'}</td>
+                          <td>{promotion.discountCode?.code ?? 'Sin código'}</td>
                           <td>
-                            <strong className="content-row-title">{item.title}</strong>
-                          </td>
-                          <td>
-                            <CategoryChip label={item.category} />
-                          </td>
-                          <td>
-                            <StatusPill
-                              tone={state === 'active' ? 'ok' : state === 'expired' ? 'expired' : 'off'}
-                            >
-                              {contentLabel(state)}
+                            <StatusPill tone={STATE_TONE[state]}>
+                              {promoteStateLabel(state)}
                             </StatusPill>
                           </td>
                           <td className="content-date-range">
-                            {formatDate(item.startsAt)} - {formatDate(item.endsAt)}
+                            {draftOf.startsAt ? formatDayKey(draftOf.startsAt) : 'Sin inicio'} -{' '}
+                            {draftOf.endsAt ? formatDayKey(draftOf.endsAt) : 'Sin fin'}
                           </td>
                           <td>
                             <div className="content-row-actions">
                               <button
                                 type="button"
                                 className="content-icon-btn"
-                                aria-label={`Ver ${item.title}`}
+                                aria-label={`Ver ${promotion.name}`}
                                 title="Ver detalle"
-                                onClick={() => setSelectedId(item.id)}
+                                onClick={() => openDetail(promotion)}
                               >
                                 <EyeGlyph />
                               </button>
-                              <button
-                                type="button"
-                                className="content-icon-btn"
-                                aria-label={`Editar ${item.title}`}
-                                title="Editar"
-                                onClick={() => startEdit(item)}
-                              >
-                                <PencilGlyph />
-                              </button>
-                              <button
-                                type="button"
-                                className="content-icon-btn"
-                                aria-label={
-                                  item.status === 'active'
-                                    ? `Desactivar ${item.title}`
-                                    : `Reactivar ${item.title}`
-                                }
-                                title={item.status === 'active' ? 'Desactivar' : 'Reactivar'}
-                                onClick={() => toggle(item)}
-                              >
-                                <PowerGlyph />
-                              </button>
+                              {canManage ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="content-icon-btn"
+                                    aria-label={`Editar ${promotion.name}`}
+                                    title="Editar"
+                                    onClick={() => startEdit(promotion)}
+                                  >
+                                    <PencilGlyph />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="content-icon-btn"
+                                    aria-label={
+                                      promotion.active
+                                        ? `Desactivar ${promotion.name}`
+                                        : `Reactivar ${promotion.name}`
+                                    }
+                                    title={promotion.active ? 'Desactivar' : 'Reactivar'}
+                                    onClick={() => toggle.mutate(promotion)}
+                                  >
+                                    <PowerGlyph />
+                                  </button>
+                                </>
+                              ) : null}
                             </div>
                           </td>
                         </tr>
@@ -475,110 +807,111 @@ export function PromocionesPage() {
 
             <div className="content-detail-body">
               <div className="content-detail-main">
-                <div className={`content-detail-media${selected.imageUrl ? '' : ' is-empty'}`}>
-                  {selected.imageUrl ? (
-                    <img src={selected.imageUrl} alt="" />
-                  ) : (
-                    <TagGlyph size={40} />
-                  )}
-                </div>
                 <div>
-                  <h3>{selected.title}</h3>
+                  <h3>{selected.name}</h3>
                   <div className="content-detail-chips">
-                    <CategoryChip label={selected.category} />
                     <StatusPill
-                      tone={
-                        contentState(selected.status, selected.endsAt, today) === 'active'
-                          ? 'ok'
-                          : 'off'
-                      }
+                      tone={STATE_TONE[states.get(selected.id) ?? 'inactive']}
                     >
-                      {contentLabel(contentState(selected.status, selected.endsAt, today))}
+                      {promoteStateLabel(states.get(selected.id) ?? 'inactive')}
                     </StatusPill>
                   </div>
                   <p className="content-detail-meta">
                     <CalendarGlyph size={16} /> Vigencia:{' '}
-                    {formatDate(selected.startsAt)} - {formatDate(selected.endsAt)}
+                    {formatDayKey(promotionDraftFrom(selected, timeZone).startsAt)} -{' '}
+                    {formatDayKey(promotionDraftFrom(selected, timeZone).endsAt)}
+                  </p>
+                  <p className="content-detail-meta">
+                    <TagGlyph size={16} /> Cancha:{' '}
+                    {selected.space?.name ?? 'Toda la sede'}
+                  </p>
+                  <p className="content-detail-meta">
+                    <TagGlyph size={16} /> Código:{' '}
+                    {selected.discountCode
+                      ? `${selected.discountCode.code} (${selected.discountCode.percentage}%)`
+                      : 'Sin código'}
                   </p>
                   <div className="content-detail-copy">
                     <strong>Descripción</strong>
                     <p>{selected.description || 'Sin descripción.'}</p>
                   </div>
                   <p className="content-detail-note">
-                    {contentState(selected.status, selected.endsAt, today) === 'active'
-                      ? `Esta promoción está activa y visible para tus clientes de ${MOCK_CITY}.`
-                      : 'Esta promoción no es visible para los clientes.'}
+                    {selected.discountCode
+                      ? 'El código se canjea una sola vez al crear la reserva.'
+                      : 'La promoción no tiene código: puedes asociar uno cuando quieras.'}{' '}
+                    <Link to="/panel/codigos">Administrar códigos</Link>
                   </p>
                 </div>
               </div>
 
-              <aside className="content-detail-side" aria-label="Acciones de la promoción">
-                <div className="content-field">
-                  <div className="content-field-head">
-                    <label htmlFor="promo-validity">Actualizar vigencia</label>
+              {canManage ? (
+                <aside
+                  className="content-detail-side"
+                  aria-label="Acciones de la promoción"
+                >
+                  <div className="content-field">
+                    <div className="content-field-head">
+                      <label htmlFor="promo-validity">Actualizar vigencia</label>
+                    </div>
+                    <input
+                      id="promo-validity"
+                      type="date"
+                      min={
+                        promotionDraftFrom(selected, timeZone).startsAt || today
+                      }
+                      value={validity}
+                      aria-invalid={Boolean(validityError) || undefined}
+                      aria-describedby={
+                        validityError ? 'promo-validity-error' : undefined
+                      }
+                      onChange={(event) => {
+                        validityTouched.current = true;
+                        setValidity(event.target.value);
+                        setValidityError(null);
+                      }}
+                    />
+                    {validityError ? (
+                      <span
+                        id="promo-validity-error"
+                        className="field-error"
+                        role="alert"
+                      >
+                        {validityError}
+                      </span>
+                    ) : null}
                   </div>
-                  <input
-                    id="promo-validity"
-                    type="date"
-                    min={selected.startsAt}
-                    value={validity}
-                    aria-invalid={Boolean(validityError) || undefined}
-                    aria-describedby={
-                      validityError ? 'promo-validity-error' : undefined
-                    }
-                    onChange={(event) => {
-                      setValidity(event.target.value);
-                      setValidityError(null);
+                  <button
+                    type="button"
+                    className="button button-primary content-side-btn"
+                    onClick={handleSaveValidity}
+                    disabled={pending || !zoneReady}
+                  >
+                    Guardar vigencia
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-ghost content-side-btn"
+                    onClick={() => toggle.mutate(selected)}
+                    disabled={pending}
+                  >
+                    {selected.active ? 'Desactivar promoción' : 'Reactivar promoción'}
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-ghost content-side-btn"
+                    onClick={() => {
+                      startEdit(selected);
+                      setSelectedId(null);
                     }}
-                  />
-                  {validityError ? (
-                    <span id="promo-validity-error" className="field-error" role="alert">
-                      {validityError}
-                    </span>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  className="button button-primary content-side-btn"
-                  onClick={saveValidity}
-                >
-                  Guardar vigencia
-                </button>
-                <button
-                  type="button"
-                  className="button button-ghost content-side-btn"
-                  onClick={() => toggle(selected)}
-                >
-                  {selected.status === 'active'
-                    ? 'Desactivar promoción'
-                    : 'Reactivar promoción'}
-                </button>
-                <button
-                  type="button"
-                  className="button button-ghost content-side-btn"
-                  onClick={() => {
-                    startEdit(selected);
-                    setSelectedId(null);
-                  }}
-                >
-                  Editar promoción
-                </button>
-              </aside>
+                  >
+                    Editar promoción
+                  </button>
+                </aside>
+              ) : null}
             </div>
           </div>
         ) : null}
       </ContentDialog>
     </section>
-  );
-}
-
-function Thumb({ item }: { item: Promotion }) {
-  if (item.imageUrl) {
-    return <img className="content-thumb" src={item.imageUrl} alt="" />;
-  }
-  return (
-    <span className="content-thumb content-thumb-empty" aria-hidden="true">
-      <TagGlyph size={18} />
-    </span>
   );
 }

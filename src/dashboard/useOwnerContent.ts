@@ -2,7 +2,6 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   ensureOwnerContent,
   isOwnerContentSeeded,
-  listNews,
   listPromoCodes,
   listPromotions,
   ownerContentVersion,
@@ -12,9 +11,9 @@ import {
 /**
  * Contenido del dueño para la sede activa.
  *
- * MOCK: mientras la API no exponga noticias, promociones y códigos, la fuente
- * es `ownerContentStore` (localStorage). La firma del hook es la que debería
- * tener el hook real cuando existan los endpoints.
+ * MOCK: mientras la API no exponga promociones y códigos, la fuente es
+ * `ownerContentStore` (localStorage). Las noticias ya no pasan por aquí: el
+ * panel las pide a `GET /establishments/:id/news`.
  */
 export function useOwnerContent(establishmentId: string | null) {
   const version = useSyncExternalStore(
@@ -31,7 +30,6 @@ export function useOwnerContent(establishmentId: string | null) {
     if (!establishmentId) {
       return {
         ready: false,
-        news: [],
         promotions: [],
         codes: [],
       };
@@ -39,7 +37,6 @@ export function useOwnerContent(establishmentId: string | null) {
 
     return {
       ready: isOwnerContentSeeded(establishmentId),
-      news: listNews(establishmentId),
       promotions: listPromotions(establishmentId),
       codes: listPromoCodes(establishmentId),
     };

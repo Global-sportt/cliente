@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import type { CapabilityCode } from '../api/capabilities';
 import type { MembershipStatus } from '../api/establishments';
 import type { PermissionScopeRequirement } from '../auth/permissionScope';
 
@@ -29,16 +30,33 @@ const NO_MEMBERSHIP = {
 
 const SCOPE_LABELS: Record<PermissionScopeRequirement, string> = {
   tenant: 'sede',
+  platform: 'plataforma',
   own: 'propio',
   any: 'cualquiera',
 };
 
 export function AccessDeniedPage({
   permission,
+  capability,
+  capabilityUnverified = false,
+  capabilityUnverifiedReason = 'not-published',
+  onRetry,
   scope = 'tenant',
   membershipStatus,
 }: {
   permission: string;
+  capability?: CapabilityCode;
+  /**
+   * El plan no se pudo verificar (404 del endpoint o fallo al leerlo). Se
+   * deniega igual, pero el texto no afirma que el plan carezca de la función.
+   */
+  capabilityUnverified?: boolean;
+  /**
+   * `not-published`: la API no publica `/capabilities` (404). `unavailable`:
+   * la lectura falló (5xx, red): es recuperable y se ofrece reintentar.
+   */
+  capabilityUnverifiedReason?: 'not-published' | 'unavailable';
+  onRetry?: () => void;
   scope?: PermissionScopeRequirement;
   membershipStatus?: MembershipStatus | null;
 }) {
@@ -56,11 +74,37 @@ export function AccessDeniedPage({
         <h1 id="denied-title">
           {membership
             ? membership.title
-            : 'No tienes permiso para esta pantalla'}
+            : capabilityUnverified
+              ? 'No pudimos verificar el plan de esta sede'
+              : capability
+                ? 'Tu plan no incluye esta función'
+                : 'No tienes permiso para esta pantalla'}
         </h1>
 
         {membership ? (
           <p>{membership.body}</p>
+        ) : capabilityUnverified && capabilityUnverifiedReason === 'unavailable' ? (
+          <p>
+            La API respondió con un error al leer las capacidades de este
+            establecimiento, así que no podemos confirmar que la capacidad{' '}
+            <code>{capability ?? 'requerida'}</code> esté contratada. Sin esa
+            confirmación no abrimos la pantalla ni sus controles: reintenta en
+            unos segundos.
+          </p>
+        ) : capabilityUnverified ? (
+          <p>
+            La API no publicó las capacidades de este establecimiento, así que
+            no podemos confirmar que la capacidad{' '}
+            <code>{capability ?? 'requerida'}</code> esté contratada. Sin esa
+            confirmación no abrimos la pantalla: pide a un dueño que revise el
+            plan de la sede.
+          </p>
+        ) : capability ? (
+          <p>
+            Tu sesión está activa, pero el plan de este establecimiento no
+            incluye la capacidad <code>{capability}</code>. Si crees que es un
+            error, pide a un dueño que revise el plan contratado.
+          </p>
         ) : (
           <p>
             Tu sesión está activa, pero no incluye la clave{' '}
@@ -71,11 +115,21 @@ export function AccessDeniedPage({
         )}
 
         <p className="access-denied-hint">
-          La API también responderá 403: esta pantalla solo evita mostrarte
-          contenido que no puedes operar.
+          {capabilityUnverified && capabilityUnverifiedReason === 'unavailable'
+            ? 'No hemos abierto la pantalla: la comprobación del plan es recuperable y la API sigue siendo la autoridad.'
+            : 'La API también responderá 403: esta pantalla solo evita mostrarte contenido que no puedes operar.'}
         </p>
 
         <div className="inline-actions">
+          {onRetry ? (
+            <button
+              className="button button-primary button-compact"
+              type="button"
+              onClick={onRetry}
+            >
+              Reintentar
+            </button>
+          ) : null}
           <Link className="button button-primary button-compact" to="/">
             Volver a mi cuenta
           </Link>

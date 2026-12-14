@@ -3,7 +3,7 @@ import type { PaymentReminderResponse } from '../api/bookingPaymentReminder';
 import { PAYMENT_LINK_EMAIL_COOLDOWN_MS } from '../lib/paymentLinkEmailCooldown';
 import type { CardPaymentStartResponse } from '../api/cardPayments';
 import type { Booking, BookingStatus, PaymentMethod } from '../api/venue';
-import { PREVIEW_ESTABLISHMENT_ID } from '../auth/routePreview';
+import { PREVIEW_ESTABLISHMENT_ID, PREVIEW_COURT_ID } from '../auth/routePreview';
 import { PAYMENT_REMINDER_COOLDOWN_MS } from '../lib/paymentReminderCooldown';
 import {
   readMockPaymentReminderTemplate,
@@ -24,9 +24,13 @@ export const MOCK_PLAYER_ID = '00000000-0000-4000-8000-000000000020';
 export const MOCK_PLAYER_DOCUMENT = '1000123456';
 export const MOCK_PLAYER_PHONE = '+57 300 123 4567';
 export const MOCK_PLAYER_EMAIL = 'jugador.demo@example.test';
-export const MOCK_COURT_ID = '00000000-0000-4000-8000-000000000010';
+/** La cancha demo es la de la vista previa: no se declara un UUID propio. */
+export const MOCK_COURT_ID = PREVIEW_COURT_ID;
 /** Reserva demo fija para `/pagar/reserva/:id` en desarrollo (sin sesión). */
 export const MOCK_DEMO_BOOKING_ID = '00000000-0000-4000-8000-000000000088';
+/** Código público de la reserva sembrada y llave de transferencia simulada. */
+export const MOCK_DEMO_PUBLIC_CODE = 'MOCK-DEMO';
+export const MOCK_TRANSFER_KEY = 'DEMO-LLAVE-0001';
 export { PREVIEW_ESTABLISHMENT_ID as MOCK_ESTABLISHMENT_ID };
 
 const store = new Map<string, Booking>();
@@ -254,7 +258,7 @@ export const ensureDemoPendingBooking = (establishmentId: string): Booking => {
   const slot = mockSlot();
   const booking: Booking = {
     id: demoBookingId(establishmentId),
-    publicCode: 'MOCK-DEMO',
+    publicCode: MOCK_DEMO_PUBLIC_CODE,
     establishmentId,
     spaceId: MOCK_COURT_ID,
     playerId: MOCK_PLAYER_ID,

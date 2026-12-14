@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { bookingKeys } from '../api/bookings';
 import { shouldRetry } from '../api/client';
@@ -7,15 +7,17 @@ import { fetchEstablishment } from '../api/establishments';
 import { apiMessage } from '../api/establishments';
 import { resolvePublicBookingForPayment } from '../api/resolveBooking';
 import type { Booking } from '../api/venue';
+import { useOptionalAuth } from '../auth/AuthProvider';
 import { AuthLayout } from '../components/AuthLayout';
 import { BookingPaymentModal } from '../components/dashboard/BookingPaymentModal';
+import { BookingTransferInstructions } from '../components/dashboard/BookingTransferInstructions';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { useToast } from '../components/ToastProvider';
 import { STATUS_LABEL } from '../dashboard/bookingView';
 import { formatMinor } from '../dashboard/model';
 import { isCardPaymentSettled } from '../lib/bookingPaymentPoll';
 import { formatSchedule } from '../dashboard/venueTime';
-import { MOCK_DEMO_BOOKING_ID, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../mocks/paymentFlow';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -26,11 +28,19 @@ export function PublicBookingPaymentPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [confirmed, setConfirmed] = useState<Booking | null>(null);
+  const flowMock = paymentFlowMock();
+  const location = useLocation();
+  const auth = useOptionalAuth();
+  const authLoading = auth?.status === 'loading';
+  // Fuera del proveedor (pruebas de la página) se conserva el comportamiento
+  // anterior; con proveedor, no se consulta la API hasta saber si hay sesión.
+  const sessionReady = auth === null || auth.status === 'authenticated';
+  const needsSession = auth !== null && !sessionReady && !authLoading;
 
   const bookingQuery = useQuery({
     queryKey: bookingKeys.detail(bookingId ?? '', 'public'),
     queryFn: () => resolvePublicBookingForPayment(bookingId!),
-    enabled: validId,
+    enabled: validId && sessionReady,
     retry: shouldRetry,
   });
 
@@ -40,7 +50,7 @@ export function PublicBookingPaymentPage() {
   const venueQuery = useQuery({
     queryKey: ['establishment', establishmentId ?? 'none'],
     queryFn: () => fetchEstablishment(establishmentId!),
-    enabled: Boolean(establishmentId) && !paymentFlowMockEnabled(),
+    enabled: Boolean(establishmentId) && !flowMock,
     retry: shouldRetry,
   });
 
@@ -48,6 +58,10 @@ export function PublicBookingPaymentPage() {
   const cardSettled = booking ? isCardPaymentSettled(booking) : false;
   const payable =
     booking?.status === 'pending_payment' && booking.paymentMethod === 'card' && !cardSettled;
+  // La llave de transferencia solo se pide en una reserva pendiente por
+  // transferencia: la API responde 409 en cualquier otro caso.
+  const transferPending =
+    booking?.status === 'pending_payment' && booking.paymentMethod === 'transfer';
 
   const handlePaid = (updated: Booking) => {
     setConfirmed(updated);
@@ -67,6 +81,28 @@ export function PublicBookingPaymentPage() {
     );
   }
 
+  if (authLoading) {
+    return <FullPageLoader label="Comprobando tu sesión…" />;
+  }
+
+  if (needsSession) {
+    return (
+      <AuthLayout>
+        <h1>Pago de reserva</h1>
+        <p className="dash-form-error">
+          Necesitas iniciar sesión con el jugador dueño de la reserva para verla y pagarla.
+        </p>
+        <Link
+          className="header-link"
+          to="/login"
+          state={{ from: location.pathname }}
+        >
+          Iniciar sesión
+        </Link>
+      </AuthLayout>
+    );
+  }
+
   if (bookingQuery.isPending) {
     return <FullPageLoader label="Buscando tu reserva…" />;
   }
@@ -78,13 +114,13 @@ export function PublicBookingPaymentPage() {
         <p className="dash-form-error">{apiMessage(bookingQuery.error)}</p>
         <p className="dash-empty">
           No encontramos esa reserva. Verifica el enlace o contacta la sede.
-          {paymentFlowMockEnabled() && (
+          {flowMock && (
             <p className="public-payment-dev-hint">
               Prueba fija (sin login):{' '}
-              <Link to={`/pagar/reserva/${MOCK_DEMO_BOOKING_ID}`}>
-                /pagar/reserva/{MOCK_DEMO_BOOKING_ID}
+              <Link to={`/pagar/reserva/${flowMock.MOCK_DEMO_BOOKING_ID}`}>
+                /pagar/reserva/{flowMock.MOCK_DEMO_BOOKING_ID}
               </Link>{' '}
-              (reserva <strong>MOCK-DEMO</strong>, pendiente de pago).
+              (reserva <strong>{flowMock.MOCK_DEMO_PUBLIC_CODE}</strong>, pendiente de pago).
             </p>
           )}
         </p>
@@ -120,6 +156,21 @@ export function PublicBookingPaymentPage() {
             Volver al inicio
           </Link>
         </section>
+      </AuthLayout>
+    );
+  }
+
+  if (transferPending) {
+    return (
+      <AuthLayout>
+        <h1>Reserva {booking.publicCode}</h1>
+        <p>
+          Estado: <strong>{STATUS_LABEL[booking.status]}</strong> · {schedule.schedule}
+        </p>
+        <BookingTransferInstructions bookingId={booking.id} timeZone={timeZone} />
+        <Link className="header-link" to="/">
+          Volver al inicio
+        </Link>
       </AuthLayout>
     );
   }

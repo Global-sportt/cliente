@@ -12,6 +12,8 @@ const api = vi.hoisted(() => ({
   fetchSpaceAvailability: vi.fn(),
   createSpace: vi.fn(),
   updateSpace: vi.fn(),
+  replaceOperatingHours: vi.fn(),
+  fetchOperatingHours: vi.fn(),
 }));
 
 vi.mock('../api/establishments', async (importOriginal) => {
@@ -24,6 +26,8 @@ vi.mock('../api/establishments', async (importOriginal) => {
     fetchSpaceAvailability: api.fetchSpaceAvailability,
     createSpace: api.createSpace,
     updateSpace: api.updateSpace,
+    replaceOperatingHours: api.replaceOperatingHours,
+    fetchOperatingHours: api.fetchOperatingHours,
   };
 });
 
@@ -45,6 +49,7 @@ const space1: SpaceSummary = {
   bufferMinutes: 10,
   basePriceMinor: '4500000',
   status: 'active',
+  presentationImageUrl: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
   operatingHours: [],
@@ -119,6 +124,7 @@ describe('SpacesPage', () => {
       (_id: string, spaceId: string, input: Partial<SpaceSummary>) =>
         Promise.resolve({ ...space1, ...input, id: spaceId }),
     );
+    api.replaceOperatingHours.mockResolvedValue([]);
   });
 
   it('lista las canchas y muestra las franjas libres de la primera', async () => {
@@ -326,5 +332,38 @@ describe('SpacesPage', () => {
     expect(
       await screen.findByText(/Esta sede está suspendida/),
     ).toBeTruthy();
+  });
+
+  it('usa la estructura y los estados del portal, sin cambiar el alta', async () => {
+    renderPage();
+
+    const heading = await screen.findByRole('heading', { name: 'Sede Norte' });
+    const page = heading.closest('.dash-page') as HTMLElement;
+    expect(page).toBeTruthy();
+    expect(heading.closest('.dash-page-head')).toBeTruthy();
+
+    // Tarjetas del portal para canchas y disponibilidad.
+    expect(screen.getByRole('heading', { name: 'Canchas' }).closest('.dash-card')).toBeTruthy();
+    expect(
+      screen.getByRole('heading', { name: 'Disponibilidad por fecha' }).closest('.dash-card'),
+    ).toBeTruthy();
+
+    // El alta sigue abriendo el mismo formulario y creando con la API.
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva cancha' }));
+    const form = await screen.findByRole('heading', { name: 'Nueva cancha' });
+    expect(form.closest('.dash-card')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Nueva' },
+    });
+    fireEvent.change(screen.getByLabelText('Deporte'), {
+      target: { value: 'Fútbol 7' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    await waitFor(() => expect(api.createSpace).toHaveBeenCalledTimes(1));
+    expect(api.createSpace.mock.calls[0]![1]).toEqual(
+      expect.objectContaining({ name: 'Cancha Nueva' }),
+    );
   });
 });

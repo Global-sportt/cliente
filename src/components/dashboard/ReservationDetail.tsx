@@ -12,6 +12,12 @@ import {
   STATUS_ACTION_LABEL,
   type BookingView,
 } from '../../dashboard/bookingView';
+import {
+  PAYMENT_REQUIREMENT_HINT,
+  PAYMENT_REQUIREMENT_LABEL,
+  nextStatusesRequiringPayment,
+  paymentRequirement,
+} from '../../lib/paymentRequirement';
 
 export function ReservationDetail({
   reservation,
@@ -24,6 +30,7 @@ export function ReservationDetail({
   customers,
   establishmentId,
   statusPending = false,
+  creditAction,
 }: {
   reservation: BookingView | null;
   onClose: () => void;
@@ -32,6 +39,12 @@ export function ReservationDetail({
   booking?: Pick<Booking, 'id' | 'playerId'>;
   customers?: EstablishmentCustomer[];
   establishmentId?: string | null;
+  creditAction?: {
+    onOpen?: () => void;
+    pending?: boolean;
+    disabled?: boolean;
+    disabledHint?: string;
+  };
   paymentReminder?: {
     onSend: () => void;
     pending?: boolean;
@@ -74,7 +87,18 @@ export function ReservationDetail({
 
   if (!reservation) return null;
 
-  const next = onStatus ? NEXT_STATUSES[reservation.status] : [];
+  const requirement = paymentRequirement({
+    status: reservation.status,
+    paymentMethod,
+  });
+  // Con tarjeta pendiente no se ofrece "Confirmar": la reserva requiere el
+  // cobro aprobado por la pasarela, no un cambio de estado manual.
+  const next = onStatus
+    ? nextStatusesRequiringPayment(
+        { status: reservation.status, paymentMethod },
+        NEXT_STATUSES[reservation.status],
+      )
+    : [];
   const settled =
     reservation.status === 'confirmed' ||
     reservation.status === 'checked_in' ||
@@ -134,6 +158,12 @@ export function ReservationDetail({
               </div>
             )}
           </dl>
+          {requirement !== 'none' ? (
+            <p className="dash-reservation-payment-requirement" role="status">
+              <strong>{PAYMENT_REQUIREMENT_LABEL[requirement]}</strong>{' '}
+              {PAYMENT_REQUIREMENT_HINT[requirement]}
+            </p>
+          ) : null}
           {(showPaymentLink || (reservation.status === 'pending_payment' && paymentReminder)) && (
             <section className="dash-reservation-pay-section" aria-label="Cobro con tarjeta">
               {showPaymentLink ? (
@@ -171,6 +201,33 @@ export function ReservationDetail({
               ) : null}
             </section>
           )}
+          {creditAction ? (
+            <section
+              className="dash-reservation-status-section"
+              aria-label="Cuenta por cobrar"
+            >
+              <p className="dash-reservation-status-title">Cuenta por cobrar</p>
+              {creditAction.disabled ? (
+                <p className="dash-payment-reminder-hint">
+                  {creditAction.disabledHint ??
+                    'Solo una reserva confirmada, con check-in, completada o no-show puede abrirse como crédito.'}
+                </p>
+              ) : (
+                <div className="dash-status-actions">
+                  <button
+                    type="button"
+                    className="dash-status-btn"
+                    disabled={creditAction.pending}
+                    onClick={creditAction.onOpen}
+                  >
+                    {creditAction.pending
+                      ? 'Abriendo crédito…'
+                      : 'Abrir cuenta por cobrar'}
+                  </button>
+                </div>
+              )}
+            </section>
+          ) : null}
           {next.length > 0 && (
             <section className="dash-reservation-status-section" aria-label="Cambiar estado">
               <p className="dash-reservation-status-title">Cambiar estado</p>

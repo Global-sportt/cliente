@@ -16,9 +16,9 @@ const owner = {
 };
 
 vi.mock('./useOwnerCourts', () => ({ useOwnerCourts: () => owner }));
-vi.mock('./activeVenue', () => ({
+vi.mock('./activeVenue', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./activeVenue')>()),
   useActiveEstablishmentId: () => null,
-  selectEstablishment: vi.fn(),
 }));
 
 import { useVenueData } from './useVenueData';

@@ -8,8 +8,11 @@ import {
   type SpaceSummary,
 } from '../api/establishments';
 import { useAuth } from '../auth/AuthProvider';
-import { PREVIEW_ESTABLISHMENT_ID, routesPreviewOpen } from '../auth/routePreview';
-import { MOCK_COURT_ID } from '../mocks/paymentFlowMock';
+import {
+  PREVIEW_COURT_ID,
+  PREVIEW_ESTABLISHMENT_ID,
+  routesPreviewOpen,
+} from '../auth/routePreview';
 import { courtPhotoSrc, type CourtItem, type SportKind } from './model';
 
 const MANAGER_GROUPS = ['owner', 'staff'] as const;
@@ -34,7 +37,7 @@ function toCourt(space: SpaceSummary, establishmentId: string): CourtItem {
     establishmentId,
     name: space.name,
     status: space.status === 'active' ? 'active' : 'inactive',
-    image: courtPhotoSrc(),
+    image: space.presentationImageUrl ?? courtPhotoSrc(),
     href: `/panel/${establishmentId}/espacios`,
     sport: sportKind(space.sport),
   };
@@ -50,7 +53,9 @@ const previewVenue = (): MyEstablishment => ({
 
 export function useOwnerCourts() {
   const { status } = useAuth();
-  const preview = routesPreviewOpen() && status === 'authenticated';
+  // La vista previa sin guards es solo de desarrollo: con el flag inline el
+  // bloque de demo (y su fixture) desaparece del bundle de producción.
+  const preview = import.meta.env.DEV && routesPreviewOpen() && status === 'authenticated';
 
   const establishments = useQuery({
     queryKey: establishmentKeys.mine,
@@ -78,7 +83,7 @@ export function useOwnerCourts() {
     const venue = previewVenue();
     const courts: CourtItem[] = [
       {
-        id: MOCK_COURT_ID,
+        id: PREVIEW_COURT_ID,
         establishmentId: PREVIEW_ESTABLISHMENT_ID,
         name: 'Cancha demo (prueba)',
         status: 'active',

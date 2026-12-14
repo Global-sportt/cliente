@@ -61,19 +61,24 @@ Las cuatro vistas están en el menú lateral y respetan el layout del panel. Ade
 
 ## 3. Qué está mockeado (y por qué)
 
-Todo el contenido de noticias, promociones y códigos vive en `src/mocks/ownerContentStore.ts` y se persiste en `localStorage` bajo `globalsport.owner-content.v1`. Se siembra una sola vez por sede con datos de demostración (5 noticias, 5 promociones, 5 códigos).
+El contenido del panel ya no vive en `localStorage`: noticias, promociones y
+códigos se leen y escriben contra la API (`src/api/news.ts`,
+`src/api/discounts.ts`), con la sede activa como ámbito. `src/mocks/ownerContentStore.ts`
+quedó solo como semilla de demo sin consumidores en las pantallas.
 
 | Mock | Detalle | Qué haría falta |
 | --- | --- | --- |
-| Persistencia | Solo en este navegador; no se comparte entre usuarios ni equipos | Tablas y endpoints en la API |
 | Ciudad | Fija en `Barranquilla` (`MOCK_CITY`) | `establishment.city` + ciudad del jugador |
 | Clientes | Tres clientes demo para el código atado | `GET /establishments/:id/customers` real |
 | Entrega del código | Se marca `deliveredAt`, pero **no se envía correo ni push** | `MailerService` + proveedor push |
-| Reglas de canje | Se aplican en el store local (`redeemPromoCode`) | Validación transaccional en el servidor |
+| Reglas de canje | Las valida la API; el cliente solo muestra el 4xx | Nada: la API es la autoridad |
 | Imágenes | Se reducen en el navegador y se guardan como data URL | Subida a S3/presigned o URL externa |
-| Promociones/códigos del KPI | Se cuentan del store mock por sede | Endpoints de listado reales |
+| KPIs de promociones/códigos | Se cuentan del listado real de la sede | Nada: `GET /establishments/:id/{promotions,discount-codes}` |
 
-Para reiniciar la demo: borrar la clave `globalsport.owner-content.v1` del `localStorage`.
+Los borradores de contenido (promoción, código, noticia) viven en memoria y
+pertenecen a la sede donde se escribieron: al cambiar de sede se descartan, y
+una respuesta tardía de la sede anterior invalida su listado sin tocar el
+borrador de la nueva.
 
 ## 4. Reglas del código: dónde deben vivir
 
@@ -198,3 +203,50 @@ Campos: `code` (único por sede), `discountType`, `discountValue`, `expiresAt`, 
 2. Implementar en la API: `city`, noticias, promociones, códigos con canjes transaccionales y entrega por correo; push cuando exista proveedor.
 3. Reemplazar `ownerContentStore` por los módulos HTTP (la firma de `useOwnerContent` ya está separada para ese cambio).
 4. Construir el feed público del jugador cuando exista la superficie (web/app).
+
+## 10. Actualización: promociones y códigos contra la API
+
+Fecha: 13 de diciembre de 2026 · rama `feature/cu-reservas`.
+
+`/panel/promociones` y `/panel/codigos` dejaron de usar `ownerContentStore` y
+consumen `src/modules/discounts` de `api-cu-reservas`:
+
+| Vista | Endpoints | Permiso |
+| --- | --- | --- |
+| Promociones | `GET/POST /establishments/:id/promotions`, `PATCH .../:promotionId` | `price:read`, `price:manage` |
+| Códigos | `GET/POST /establishments/:id/discount-codes`, `POST .../:id/deactivate` | `price:read`, `price:manage` |
+
+- El código de descuento es opcional al crear y editar; solo se ofrecen los que
+  no usa otra promoción. El detalle funciona sin códigos.
+- La vigencia se escribe como fecha local de la sede y se envía como instante
+  ISO (`dayStartIso`/`dayEndIso`), igual que espera el DTO.
+- Los errores de la API se mapean al campo (`VALIDATION_ERROR`,
+  `PROMOTION_NAME_EXISTS`, `DISCOUNT_CODE_EXISTS`) y el formulario conserva lo
+  escrito para corregir sin reescribirlo.
+- Noticias y los KPI de promociones/códigos del inicio siguen leyendo el store
+  local: la API no expone noticias y el tablero aún no suma los endpoints
+  nuevos por sede.
+
+Brechas de contrato que quedan del lado de la API: no hay valor fijo ni cupo
+máximo de reclamos (el código es de un solo uso), no hay asociación a un
+cliente, no hay borrado de promociones y la imagen/categoría de la promoción no
+existe en el modelo.
+
+## 11. Actualización: el inicio ya no inventa cifras
+
+Fecha: 13 de diciembre de 2026 · rama `feature/cu-comercial` (integración).
+
+- «Promociones activas» y «Códigos creados» se calculan con
+  `GET /establishments/:id/promotions` y `.../discount-codes` de cada sede.
+  Una promoción cuenta como activa solo si la API la marca activa y el instante
+  actual cae dentro de su vigencia (el servidor no expone «vigente ahora»).
+- Si la consulta falla o la membresía no tiene `price:read`, el KPI muestra
+  `—`: nunca un número de demostración. La pestaña de promociones del feed usa
+  la misma consulta y su estado vacío.
+- «Novedades» (noticias) sigue siendo lo único de demostración, porque la API
+  no expone el módulo; la nota al pie lo dice así.
+- La ciudad de la tarjeta de sede sale de `establishment.city`; sin ciudad la
+  línea no se pinta.
+- Recaudo no vuelve al panel: sigue en `/panel/:establishmentId/recaudo`, con
+  el permiso `report:read` de la sede, y fuera de la navegación principal.
+

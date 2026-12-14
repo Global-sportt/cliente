@@ -9,10 +9,11 @@ import {
   fetchMyEstablishments,
   fetchSpaceAvailability,
   fetchSpaces,
+  rotateTransferKey,
   updateEstablishment,
   updateSpace,
 } from './establishments';
-import { installTransport, type TransportReply } from './testTransport';
+import { installTransport, runLateSessionSwitch, type TransportReply } from './testTransport';
 import { PREVIEW_USER } from '../auth/routePreview';
 
 describe('accessErrorMessage', () => {
@@ -100,6 +101,25 @@ describe('establishments API client', () => {
     expect(request.url).toBe('/establishments/e1/spaces/s1');
     expect(request.method).toBe('patch');
     expect(request.data).toBe('{"name":"Nueva"}');
+  });
+
+  it('updateEstablishment envía logo, banner y colores del branding', async () => {
+    await updateEstablishment('e1', {
+      logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+      bannerUrl: null,
+      primaryColor: '#082b55',
+      secondaryColor: '#08c',
+    });
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/e1');
+    expect(request.method).toBe('patch');
+    expect(JSON.parse(request.data as string)).toEqual({
+      logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+      bannerUrl: null,
+      primaryColor: '#082b55',
+      secondaryColor: '#08c',
+    });
   });
 
   it('updateEstablishment envía el CSRF de la cookie y normaliza errores', async () => {
@@ -216,6 +236,39 @@ describe('establishments API client', () => {
     } finally {
       await logout();
     }
+  });
+
+  it('no guarda el PATCH de la sede bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () => updateEstablishment('e1', { primaryColor: '#082b55' }),
+      { url: '/establishments/e1', method: 'patch' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(urls.filter((url) => url === '/establishments/e1')).toHaveLength(1);
+  });
+
+  it('rota la llave por su endpoint propio', async () => {
+    await rotateTransferKey('e1', 'llave-nueva');
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/establishments/e1/transfer-key');
+    expect(request.method).toBe('put');
+    expect(request.data).toBe(JSON.stringify({ transferKey: 'llave-nueva' }));
+  });
+
+  it('no rota la llave bajo otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () => rotateTransferKey('e1', 'llave-nueva'),
+      { url: '/establishments/e1/transfer-key', method: 'put' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(
+      urls.filter((url) => url === '/establishments/e1/transfer-key'),
+    ).toHaveLength(1);
   });
 });
 

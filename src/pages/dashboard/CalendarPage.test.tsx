@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
     today: '2026-12-05' as string | null,
   },
 }));
+const caps = vi.hoisted(() => ({ allowed: true }));
 
 vi.mock('../../api/venue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/venue')>();
@@ -23,6 +24,10 @@ vi.mock('../../api/venue', async (importOriginal) => {
     updateBookingStatus: api.updateBookingStatus,
   };
 });
+
+vi.mock('../../auth/useCapabilities', () => ({
+  useCapabilities: () => ({ hasCapability: (code: string) => code === 'eventos.gestionar' && caps.allowed, isLoading: false }),
+}));
 
 vi.mock('../../dashboard/useVenueContext', () => ({
   useVenueContext: () => ({ venues: [], establishmentId: api.venue.establishmentId }),
@@ -132,6 +137,7 @@ describe('CalendarPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetOwnerEvents();
+    caps.allowed = true;
     api.venue.establishmentId = 'est-1';
     api.venue.today = '2026-12-05';
     api.fetchAgenda.mockImplementation((_id: string, day: string) =>
@@ -168,6 +174,45 @@ describe('CalendarPage', () => {
     expect(screen.getAllByLabelText('Tiene eventos')).toHaveLength(2);
   });
 
+  it('muestra el rango completo de una reserva de varias horas', async () => {
+    api.fetchAgenda.mockImplementation((_id: string, day: string) =>
+      Promise.resolve({
+        ...agendaForDay(day),
+        spaces: [
+          {
+            id: 'space-1',
+            name: 'Cancha Norte',
+            slug: 'norte',
+            bookings: [
+              {
+                id: 'bk-2',
+                publicCode: 'R-2',
+                startsAt: `${day}T15:00:00.000Z`,
+                endsAt: `${day}T17:00:00.000Z`,
+                status: 'confirmed',
+                totalMinor: '9000000',
+                currency: 'COP',
+                player: {
+                  id: 'player-1',
+                  displayName: 'Ana Pérez',
+                  email: 'ana@mock.test',
+                },
+                space: { id: 'space-1', name: 'Cancha Norte', slug: 'norte' },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    renderPage();
+
+    // El calendario real pinta el rango guardado, no una franja de una hora.
+    expect(
+      await screen.findByText(/10:00 a\. m\. – 12:00 p\. m\./),
+    ).toBeTruthy();
+  });
+
   it('crea un evento válido y lo pinta junto a las reservas', async () => {
     renderPage();
     await screen.findByText('Ana Pérez');
@@ -178,6 +223,8 @@ describe('CalendarPage', () => {
 
     expect(await screen.findByText('Clínica de saque')).toBeTruthy();
     expect(screen.getByText(/1 reservas · 2 eventos/)).toBeTruthy();
+    // El evento guarda su propio rango y el listado muestra la duración.
+    expect(screen.getByText(/9:00 a\. m\. – 10:30 a\. m\. · 1 h 30 min/)).toBeTruthy();
     expect(screen.getByText('Ana Pérez')).toBeTruthy();
 
     const events = listEvents('est-1');
@@ -328,5 +375,18 @@ describe('CalendarPage', () => {
       true,
     );
     expect(api.fetchAgenda).not.toHaveBeenCalled();
+  });
+
+  it('oculta la gestión de eventos sin la capacidad eventos.gestionar', async () => {
+    caps.allowed = false;
+
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: 'Calendario' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Nuevo evento/ })).toBeNull();
+    expect(screen.queryByLabelText('Eliminar Clase de prueba')).toBeNull();
+    expect(
+      screen.getByText('Tu plan no incluye la gestión de eventos.'),
+    ).toBeTruthy();
   });
 });

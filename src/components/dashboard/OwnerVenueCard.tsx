@@ -6,7 +6,8 @@ import type { DashboardVenue } from '../../dashboard/useOwnerDashboard';
  * Tarjeta de sede del inicio y de «Mis establecimientos».
  *
  * La portada es una cancha nocturna dibujada en CSS: la API todavía no expone
- * una foto (`coverImageUrl`). La ciudad también es de demostración.
+ * una foto (`coverImageUrl`). La ciudad sí viene del detalle de la sede; sin
+ * ella la línea no se pinta en vez de mostrar una ciudad inventada.
  */
 export function OwnerVenueCard({ venue }: { venue: DashboardVenue }) {
   const variant = variantFor(venue.id);
@@ -33,9 +34,11 @@ export function OwnerVenueCard({ venue }: { venue: DashboardVenue }) {
       </div>
       <div className="odash-venue-body">
         <h3>{venue.name}</h3>
-        <p className="odash-venue-city" title="Ciudad de demostración">
-          <PinGlyph /> {venue.city}
-        </p>
+        {venue.city ? (
+          <p className="odash-venue-city">
+            <PinGlyph /> {venue.city}
+          </p>
+        ) : null}
         <Link className="odash-venue-foot" to={venue.href}>
           <CalendarGlyph /> {reservations}
           <ChevronGlyph />
@@ -49,7 +52,7 @@ export function AddVenueCard() {
   return (
     <Link
       className="odash-venue odash-venue-add"
-      to="/registro/establecimiento"
+      to="/crear-establecimiento"
       state={{ fromAddVenue: true }}
     >
       <span className="odash-add-circle" aria-hidden="true">

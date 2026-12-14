@@ -1,8 +1,8 @@
 import { upsertBookings } from '../dashboard/bookingList';
 import { dateInTimeZone } from '../dashboard/venueTime';
-import { mockTenantBookings, paymentFlowMockEnabled } from '../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../mocks/paymentFlow';
 import { fetchAllEstablishmentBookings } from './bookings';
-import { request } from './client';
+import { request, requestForCurrentSession } from './client';
 
 /**
  * Tenant booking contracts from the API.
@@ -33,6 +33,10 @@ export interface Booking {
   status: BookingStatus;
   paymentMethod: PaymentMethod;
   totalMinor: string;
+  /** Descuento aplicado por el servidor, si la reserva usó un código. */
+  discountCode?: string | null;
+  discountPercent?: number | null;
+  discountMinor?: string;
   currency: string;
   expiresAt: string | null;
   lastPaymentReminderAt?: string | null;
@@ -47,6 +51,8 @@ export interface CreateTenantBookingInput {
   paymentMethod: PaymentMethod;
   startsAt: string;
   endsAt: string;
+  /** Código de descuento de la sede; el servidor valida y aplica el porcentaje. */
+  discountCode?: string;
 }
 
 export interface ListBookingsQuery {
@@ -141,6 +147,14 @@ export interface DayClose {
   noShowCount: number;
   cancelledCount: number;
   totalMinor: string;
+  /** Turnos agregados al cierre (los que la sede tenía ese día). */
+  shiftsCount: number;
+  /** Total cobrado en turnos, en unidades menores como string. */
+  shiftsTotalMinor: string;
+  /** Ajustes manuales de esos turnos (pueden ser negativos). */
+  shiftAdjustmentsMinor: string;
+  /** Turnos que seguían abiertos al cerrar el día. */
+  openShiftsCount: number;
   currency: string;
   spaceTotals: DayCloseSpaceTotal[];
 }
@@ -181,12 +195,13 @@ export function fetchTenantBookings(
 ): Promise<Booking[]> {
   const fetchRemote = () => fetchAllEstablishmentBookings(establishmentId, query);
 
-  if (!paymentFlowMockEnabled()) {
+  const flowMock = paymentFlowMock();
+  if (!flowMock) {
     return fetchRemote();
   }
 
   const mockRows = () =>
-    mockTenantBookings(establishmentId).filter((booking) =>
+    flowMock.mockTenantBookings(establishmentId).filter((booking) =>
       matchesMockQuery(booking, query, timeZone),
     );
   const mergeMock = (rows: Booking[]) => upsertBookings(rows, mockRows());
@@ -201,7 +216,9 @@ export function createTenantBooking(
   input: CreateTenantBookingInput,
   idempotencyKey: string,
 ): Promise<Booking> {
-  return request<Booking>(tenantPath(establishmentId, '/bookings'), {
+  // Alta de reserva con sesión: si la cuenta cambió mientras la API respondía
+  // (401 tardío), la respuesta se descarta en vez de pintar una reserva ajena.
+  return requestForCurrentSession<Booking>(tenantPath(establishmentId, '/bookings'), {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
     data: {
@@ -210,6 +227,7 @@ export function createTenantBooking(
       paymentMethod: input.paymentMethod,
       startsAt: input.startsAt,
       endsAt: input.endsAt,
+      ...(input.discountCode ? { discountCode: input.discountCode } : {}),
     },
   });
 }
@@ -219,7 +237,7 @@ export function updateBookingStatus(
   bookingId: string,
   status: BookingStatus,
 ): Promise<Booking> {
-  return request<Booking>(
+  return requestForCurrentSession<Booking>(
     tenantPath(
       establishmentId,
       `/bookings/${encodeURIComponent(bookingId)}/status`,
@@ -271,10 +289,16 @@ export function fetchDayCloses(
 export function closeDay(
   establishmentId: string,
   date: string,
+  options: { overrideOpenShifts?: boolean } = {},
 ): Promise<DayClose> {
+  // El override es explícito: sin la opción el cuerpo solo lleva la fecha y la
+  // API responde 409 DAY_HAS_OPEN_SHIFTS si quedan turnos abiertos.
+  const data: { date: string; overrideOpenShifts?: boolean } = { date };
+  if (options.overrideOpenShifts === true) data.overrideOpenShifts = true;
+
   return request<DayClose>(tenantPath(establishmentId, '/day-closes'), {
     method: 'POST',
-    data: { date },
+    data,
   });
 }
 

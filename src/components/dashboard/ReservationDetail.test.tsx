@@ -80,6 +80,33 @@ describe('ReservationDetail', () => {
     );
   });
 
+  it('no ofrece confirmar a mano una reserva con tarjeta pendiente', () => {
+    const onStatus = vi.fn();
+    renderDetail({ ...paymentProps, onStatus });
+
+    expect(screen.getByText('Pago con tarjeta pendiente')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Confirmada' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancelada' })).toBeTruthy();
+  });
+
+  it('deja confirmar una transferencia pendiente y avisa del cobro', () => {
+    renderDetail({ ...paymentProps, paymentMethod: 'transfer', onStatus: vi.fn() });
+
+    expect(screen.getByText('Transferencia pendiente')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Confirmada' })).toBeTruthy();
+    // La llave de transferencia no viaja en el detalle del panel.
+    expect(screen.queryByText(/llave i?de transferencias/i)).toBeNull();
+  });
+
+  it('no pide pago cuando la reserva ya está confirmada', () => {
+    renderDetail({
+      ...paymentProps,
+      reservation: { ...reservation, status: 'confirmed', statusLabel: 'Confirmada' },
+    });
+
+    expect(screen.queryByText('Pago con tarjeta pendiente')).toBeNull();
+  });
+
   it('muestra reintento cuando la consulta de contacto falla', async () => {
     transport.setHandler(() => ({ error: 'network' }));
     renderDetail(paymentProps);
@@ -93,6 +120,31 @@ describe('ReservationDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     await screen.findByText('3001112233');
     expect(transport.requests.length).toBeGreaterThan(before);
+  });
+
+  it('ofrece abrir la cuenta por cobrar desde el detalle', () => {
+    const onOpen = vi.fn();
+    renderDetail({
+      reservation: { ...reservation, id: 'bk-9', status: 'confirmed', statusLabel: 'Confirmada' },
+      onClose: () => undefined,
+      creditAction: { onOpen },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir cuenta por cobrar' }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('explica por qué una reserva no se puede convertir en crédito', () => {
+    renderDetail({
+      reservation,
+      onClose: () => undefined,
+      creditAction: { disabled: true },
+    });
+
+    expect(
+      screen.queryByRole('button', { name: 'Abrir cuenta por cobrar' }),
+    ).toBeNull();
+    expect(screen.getByText(/Solo una reserva confirmada/)).toBeTruthy();
   });
 
   it('un 401 fallido deja el estado de recuperación visible', async () => {

@@ -43,6 +43,13 @@ import { paginate } from '../../dashboard/pagination';
 import { formatCount, formatMinor, type ChartRange, type ChartPoint } from '../../dashboard/model';
 import { promoCodeUrlForClient } from '../../dashboard/promoCodeNavigation';
 import { useVenueData } from '../../dashboard/useVenueData';
+import {
+  OPEN_SHIFTS_CONFLICT_COPY,
+  canOverrideOpenShifts,
+  isOpenShiftsConflict,
+  openShiftsConflictTarget,
+  type DayCloseTarget,
+} from '../../lib/dayClose';
 
 const EMPTY_SERIES: Record<ChartRange, ChartPoint[]> = { '7': [], '30': [], '90': [] };
 
@@ -56,7 +63,7 @@ export function ReportsPage() {
   const [movementsView, setMovementsView] = useState<string | null>(null);
   const [ledgerRequested, setLedgerRequested] = useState(false);
   const month = data.timeZone && data.today && data.bookings.data
-    ? monthSummary(data.bookings.data, data.timeZone, data.today)
+    ? monthSummary(data.bookings.data, data.timeZone, data.today, data.currency)
     : null;
   const series = data.timeZone && data.today && data.bookings.data
     ? chartFromBookings(data.bookings.data, data.timeZone, data.today)
@@ -203,17 +210,65 @@ export function ReportsPage() {
     await exportRows(movements, suffix);
   }
 
+  /**
+   * Sede y fecha del cierre. La mutación las recibe como variables para que el
+   * aviso de conflicto y el override se refieran siempre a la sede y la fecha
+   * que produjeron el 409, no a las que la pantalla muestra después.
+   */
   const dayAction = useMutation({
-    mutationFn: () => {
-      if (!data.establishmentId || !data.today) throw new Error('No hay una sede activa.');
-      return closed
-        ? reopenDay(data.establishmentId, data.today)
-        : closeDay(data.establishmentId, data.today);
+    mutationFn: (target: DayCloseTarget) =>
+      closed
+        ? reopenDay(target.establishmentId, target.date)
+        : closeDay(target.establishmentId, target.date),
+    onSuccess: async (_result, target) => {
+      // El cierre dejó de estar pendiente: la confirmación del 409 anterior y
+      // su error ya no describen la jornada.
+      overrideClose.reset();
+      await queryClient.invalidateQueries({
+        queryKey: ['day-closes', target.establishmentId],
+      });
     },
-    onSuccess: async () => {
-      if (!data.establishmentId) return;
-      await queryClient.invalidateQueries({ queryKey: ['day-closes', data.establishmentId] });
+  });
+
+  /**
+   * Override explícito del dueño: el cierre normal nunca manda
+   * `overrideOpenShifts`, así que la API responde 409 si hay turnos abiertos y
+   * es el dueño quien decide cerrar igual.
+   */
+  const overrideClose = useMutation({
+    mutationFn: (target: DayCloseTarget) =>
+      closeDay(target.establishmentId, target.date, { overrideOpenShifts: true }),
+    onSuccess: async (_result, target) => {
+      // Cerrar de todos modos resuelve el conflicto: se limpia el 409 que abrió
+      // la confirmación para no volver a ofrecerla sobre un día ya cerrado.
+      dayAction.reset();
+      await queryClient.invalidateQueries({
+        queryKey: ['day-closes', target.establishmentId],
+      });
     },
+  });
+
+  /** Un cierre a la vez: normal y override no pueden viajar en paralelo. */
+  const closingDay = dayAction.isPending || overrideClose.isPending;
+
+  const currentTarget: DayCloseTarget | null =
+    data.establishmentId && data.today
+      ? { establishmentId: data.establishmentId, date: data.today }
+      : null;
+  /**
+   * El conflicto pertenece a la petición que falló. Si el dueño cambió de sede
+   * o de día, el aviso deja de mostrarse en vez de cerrar otra jornada.
+   */
+  const conflictTarget = openShiftsConflictTarget(
+    dayAction.error,
+    dayAction.variables,
+    currentTarget,
+  );
+  const openShiftsConflict = conflictTarget !== null;
+  const mayOverride = canOverrideOpenShifts({
+    hasUpdatePermission: permissions.requirePermission('establishment:update', {
+      scope: 'tenant',
+    }),
   });
 
   return (
@@ -316,13 +371,45 @@ export function ReportsPage() {
         <ShiftCloseHero
           today={data.today}
           closed={closed}
-          pending={dayAction.isPending}
+          pending={closingDay}
           disabled={!data.today || !data.establishmentId || data.dayCloses.isError}
-          onToggle={() => dayAction.mutate()}
+          onToggle={() => {
+            if (closingDay) return;
+            if (currentTarget) dayAction.mutate(currentTarget);
+          }}
         />
         {data.dayCloses.isPending && data.establishmentId && <p className="dash-empty">Cargando cierres…</p>}
         {data.dayCloses.isError && <p className="dash-empty">{apiMessage(data.dayCloses.error)}</p>}
-        {dayAction.isError && <p className="dash-form-error">{apiMessage(dayAction.error)}</p>}
+        {dayAction.isError && !isOpenShiftsConflict(dayAction.error) && (
+          <p className="dash-form-error">{apiMessage(dayAction.error)}</p>
+        )}
+        {openShiftsConflict && (
+          <div className="dash-close-override" role="status">
+            <p>{OPEN_SHIFTS_CONFLICT_COPY}</p>
+            {mayOverride ? (
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={closingDay}
+                onClick={() => {
+                  if (closingDay) return;
+                  if (conflictTarget) overrideClose.mutate(conflictTarget);
+                }}
+              >
+                {overrideClose.isPending
+                  ? 'Cerrando el día…'
+                  : 'Cerrar el día con turnos abiertos'}
+              </button>
+            ) : (
+              <p className="dash-empty">
+                Solo el dueño de la sede puede cerrar el día con turnos abiertos.
+              </p>
+            )}
+          </div>
+        )}
+        {overrideClose.isError && (
+          <p className="dash-form-error">{apiMessage(overrideClose.error)}</p>
+        )}
         {data.dayCloses.isSuccess && closes.length === 0 && (
           <p className="dash-empty">Este mes todavía no tiene días cerrados.</p>
         )}
@@ -335,6 +422,19 @@ export function ReportsPage() {
                   <small>{closedByLabel(item.closedByUserId)}</small>
                 </span>
                 <span>{formatMinor(item.totalMinor)}</span>
+                {/* Turnos agregados por la API en el cierre: se muestran tal
+                    como llegan (total, ajustes y abiertos), sin recalcular. */}
+                <span className="dash-close-shifts">
+                  {Number(item.shiftsCount ?? 0)} turno
+                  {Number(item.shiftsCount ?? 0) === 1 ? '' : 's'} ·{' '}
+                  {formatMinor(item.shiftsTotalMinor ?? '0')} · ajustes{' '}
+                  {formatMinor(item.shiftAdjustmentsMinor ?? '0')}
+                  {Number(item.openShiftsCount ?? 0) > 0
+                    ? ` · ${Number(item.openShiftsCount)} abierto${
+                        Number(item.openShiftsCount) === 1 ? '' : 's'
+                      }`
+                    : ''}
+                </span>
                 <div className="dash-close-actions">
                   <em>{item.reopenedAt ? 'Reabierto' : 'Cerrado'}</em>
                   <button
@@ -563,7 +663,15 @@ function MovementsDialog({
                       <td>{row.client}</td>
                       <td>{row.status}</td>
                       <td>{row.payment}</td>
-                      <td>{formatMinor(Math.round(row.amount * 100))}</td>
+                      <td>
+                        {formatMinor(Math.round(row.amount * 100))}
+                        {row.discount > 0 ? (
+                          <small className="report-discount-note">
+                            {' '}
+                            antes {formatMinor(Math.round(row.baseAmount * 100))}
+                          </small>
+                        ) : null}
+                      </td>
                       <td>{row.code}</td>
                     </tr>
                   ))}

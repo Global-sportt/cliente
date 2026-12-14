@@ -1,38 +1,85 @@
-import { useEffect, useSyncExternalStore } from 'react';
+
 import { useQueries } from '@tanstack/react-query';
 import { shouldRetry } from '../api/client';
+import {
+  discountKeys,
+  listDiscountCodes,
+  listPromotions as fetchVenuePromotions,
+  type Promotion as VenuePromotion,
+} from '../api/discounts';
 import {
   establishmentKeys,
   fetchEstablishment,
 } from '../api/establishments';
 import { fetchTenantBookings, venueKeys } from '../api/venue';
 import {
-  contentState,
-  MOCK_CITY,
-  todayKey,
-  type NewsItem,
-  type Promotion,
-} from '../mocks/ownerContent';
-import {
-  ensureOwnerContent,
-  listNews,
-  listPromoCodes,
-  listPromotions,
-  ownerContentVersion,
-  subscribeOwnerContent,
-} from '../mocks/ownerContentStore';
+  fetchVenueNews,
+  newsKeys,
+  type NewsItem as ApiNewsItem,
+} from '../api/news';
 import { buildActivityFeed, type ActivityItem } from './activityFeed';
 import { addIncome, monthPrefixShift, periodTotals, trendPercent } from './ownerMetrics';
+
 import { useOwnerCourts } from './useOwnerCourts';
 import { dateInTimeZone } from './venueTime';
 
+/** Fecha local `YYYY-MM-DD` de hoy, sin depender del store de demostración. */
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 export type DashboardState = 'loading' | 'error' | 'ready';
 
+/**
+ * Una promoción cuenta como activa solo si la API la marca activa y el
+ * instante actual cae dentro de su vigencia; el servidor no expone un
+ * "vigente ahora", así que el corte se hace aquí con las fechas que él guarda.
+ */
+function isPromotionLive(promotion: VenuePromotion, now: number): boolean {
+  if (!promotion.active) return false;
+  if (promotion.startsAt && Date.parse(promotion.startsAt) > now) return false;
+  if (promotion.endsAt && Date.parse(promotion.endsAt) < now) return false;
+  return true;
+}
+
+/**
+ * Última noticia publicada por sede, tal como la sirve
+ * `GET /establishments/:id/news`. El inicio no siembra contenido local.
+ */
+export interface DashboardNewsItem extends ApiNewsItem {
+  venueName: string;
+  /** Fecha local de la sede, para pintar la vigencia en su calendario. */
+  today: string;
+}
+
 export interface DashboardContent {
-  promotionsActive: number;
-  codesCreated: number;
-  news: Array<NewsItem & { venueName: string; today: string }>;
-  promotions: Array<Promotion & { venueName: string; today: string }>;
+  news: DashboardNewsItem[];
+}
+
+/** Promoción vigente de la API (`src/modules/discounts`), ya con su sede. */
+export interface DashboardPromotion {
+  id: string;
+  name: string;
+  description: string | null;
+  /** Cancha a la que aplica; `null` es toda la sede. */
+  spaceName: string | null;
+  discountPercentage: number | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  createdAt: string;
+  /** Zona de la sede, para pintar la vigencia en su calendario local. */
+  timeZone: string;
+  venueName: string;
+}
+
+export interface DashboardPromotions {
+  state: DashboardState;
+  /** Promociones vigentes ahora en todas las sedes; `null` si no es confiable. */
+  active: number | null;
+  /** Códigos de descuento creados en todas las sedes; `null` si no es confiable. */
+  codes: number | null;
+  /** Las tres promociones vigentes más recientes, para el feed del inicio. */
+  feed: DashboardPromotion[];
 }
 
 export interface DashboardVenue {
@@ -41,8 +88,8 @@ export interface DashboardVenue {
   slug: string;
   active: boolean;
   href: string;
-  /** Ciudad de demostración hasta que la API exponga `establishment.city`. */
-  city: string;
+  /** Ciudad de la sede desde su detalle; `null` si la API no la tiene. */
+  city: string | null;
   /** `null` mientras las canchas no estén resueltas. */
   courts: number | null;
   /** `null` mientras las reservas de esa sede no estén resueltas. */
@@ -91,57 +138,112 @@ export function useOwnerDashboard() {
     })),
   });
 
-  // Contenido mock del dueño (noticias, promociones y códigos). La API aún no
-  // expone estos módulos; se siembra por sede y se agrega para el tablero.
-  const contentVersion = useSyncExternalStore(
-    subscribeOwnerContent,
-    ownerContentVersion,
-    ownerContentVersion,
-  );
-  const venueIds = venues.map((venue) => venue.id).join(',');
+  // Promociones y códigos salen de la API de descuentos de cada sede; el inicio
+  // nunca inventa cifras: si la consulta falla o no hay permiso, el KPI queda
+  // sin dato en lugar de mostrar un número de demostración.
+  const promotions = useQueries({
+    queries: venues.map((venue) => ({
+      queryKey: discountKeys.promotions(venue.id),
+      queryFn: () => fetchVenuePromotions(venue.id),
+      retry: shouldRetry,
+    })),
+  });
 
-  useEffect(() => {
-    for (const venue of venues) ensureOwnerContent(venue.id);
-  }, [venueIds]);
+  const discountCodes = useQueries({
+    queries: venues.map((venue) => ({
+      queryKey: discountKeys.codes(venue.id),
+      queryFn: () => listDiscountCodes(venue.id),
+      retry: shouldRetry,
+    })),
+  });
 
-  const today = todayKey();
-  const content = (() => {
-    void contentVersion;
-    const news: Array<NewsItem & { venueName: string; today: string }> = [];
-    const promotions: Array<Promotion & { venueName: string; today: string }> = [];
-    let promotionsActive = 0;
-    let codesCreated = 0;
+  // Últimas noticias por HTTP: cada sede publica las suyas y el inicio muestra
+  // lo visible en el portal, sin contenido de demostración.
+  const news = useQueries({
+    queries: venues.map((venue) => ({
+      queryKey: newsKeys.venue(venue.id, { limit: 3 }),
+      queryFn: () => fetchVenueNews(venue.id, { limit: 3 }),
+      retry: shouldRetry,
+    })),
+  });
+
+  const content: DashboardContent = (() => {
+    const items: DashboardNewsItem[] = [];
 
     venues.forEach((venue, index) => {
       // Cada sede puede estar en otra zona horaria: la vigencia se evalúa con
       // la fecha local de esa sede, no con la del navegador.
       const timeZone = details[index]?.data?.timezone;
-      const venueToday = timeZone ? dateInTimeZone(timeZone) : today;
+      const venueToday = timeZone ? dateInTimeZone(timeZone) : todayKey();
 
-      for (const item of listNews(venue.id)) {
-        news.push({ ...item, venueName: venue.name, today: venueToday });
+      for (const item of news[index]?.data?.items ?? []) {
+        items.push({ ...item, venueName: venue.name, today: venueToday });
       }
-      for (const item of listPromotions(venue.id)) {
-        promotions.push({ ...item, venueName: venue.name, today: venueToday });
-        if (contentState(item.status, item.endsAt, venueToday) === 'active') {
-          promotionsActive += 1;
-        }
-      }
-      codesCreated += listPromoCodes(venue.id).length;
     });
 
-    news.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-    promotions.sort((left, right) =>
-      right.createdAt.localeCompare(left.createdAt),
-    );
+    items.sort((left, right) => right.publishedAt.localeCompare(left.publishedAt));
 
-    return {
-      promotionsActive,
-      codesCreated,
-      news: news.slice(0, 3),
-      promotions: promotions.slice(0, 3),
-    };
+    return { news: items.slice(0, 3) };
   })();
+
+  const discountsPending =
+    promotions.some((query) => query.isPending) ||
+    discountCodes.some((query) => query.isPending);
+  const discountsFailed =
+    promotions.some((query) => query.isError) ||
+    discountCodes.some((query) => query.isError);
+
+  const promotionsState: DashboardState =
+    venues.length === 0
+      ? owner.pendingEstablishments
+        ? 'loading'
+        : owner.establishmentsError
+          ? 'error'
+          : 'ready'
+      : discountsPending
+        ? 'loading'
+        : discountsFailed
+          ? 'error'
+          : 'ready';
+
+  const now = Date.now();
+  const promotionFeed: DashboardPromotion[] = [];
+  let promotionsActive = 0;
+  let codesCreated = 0;
+
+  if (promotionsState === 'ready') {
+    venues.forEach((venue, index) => {
+      const timeZone = details[index]?.data?.timezone ?? 'UTC';
+      const codes = discountCodes[index]?.data ?? [];
+      codesCreated += codes.length;
+
+      for (const item of promotions[index]?.data ?? []) {
+        if (!isPromotionLive(item, now)) continue;
+        promotionsActive += 1;
+        promotionFeed.push({
+          id: item.id,
+          name: item.name,
+          description: item.description,
+          spaceName: item.space?.name ?? null,
+          discountPercentage: item.discountCode?.percentage ?? null,
+          startsAt: item.startsAt,
+          endsAt: item.endsAt,
+          createdAt: item.createdAt,
+          timeZone,
+          venueName: venue.name,
+        });
+      }
+    });
+  }
+
+  promotionFeed.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+
+  const promotionsSummary: DashboardPromotions = {
+    state: promotionsState,
+    active: promotionsState === 'ready' ? promotionsActive : null,
+    codes: promotionsState === 'ready' ? codesCreated : null,
+    feed: promotionFeed.slice(0, 3),
+  };
 
   const perVenue = venues.map((venue, index) => {
     const detail = details[index];
@@ -235,7 +337,7 @@ export function useOwnerDashboard() {
     slug: item.venue.slug,
     active: item.venue.status === 'active',
     href: `/panel/${item.venue.id}/espacios`,
-    city: MOCK_CITY,
+    city: details[item.index]?.data?.city ?? null,
     courts:
       owner.courtsStatus === 'ready'
         ? owner.courts.filter((court) => court.establishmentId === item.venue.id)
@@ -275,6 +377,9 @@ export function useOwnerDashboard() {
     activity,
     activityState,
     content,
+    promotions: promotionsSummary,
+    /** Rol del usuario en la plataforma; el checklist de inicio es del dueño. */
+    role: { owner: owner.owner, staff: owner.staff },
     hasVenues: venues.length > 0,
     pending: owner.pendingEstablishments,
     error: owner.establishmentsError,

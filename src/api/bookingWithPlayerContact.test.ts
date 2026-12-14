@@ -11,10 +11,11 @@ const {
   mockGetBookingWithPlayerContact: vi.fn(),
 }));
 
-vi.mock('../mocks/paymentFlowMock', () => ({
-  paymentFlowMockEnabled,
-  mockGetBooking,
-  mockGetBookingWithPlayerContact,
+vi.mock('../mocks/paymentFlow', () => ({
+  paymentFlowMock: () =>
+    (paymentFlowMockEnabled()
+      ? { mockGetBooking, mockGetBookingWithPlayerContact }
+      : null),
 }));
 
 import { fetchBookingWithPlayerContact } from './bookingWithPlayerContact';

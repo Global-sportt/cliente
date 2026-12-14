@@ -1,5 +1,5 @@
 import { assertPaginatedContinuation } from './paginatedList';
-import { request } from './client';
+import { request, requestForCurrentSession } from './client';
 
 export type BookingStatus =
   | 'pending_payment'
@@ -31,6 +31,10 @@ export interface Booking {
   lastPaymentLinkEmailAt?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Extensión de `/me/bookings/:id` (contrato §7); opcional hasta el rollout. */
+  establishment?: { id: string; name: string; timezone: string };
+  space?: { id: string; name: string };
+  paymentStatus?: 'pending' | 'paid' | 'refunded' | 'not_required';
 }
 
 export interface BookingListQuery {
@@ -71,7 +75,30 @@ export const fetchEstablishmentBooking = (
   );
 
 export const fetchMyBooking = (bookingId: string): Promise<Booking> =>
-  request<Booking>(`/me/bookings/${encodeURIComponent(bookingId)}`);
+  requestForCurrentSession<Booking>(
+    `/me/bookings/${encodeURIComponent(bookingId)}`,
+  );
+
+export const myBookingKeys = {
+  list: (query: BookingListQuery = {}) => ['me', 'bookings', 'list', query] as const,
+};
+
+/**
+ * `GET /me/bookings`: solo las reservas del jugador autenticado, paginadas.
+ * Se usa para lanzar una convocatoria desde una reserva propia.
+ */
+export async function fetchMyBookings(
+  query: BookingListQuery = {},
+): Promise<PaginatedBookings> {
+  const raw = await requestForCurrentSession<unknown>('/me/bookings', {
+    params: {
+      status: query.status,
+      limit: query.limit,
+      cursor: query.cursor,
+    },
+  });
+  return normalizePaginatedBookings(raw);
+}
 
 /** Acepta la respuesta paginada nueva o un array legacy (rollout/rollback de API). */
 export function normalizePaginatedBookings(data: unknown): PaginatedBookings {
@@ -163,7 +190,7 @@ export function updateBookingStatus(
   bookingId: string,
   status: BookingStatus,
 ): Promise<Booking> {
-  return request<Booking>(
+  return requestForCurrentSession<Booking>(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings/${encodeURIComponent(bookingId)}/status`,
     {
       method: 'PATCH',

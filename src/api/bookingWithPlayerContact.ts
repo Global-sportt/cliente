@@ -1,8 +1,4 @@
-import {
-  mockGetBooking,
-  mockGetBookingWithPlayerContact,
-  paymentFlowMockEnabled,
-} from '../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../mocks/paymentFlow';
 import { request } from './client';
 import type { Booking } from './venue';
 
@@ -20,8 +16,9 @@ export function fetchBookingWithPlayerContact(
   establishmentId: string,
   bookingId: string,
 ): Promise<BookingWithPlayerContact> {
-  if (paymentFlowMockEnabled() && mockGetBooking(bookingId)) {
-    return Promise.resolve(mockGetBookingWithPlayerContact(bookingId));
+  const flowMock = paymentFlowMock();
+  if (flowMock?.mockGetBooking(bookingId)) {
+    return Promise.resolve(flowMock.mockGetBookingWithPlayerContact(bookingId));
   }
   return request<BookingWithPlayerContact>(
     `/establishments/${encodeURIComponent(establishmentId)}/bookings/${encodeURIComponent(bookingId)}/with-player-contact`,

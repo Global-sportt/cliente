@@ -2,7 +2,7 @@ import type { MyEstablishment } from '../api/establishments';
 
 const MANAGER_GROUPS = ['owner', 'staff'] as const;
 
-export const CREATE_ESTABLISHMENT_PATH = '/registro/establecimiento';
+export const CREATE_ESTABLISHMENT_PATH = '/crear-establecimiento';
 
 function routePathname(path: string): string {
   const [pathname] = path.split(/[?#]/, 1);
@@ -16,6 +16,15 @@ function routePathname(path: string): string {
 
 export function isAccountPath(path: string): boolean {
   return /^\/cuenta\/*$/i.test(routePathname(path));
+}
+
+/**
+ * Rutas públicas a las que el login debe volver (p. ej. la ficha de un evento
+ * desde la que se pidió iniciar sesión). Se aceptan solo rutas conocidas para
+ * no convertir `from` en un destino arbitrario.
+ */
+export function isPublicReturnPath(path: string): boolean {
+  return /^\/eventos-publicos(?:\/[^/]+)?\/?$/i.test(routePathname(path));
 }
 
 export function isPanelPath(path?: string | null): boolean {
@@ -60,34 +69,23 @@ export function postLoginPath(memberships: MyEstablishment[]): string {
 /**
  * Si el usuario ya no debe ver el formulario de sede (p. ej. solo jugador), devuelve la ruta.
  */
-export function registerEstablishmentSkipRedirect(
-  memberships: MyEstablishment[],
-): string | null {
-  if (needsEstablishmentOnboarding(memberships)) {
-    return null;
-  }
-  return defaultAuthenticatedPath(memberships);
-}
-
-/**
- * Respeta `from` del login salvo que el usuario ya tenga sedes y venga del onboarding.
- */
 export function resolveLoginRedirect(
   memberships: MyEstablishment[],
   from?: string | null,
 ): string {
+  // El wizard también sirve a cuentas existentes (jugador, equipo o dueño
+  // multisede), así que un returnTo explícito siempre vuelve a él.
+  if (from && routePathname(from) === CREATE_ESTABLISHMENT_PATH) {
+    return CREATE_ESTABLISHMENT_PATH;
+  }
+
   if (needsEstablishmentOnboarding(memberships)) {
     return CREATE_ESTABLISHMENT_PATH;
   }
 
   const defaultDest = defaultAuthenticatedPath(memberships);
 
-  if (
-    !from ||
-    from === '/login' ||
-    from === '/' ||
-    from === CREATE_ESTABLISHMENT_PATH
-  ) {
+  if (!from || from === '/login' || from === '/') {
     return defaultDest;
   }
 

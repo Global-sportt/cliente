@@ -15,8 +15,10 @@ const owner = vi.hoisted(() => ({
 const master = vi.hoisted(() => ({ isMaster: false }));
 const perms = vi.hoisted(() => ({
   allowed: new Set<string>(),
+  platform: new Set<string>(),
   calls: [] as Array<{ code: string; scope?: string }>,
 }));
+const caps = vi.hoisted(() => ({ allowed: new Set<string>() }));
 
 vi.mock('../../auth/AuthProvider', () => ({
   useAuth: () => ({ user: auth.user, logout: auth.logout }),
@@ -27,8 +29,18 @@ vi.mock('../../auth/usePermissions', () => ({
   usePermissions: () => ({
     requirePermission: (code: string, options?: { scope?: string }) => {
       perms.calls.push({ code, scope: options?.scope });
-      return perms.allowed.has(code);
+      // `platform` solo lo concede el mapa de plataforma; el resto lo concede
+      // el conjunto de claves de sede.
+      return options?.scope === 'platform'
+        ? perms.platform.has(code)
+        : perms.allowed.has(code);
     },
+  }),
+}));
+vi.mock('../../auth/useCapabilities', () => ({
+  useCapabilities: () => ({
+    hasCapability: (code: string) => caps.allowed.has(code),
+    isLoading: false,
   }),
 }));
 vi.mock('../../auth/routePreview', () => ({ routesPreviewOpen: () => false }));
@@ -71,24 +83,83 @@ describe('DashboardLayout', () => {
     owner.owner = true;
     owner.staff = false;
     master.isMaster = false;
-    perms.allowed = new Set(['report:read']);
+    perms.allowed = new Set([
+      'establishment:read',
+      'space:read',
+      'booking:read',
+      'price:read',
+      'price:manage',
+      'payment:read',
+      'report:read',
+      'establishment:update',
+      'eventos:read',
+    ]);
     perms.calls = [];
+    perms.platform = new Set();
+    caps.allowed = new Set(['noticias.crear', 'eventos.gestionar']);
     setViewport(false);
   });
 
-  it('muestra Recaudo solo con report:read de alcance tenant', () => {
-    const first = renderLayout();
-
-    const link = screen.getByRole('link', { name: /Recaudo/ });
-    expect(link.getAttribute('href')).toBe('/panel/est-1/recaudo');
-    expect(perms.calls).toContainEqual({ code: 'report:read', scope: 'tenant' });
-
-    first.unmount();
-
-    perms.allowed = new Set();
+  it('no expone Recaudo en la navegación principal', () => {
     renderLayout();
 
     expect(screen.queryByRole('link', { name: /Recaudo/ })).toBeNull();
+    // `report:read` sigue gobernando Reportes, pero no se pide por una entrada
+    // de Recaudo que ya no existe en el menú.
+    expect(screen.getByRole('link', { name: /Reportes/ })).toBeTruthy();
+  });
+
+  it('filtra cada entrada del menú por su clave de permiso', () => {
+    perms.allowed = new Set(['establishment:read']);
+    renderLayout();
+
+    expect(screen.getByRole('link', { name: /Dashboard/ })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Reservas/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Reportes/ })).toBeNull();
+  });
+
+  it('oculta Noticias sin la capacidad noticias.crear', () => {
+    caps.allowed = new Set();
+    renderLayout();
+
+    expect(screen.queryByRole('link', { name: /^Noticias$/ })).toBeNull();
+    expect(
+      screen.getAllByRole('link', { name: /Notificaciones/ }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('muestra Noticias al Maestro con news:create de plataforma aunque el plan no la acredite', () => {
+    perms.allowed = new Set(['establishment:read']);
+    perms.platform = new Set(['news:create']);
+    caps.allowed = new Set();
+    renderLayout();
+
+    expect(screen.getByRole('link', { name: /^Noticias$/ })).toBeTruthy();
+    // Eventos no tiene permiso de plataforma que lo sustituya.
+    expect(screen.queryByRole('link', { name: /^Eventos$/ })).toBeNull();
+  });
+
+  it('oculta Eventos sin la capacidad eventos.gestionar de la sede', () => {
+    caps.allowed = new Set(['noticias.crear']);
+    renderLayout();
+
+    expect(screen.queryByRole('link', { name: /^Eventos$/ })).toBeNull();
+  });
+
+  it('muestra Eventos con permiso y capacidad de la sede', () => {
+    renderLayout();
+
+    expect(screen.getByRole('link', { name: /^Eventos$/ })).toBeTruthy();
+  });
+
+  it('lleva Mi cuenta al perfil autenticado', () => {
+    renderLayout();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ana Pérez/ }));
+
+    expect(screen.getByRole('menuitem', { name: 'Mi cuenta' }).getAttribute('href')).toBe(
+      '/cuenta',
+    );
   });
 
   it('pinta la navegación, el usuario y el contenido de la ruta', () => {

@@ -1,18 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { request, paymentFlowMockEnabled, mockTenantBookings } = vi.hoisted(() => ({
+const { request, requestForCurrentSession, paymentFlowMockEnabled, mockTenantBookings } = vi.hoisted(() => ({
   request: vi.fn(),
+  requestForCurrentSession: vi.fn(),
   paymentFlowMockEnabled: vi.fn(() => false),
   mockTenantBookings: vi.fn(() => [] as import('./venue').Booking[]),
 }));
 
 vi.mock('./client', () => ({
   request,
+  requestForCurrentSession,
 }));
 
-vi.mock('../mocks/paymentFlowMock', () => ({
-  paymentFlowMockEnabled,
-  mockTenantBookings,
+vi.mock('../mocks/paymentFlow', () => ({
+  paymentFlowMock: () =>
+    (paymentFlowMockEnabled() ? { mockTenantBookings } : null),
 }));
 
 import {
@@ -49,6 +51,12 @@ describe('venue API', () => {
   beforeEach(() => {
     request.mockReset();
     request.mockResolvedValue({});
+    // Las mutaciones con sesión van por `requestForCurrentSession`; en estas
+    // pruebas de contrato se resuelven con el mismo doble.
+    requestForCurrentSession.mockReset();
+    requestForCurrentSession.mockImplementation((url, config) =>
+      request(url as string, config as never) as Promise<never>,
+    );
     paymentFlowMockEnabled.mockReturnValue(false);
     mockTenantBookings.mockReset();
   });
@@ -151,6 +159,41 @@ describe('venue API', () => {
       '/establishments/est-1/bookings/bk-1/status',
       expect.objectContaining({ method: 'PATCH', data: { status: 'confirmed' } }),
     );
+  });
+
+  it('las escrituras de reserva viajan atadas a la sesión que las inicia', async () => {
+    // Un 401 tardío no puede aplicar la respuesta bajo la cuenta nueva.
+    await createTenantBooking(
+      'est-1',
+      {
+        spaceId: 's1',
+        playerId: 'p1',
+        paymentMethod: 'cash',
+        startsAt: 'a',
+        endsAt: 'b',
+      },
+      'idem-2',
+    );
+    expect(requestForCurrentSession).toHaveBeenCalledWith(
+      '/establishments/est-1/bookings',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    await updateBookingStatus('est-1', 'bk-1', 'cancelled');
+    expect(requestForCurrentSession).toHaveBeenCalledWith(
+      '/establishments/est-1/bookings/bk-1/status',
+      expect.objectContaining({ method: 'PATCH' }),
+    );
+    // `request` se usa aquí solo como doble de resolución; lo que prueba el
+    // binding es que la llamada entró por la variante con sesión.
+  });
+
+  it('las consultas siguen siendo lecturas sin versión de sesión', async () => {
+    await fetchTenantBookings('est-1');
+    await fetchAgenda('est-1', '2026-01-01');
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(requestForCurrentSession).not.toHaveBeenCalled();
   });
 
   it('agenda, clientes, membresías y cierres de día', async () => {

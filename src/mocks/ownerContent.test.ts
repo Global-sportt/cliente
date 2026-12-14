@@ -10,10 +10,8 @@ import {
   promoCodeLabel,
   promoCodeState,
   redeemPromoCode,
-  validateNewsDraft,
   validatePromoCodeDraft,
   validatePromotionDraft,
-  type NewsDraft,
   type PromoCode,
   type PromoCodeDraft,
   type PromotionDraft,
@@ -58,14 +56,6 @@ function codeDraft(patch: Partial<PromoCodeDraft> = {}): PromoCodeDraft {
   };
 }
 
-const newsDraft: NewsDraft = {
-  title: 'Nuevas canchas',
-  category: 'Promociones',
-  body: 'Contenido',
-  imageUrl: null,
-  endsAt: '2026-12-31',
-};
-
 const promoDraft: PromotionDraft = {
   title: 'Descuento',
   category: 'Descuentos',
@@ -73,6 +63,7 @@ const promoDraft: PromotionDraft = {
   imageUrl: null,
   startsAt: '2026-12-05',
   endsAt: '2026-12-12',
+  codeId: '',
 };
 
 describe('fechas', () => {
@@ -129,23 +120,6 @@ describe('código generado', () => {
 
   it('normaliza a mayúsculas y sin espacios', () => {
     expect(normalizeCode('  die luz 20 ')).toBe('DIELUZ20');
-  });
-});
-
-describe('validar noticia', () => {
-  it('acepta un borrador completo', () => {
-    expect(validateNewsDraft(newsDraft, TODAY)).toEqual({});
-  });
-
-  it('exige título, categoría, contenido y vigencia futura', () => {
-    const errors = validateNewsDraft(
-      { ...newsDraft, title: 'x', category: '', body: ' ', endsAt: '2026-12-01' },
-      TODAY,
-    );
-    expect(errors.title).toBeTruthy();
-    expect(errors.category).toBeTruthy();
-    expect(errors.body).toBeTruthy();
-    expect(errors.endsAt).toBeTruthy();
   });
 });
 

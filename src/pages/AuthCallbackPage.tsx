@@ -2,6 +2,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { PostAuthRedirect } from '../auth/PostAuthRedirect';
 import { SessionRestoreError } from '../auth/SessionRestoreError';
 import { useAuth } from '../auth/AuthProvider';
+import { safeInternalPath } from '../auth/safeRedirect';
 import { AuthLayout } from '../components/AuthLayout';
 import { FullPageLoader } from '../components/FullPageLoader';
 
@@ -21,6 +22,7 @@ export function AuthCallbackPage() {
   const [searchParams] = useSearchParams();
   const oauth = searchParams.get('oauth');
   const reason = searchParams.get('reason');
+  const from = safeInternalPath(searchParams.get('from'));
 
   if (oauth === 'error') {
     return (
@@ -34,7 +36,11 @@ export function AuthCallbackPage() {
           </p>
         </div>
         <div className="stack">
-          <Link className="button button-primary" to="/login">
+          <Link
+            className="button button-primary"
+            to="/login"
+            state={from ? { from } : undefined}
+          >
             Volver a intentar
           </Link>
         </div>
@@ -49,7 +55,7 @@ export function AuthCallbackPage() {
   }
 
   if (status === 'authenticated') {
-    return <PostAuthRedirect />;
+    return <PostAuthRedirect from={from} />;
   }
 
   return (

@@ -3,25 +3,12 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
-import { useActiveEstablishmentId } from '../../dashboard/activeVenue';
+import { useActiveEstablishmentId, resolveActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
+import { PANEL_SECTIONS, sectionVisible } from '../../auth/panelAccess';
+import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
 import { routesPreviewOpen } from '../../auth/routePreview';
-
-const NAV = [
-  { to: '/panel', label: 'Dashboard', end: true, icon: 'home' },
-  { to: '/panel/establecimientos', label: 'Mis Establecimientos', icon: 'store' },
-  { to: '/panel/canchas', label: 'Mis Canchas', icon: 'courts' },
-  { to: '/panel/reservas', label: 'Reservas', icon: 'calendar' },
-  { to: '/panel/notificaciones', label: 'Notificaciones', icon: 'bell' },
-  { to: '/panel/noticias', label: 'Noticias', icon: 'news' },
-  { to: '/panel/promociones', label: 'Promociones', icon: 'tag' },
-  { to: '/panel/codigos', label: 'Códigos Promocionales', icon: 'ticket' },
-  { to: '/panel/creditos', label: 'Créditos', icon: 'credits' },
-  { to: '/panel/calendario', label: 'Calendario', icon: 'calendar' },
-  { to: '/panel/reportes', label: 'Reportes', icon: 'chart' },
-  { to: '/panel/configuracion', label: 'Configuración', icon: 'settings' },
-] as const;
 
 function initials(name: string, email: string): string {
   const source = name.trim() || email;
@@ -35,15 +22,18 @@ export function DashboardLayout() {
   const { isMaster } = useMasterAccess();
   const { owner, staff, venues } = useOwnerCourts();
   const pickedVenueId = useActiveEstablishmentId();
-  const establishmentId =
-    pickedVenueId && venues.some((venue) => venue.id === pickedVenueId)
-      ? pickedVenueId
-      : (venues[0]?.id ?? null);
+  const establishmentId = resolveActiveEstablishmentId(pickedVenueId, venues);
   const permissions = usePermissions(establishmentId ?? undefined);
-  const recaudoPath =
-    establishmentId && permissions.requirePermission('report:read', { scope: 'tenant' })
-      ? `/panel/${establishmentId}/recaudo`
-      : null;
+  const capabilities = useCapabilities(establishmentId ?? undefined);
+  const accessReady = !permissions.isLoading && !capabilities.isLoading;
+  const visibleNav = PANEL_SECTIONS.filter(
+    (item) =>
+      accessReady &&
+      sectionVisible(item, {
+        requirePermission: permissions.requirePermission,
+        hasCapability: capabilities.hasCapability,
+      }),
+  );
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -113,11 +103,11 @@ export function DashboardLayout() {
           <img src={logo} alt="" />
         </NavLink>
         <nav className="dash-nav" aria-label="Panel del propietario">
-          {NAV.map((item) => (
+          {visibleNav.map((item) => (
             <NavLink
-              key={item.to}
-              to={item.to}
-              end={'end' in item ? item.end : false}
+              key={item.path}
+              to={item.path}
+              end={item.end ?? false}
               className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
               onClick={() => setNavOpen(false)}
             >
@@ -125,16 +115,6 @@ export function DashboardLayout() {
               {item.label}
             </NavLink>
           ))}
-          {recaudoPath ? (
-            <NavLink
-              to={recaudoPath}
-              className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
-              onClick={() => setNavOpen(false)}
-            >
-              <NavIcon name="credits" />
-              Recaudo
-            </NavLink>
-          ) : null}
           {isMaster && (
             <NavLink
               to="/panel/contrasenas"
@@ -207,7 +187,7 @@ export function DashboardLayout() {
                   <NavLink to="/panel/configuracion" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Configuración
                   </NavLink>
-                  <NavLink to="/" role="menuitem" onClick={() => setMenuOpen(false)}>
+                  <NavLink to="/cuenta" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Mi cuenta
                   </NavLink>
                   <button type="button" role="menuitem" onClick={() => void signOut()}>
@@ -254,11 +234,37 @@ function NavIcon({ name }: { name: string }) {
       </svg>
     );
   }
+  if (name === 'trophy') {
+    return (
+      <svg {...common}>
+        <path d="M8 4h8v5a4 4 0 0 1-8 0V4Z" />
+        <path d="M8 5H5.5v1.5A3.5 3.5 0 0 0 9 10M16 5h2.5v1.5A3.5 3.5 0 0 1 15 10" />
+        <path d="M12 13v4M8.5 20h7M10 17h4" />
+      </svg>
+    );
+  }
   if (name === 'calendar') {
     return (
       <svg {...common}>
         <rect x="3.5" y="5" width="17" height="15" rx="2" />
         <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17" />
+      </svg>
+    );
+  }
+  if (name === 'shift') {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7.5V12l3 2" />
+      </svg>
+    );
+  }
+  if (name === 'team') {
+    return (
+      <svg {...common}>
+        <circle cx="9" cy="8.5" r="3" />
+        <path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" />
+        <path d="M16 6.5a2.8 2.8 0 0 1 0 5.4M17.5 14.5c1.8.5 3 2.1 3 4.5" />
       </svg>
     );
   }
@@ -271,11 +277,30 @@ function NavIcon({ name }: { name: string }) {
       </svg>
     );
   }
+  if (name === 'wallet') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="6.5" width="18" height="12.5" rx="2.5" />
+        <path d="M3 10.5h18" />
+        <circle cx="16.5" cy="14.5" r="1.2" />
+      </svg>
+    );
+  }
   if (name === 'chart') {
     return (
       <svg {...common}>
         <path d="M4 19V5M4 19h16" />
         <path d="m7 14 4-4 3 2 5-6" />
+      </svg>
+    );
+  }
+  if (name === 'plan') {
+    return (
+      <svg {...common}>
+        <rect x="3" y="5.5" width="18" height="13" rx="2.5" />
+        <path d="M3 10h18" />
+        <path d="M7 15h4" />
+        <circle cx="16.5" cy="15" r="1.4" />
       </svg>
     );
   }
@@ -292,6 +317,14 @@ function NavIcon({ name }: { name: string }) {
       <svg {...common}>
         <circle cx="8" cy="14" r="3.2" />
         <path d="M11 14h9l-2 2M16 14l2-2" />
+      </svg>
+    );
+  }
+  if (name === 'chat') {
+    return (
+      <svg {...common}>
+        <path d="M4 5.5h16v10H9l-4 3v-3H4Z" />
+        <path d="M8 9h8M8 12.5h5" />
       </svg>
     );
   }

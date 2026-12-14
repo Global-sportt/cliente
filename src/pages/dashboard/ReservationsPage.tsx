@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { sendBookingPaymentLinkEmail } from '../../api/bookingPaymentLinkEmail';
 import { ApiError, shouldRetry } from '../../api/client';
+import {
+  assertSessionScope,
+  currentSessionScope,
+  type SessionScope,
+} from '../../api/sessionScope';
 import { apiMessage } from '../../api/establishments';
-import { establishmentKeys, fetchSpaceAvailability, type AvailabilitySlot } from '../../api/establishments';
+import { establishmentKeys, fetchSpaceAvailability } from '../../api/establishments';
 import {
   bookingKeys,
   fetchEstablishmentBookings,
 } from '../../api/bookings';
+import { createCreditFromBooking, creditKeys } from '../../api/credits';
 import {
   createTenantBooking,
   updateBookingStatus,
@@ -18,22 +25,17 @@ import {
   type PaymentMethod,
 } from '../../api/venue';
 import { ReservationPaymentMethods } from '../../components/dashboard/ReservationPaymentMethods';
+import { usePermissions } from '../../auth/usePermissions';
+import { creditErrorMessage } from '../../credits/creditErrors';
+import { bookingCreateErrorMessage } from '../../lib/bookingCreateErrors';
+import { isBookingCreditable, newIdempotencyKey } from '../../credits/creditModel';
 import { PREVIEW_ESTABLISHMENT_ID } from '../../auth/routePreview';
-import {
-  mockCreateBooking,
-  mockGetBooking,
-  mockSendPaymentLinkEmail,
-  mockSetBookingStatus,
-  mockTenantBookings,
-  mockSlot,
-  MOCK_PLAYER_DOCUMENT,
-  MOCK_PLAYER_ID,
-  paymentFlowMockEnabled,
-} from '../../mocks/paymentFlowMock';
+import { paymentFlowMock } from '../../mocks/paymentFlow';
 import { CreatedBookingPaymentLinksDialog } from '../../components/dashboard/CreatedBookingPaymentLinksDialog';
 import { ReservationDetail } from '../../components/dashboard/ReservationDetail';
 import { useToast } from '../../components/ToastProvider';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
+import { resolveEstablishmentBooking } from '../../api/resolveBooking';
 import {
   bookingsForOperationsPanel,
   dedupeBookingsById,
@@ -50,6 +52,13 @@ import {
   resolvePlayerIdByNationalId,
 } from '../../dashboard/playerIdentity';
 import { dateInTimeZone, formatClock } from '../../dashboard/venueTime';
+import {
+  formatDuration,
+  selectSlots,
+  slotsCovering,
+  slotTakenAlternatives,
+  toggleSlotChoice,
+} from '../../dashboard/slotRange';
 import {
   canSendPaymentLinkEmail,
   paymentLinkEmailNextAllowedAt,
@@ -68,7 +77,13 @@ export function ReservationsPage() {
   const [playerDraft, setPlayerDraft] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [discountCode, setDiscountCode] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
+  // 409 SLOT_TAKEN: el servidor propone otras franjas y el formulario se
+  // conserva tal cual; el dueño solo ajusta el horario.
+  const [slotConflict, setSlotConflict] = useState<
+    Array<{ startsAt: string; endsAt: string; priceMinor: string }>
+  >([]);
   const [createdCardBookings, setCreatedCardBookings] = useState<Booking[]>([]);
   const [createdCardPlayerEmail, setCreatedCardPlayerEmail] = useState<string | null>(null);
   const [createdCardServerEmail, setCreatedCardServerEmail] = useState(true);
@@ -77,7 +92,34 @@ export function ReservationsPage() {
   const [listCursorsByPage, setListCursorsByPage] = useState<(string | null)[]>([null]);
   const [mockListRevision, setMockListRevision] = useState(0);
   const tenantId = data.establishmentId ?? PREVIEW_ESTABLISHMENT_ID;
-  const flowMock = paymentFlowMockEnabled();
+  const flowMock = paymentFlowMock();
+  const permissions = usePermissions(data.establishmentId ?? undefined);
+  const canOpenCredit = permissions.requirePermission('credit:manage', {
+    scope: 'tenant',
+  });
+
+  // Abrir la cuenta por cobrar desde la reserva: la API toma el total de la
+  // reserva y el portal sólo envía `bookingId` con clave de idempotencia.
+  const openCredit = useMutation({
+    mutationFn: (bookingId: string) =>
+      createCreditFromBooking(tenantId, bookingId, newIdempotencyKey()),
+    onSuccess: (credit) => {
+      void queryClient.invalidateQueries({
+        queryKey: creditKeys.listPrefix(tenantId),
+      });
+      queryClient.setQueryData(creditKeys.detail(tenantId, credit.id), credit);
+      toast.success({
+        title: 'Crédito abierto',
+        message: `Cuenta por cobrar por ${formatMinor(credit.balanceMinor)}. Ya está en Cartera.`,
+      });
+    },
+    onError: (error) => {
+      toast.error({
+        title: 'No se pudo abrir el crédito',
+        message: creditErrorMessage(error),
+      });
+    },
+  });
   const activeListCursor = listCursorsByPage[listPage - 1] ?? undefined;
 
   useEffect(() => {
@@ -91,9 +133,9 @@ export function ReservationsPage() {
 
   useEffect(() => {
     if (!flowMock) return;
-    registerPlayerNationalId(MOCK_PLAYER_ID, MOCK_PLAYER_DOCUMENT);
+    registerPlayerNationalId(flowMock.MOCK_PLAYER_ID, flowMock.MOCK_PLAYER_DOCUMENT);
     queryClient.setQueryData<Booking[]>(venueKeys.bookings(tenantId), (current) =>
-      upsertBookings(current ?? [], mockTenantBookings(tenantId)),
+      upsertBookings(current ?? [], flowMock.mockTenantBookings(tenantId)),
     );
   }, [flowMock, tenantId, queryClient]);
 
@@ -111,7 +153,52 @@ export function ReservationsPage() {
   });
 
   const freeSlots = (availability.data?.slots ?? []).filter((slot) => slot.available);
+  const slotGrid = availability.data?.slots ?? [];
+  const selection = selectSlots(slotGrid, chosen);
   const timeZone = availability.data?.timezone ?? data.timeZone ?? 'America/Bogota';
+
+  // Un aviso de la bandeja enlaza a `/panel/reservas?reserva=<id>`. Se resuelve
+  // la reserva aunque no esté en la página actual del listado; la API sigue
+  // siendo la autoridad y el detalle es el mismo de la pantalla de reservas.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedBookingId = searchParams.get('reserva');
+  const requestedBooking = useQuery({
+    queryKey: ['establishment-booking', data.establishmentId, requestedBookingId],
+    queryFn: () =>
+      resolveEstablishmentBooking(data.establishmentId!, requestedBookingId!),
+    enabled: Boolean(data.establishmentId && requestedBookingId),
+    retry: shouldRetry,
+  });
+
+  useEffect(() => {
+    const booking = requestedBooking.data;
+    if (!booking) return;
+    setSelected((current) => {
+      if (current?.id === booking.id) return current;
+      return toBookingView(
+        booking,
+        timeZone,
+        data.courts,
+        data.customers.data ?? [],
+        data.memberships.data ?? [],
+        formatMinor(booking.totalMinor),
+      );
+    });
+  }, [
+    requestedBooking.data,
+    timeZone,
+    data.courts,
+    data.customers.data,
+    data.memberships.data,
+  ]);
+
+  const closeDetail = () => {
+    setSelected(null);
+    if (!requestedBookingId) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('reserva');
+    setSearchParams(next, { replace: true });
+  };
 
   useEffect(() => {
     if (!availability.isError) return;
@@ -150,8 +237,8 @@ export function ReservationsPage() {
   }, [bookingsPageQuery.data, listPage]);
 
   const mockBookingsForList = useMemo(
-    () => bookingsForOperationsPanel(mockTenantBookings(tenantId)),
-    [tenantId, mockListRevision],
+    () => (flowMock ? bookingsForOperationsPanel(flowMock.mockTenantBookings(tenantId)) : []),
+    [flowMock, tenantId, mockListRevision],
   );
 
   const mockPaged = useMemo(
@@ -174,14 +261,24 @@ export function ReservationsPage() {
     () =>
       dedupeBookingsById([
         ...pageBookings,
-        ...(flowMock ? mockTenantBookings(tenantId) : []),
+        ...(flowMock ? flowMock.mockTenantBookings(tenantId) : []),
       ]),
     [pageBookings, flowMock, tenantId],
   );
 
-  const selectedRaw = selected
-    ? bookingsSnapshot.find((booking) => booking.id === selected.id)
-    : undefined;
+  /**
+   * La reserva enlazada por un aviso (`?reserva=`) puede no estar en la página
+   * del listado. Se conserva el objeto completo que resolvió la API —no solo el
+   * id— para que el detalle siga teniendo método de pago, notas y cooldown de
+   * correo aunque la reserva no viaje en la página actual.
+   */
+  const selectedRaw = useMemo(() => {
+    if (!selected) return undefined;
+    const inPage = bookingsSnapshot.find((booking) => booking.id === selected.id);
+    if (inPage) return inPage;
+    const linked = requestedBooking.data;
+    return linked && linked.id === selected.id ? linked : undefined;
+  }, [selected, bookingsSnapshot, requestedBooking.data]);
   const selectedEmailNextAt = paymentLinkEmailNextAllowedAt(
     selectedRaw?.lastPaymentLinkEmailAt ?? null,
   );
@@ -244,21 +341,28 @@ export function ReservationsPage() {
   const customers = data.customers.data ?? [];
 
   const create = useMutation({
-    mutationFn: async (slots: AvailabilitySlot[]) => {
+    mutationFn: async (input: {
+      ranges: Array<{ startsAt: string; endsAt: string }>;
+      discountCode: string;
+      /** Sesión que inició el alta: cada reserva se ata a ella. */
+      startedBy: SessionScope;
+    }) => {
+      const { ranges, discountCode: code, startedBy } = input;
       const playerId =
-        resolvePlayer(playerDraft, customerId, customers) ??
-        (paymentFlowMockEnabled() ? MOCK_PLAYER_ID : null);
-      const spaceId =
-        courtId || data.courts[0]?.id || '00000000-0000-4000-8000-000000000010';
+        resolvePlayer(playerDraft, customerId, customers) ?? flowMock?.MOCK_PLAYER_ID ?? null;
+      const spaceId = courtId || data.courts[0]?.id || flowMock?.MOCK_COURT_ID || '';
       if (!data.establishmentId || !playerId) {
         throw new Error('Elige un jugador activo.');
       }
-      if (!paymentFlowMockEnabled()) {
+      if (!flowMock) {
         const pendingPage = await fetchEstablishmentBookings(data.establishmentId, {
           playerId,
           status: 'pending_payment',
           limit: 1,
         });
+        // La comprobación de pendientes también es un paso tardío: si la
+        // sesión cambió al resolverla, no se crea ninguna reserva.
+        assertSessionScope(startedBy);
         const openPending = pendingPage.items[0];
         if (openPending) {
           throw new Error(
@@ -274,31 +378,42 @@ export function ReservationsPage() {
         }
       }
       const bookings: Booking[] = [];
-      const useMock = paymentFlowMockEnabled();
-      for (const slot of slots) {
-        if (useMock) {
+      const useMock = Boolean(flowMock);
+      for (const range of ranges) {
+        // Un 401 tardío del alta anterior no puede reenviar la siguiente
+        // reserva bajo otra sesión: se aborta antes de escribir.
+        assertSessionScope(startedBy);
+        if (flowMock) {
           bookings.push(
-            mockCreateBooking({
+            flowMock.mockCreateBooking({
               establishmentId: data.establishmentId,
               spaceId,
               playerId,
               paymentMethod,
-              startsAt: slot.startsAt,
-              endsAt: slot.endsAt,
+              startsAt: range.startsAt,
+              endsAt: range.endsAt,
             }),
           );
         } else {
+          // Una reserva por rango: el servidor suma las franjas cubiertas y
+          // guarda exactamente el inicio y el fin elegidos.
           const booking = await createTenantBooking(
             data.establishmentId,
             {
             spaceId,
             playerId,
             paymentMethod,
-            startsAt: slot.startsAt,
-            endsAt: slot.endsAt,
+            startsAt: range.startsAt,
+            endsAt: range.endsAt,
+            // El código lo valida y consume el servidor dentro de la tx de
+            // esta reserva; por eso solo se envía cuando hay una sola.
+            ...(code ? { discountCode: code } : {}),
           },
           crypto.randomUUID(),
         );
+          // La respuesta llegó con la sesión ya cambiada: la reserva no se
+          // da por buena ni se encadena la siguiente.
+          assertSessionScope(startedBy);
           bookings.push(booking);
         }
       }
@@ -314,8 +429,7 @@ export function ReservationsPage() {
       }
       const bookedPlayer =
         result.bookings[0]?.playerId ??
-        resolvePlayer(playerDraft, customerId, customers) ??
-        (flowMock ? MOCK_PLAYER_ID : null);
+        resolvePlayer(playerDraft, customerId, customers) ?? flowMock?.MOCK_PLAYER_ID ?? null;
       if (bookedPlayer && playerDraft.trim() && !UUID_PATTERN.test(playerDraft.trim())) {
         registerPlayerNationalId(bookedPlayer, playerDraft.trim());
       }
@@ -347,6 +461,9 @@ export function ReservationsPage() {
               : `${result.count} reservas agendadas correctamente.`,
       });
       setChosen([]);
+      // El código queda consumido por el servidor: no se reutiliza en la
+      // siguiente reserva del formulario.
+      setDiscountCode('');
     },
     onSettled: async () => {
       if (!data.establishmentId) return;
@@ -360,14 +477,28 @@ export function ReservationsPage() {
       });
     },
     onError: (error) => {
-      toast.error({ title: 'No se pudo crear', message: apiMessage(error) });
+      const alternatives = slotTakenAlternatives(error);
+      if (alternatives) {
+        // El cruce lo detecta el servidor: el formulario (cancha, fecha,
+        // jugador, pago, código) sigue intacto y solo se ajusta el horario.
+        setSlotConflict(alternatives);
+        toast.error({
+          title: 'La franja se ocupó',
+          message:
+            alternatives.length > 0
+              ? 'Otra reserva tomó esa franja. Tu formulario sigue igual: elige una alternativa o cambia el horario.'
+              : 'Otra reserva tomó esa franja. Tu formulario sigue igual: cambia el horario.',
+        });
+        return;
+      }
+      toast.error({ title: 'No se pudo crear', message: bookingCreateErrorMessage(error) });
     },
   });
 
   const paymentLinkEmail = useMutation({
     mutationFn: async (bookingId: string) => {
-      if (paymentFlowMockEnabled() && mockGetBooking(bookingId)) {
-        return mockSendPaymentLinkEmail(bookingId);
+      if (flowMock?.mockGetBooking(bookingId)) {
+        return flowMock.mockSendPaymentLinkEmail(bookingId);
       }
       if (!data.establishmentId) throw new Error('No hay una sede activa.');
       return sendBookingPaymentLinkEmail(data.establishmentId, bookingId);
@@ -418,8 +549,8 @@ export function ReservationsPage() {
 
   const statusChange = useMutation({
     mutationFn: (input: { id: string; status: BookingStatus }) => {
-      if (paymentFlowMockEnabled()) {
-        return Promise.resolve(mockSetBookingStatus(input.id, input.status));
+      if (flowMock) {
+        return Promise.resolve(flowMock.mockSetBookingStatus(input.id, input.status));
       }
       return updateBookingStatus(data.establishmentId!, input.id, input.status);
     },
@@ -478,11 +609,11 @@ export function ReservationsPage() {
       toast.error({ title: 'Error', message: 'No hay una sede activa.' });
       return;
     }
-    if (!courtId && !paymentFlowMockEnabled()) {
+    if (!courtId && !flowMock) {
       toast.error({ title: 'Error', message: 'Selecciona una cancha.' });
       return;
     }
-    if (!playerId && !paymentFlowMockEnabled()) {
+    if (!playerId && !flowMock) {
       toast.error({
         title: 'Error',
         message: playerDraft.trim()
@@ -491,16 +622,45 @@ export function ReservationsPage() {
       });
       return;
     }
-    let slots = freeSlots.filter((slot) => chosen.includes(slot.startsAt));
-    if (slots.length === 0 && paymentFlowMockEnabled()) {
-      slots = [mockSlot()];
+    // Un tramo consecutivo es UNA reserva con sus bordes; con huecos se
+    // mantiene una reserva por franja.
+    let ranges: Array<{ startsAt: string; endsAt: string }> = [];
+    let bookingsToCreate = 0;
+    if (selection.kind === 'range') {
+      ranges = [
+        { startsAt: selection.range.startsAt, endsAt: selection.range.endsAt },
+      ];
+      bookingsToCreate = 1;
+    } else if (selection.kind === 'separate') {
+      ranges = selection.slots.map((slot) => ({
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+      }));
+      bookingsToCreate = ranges.length;
+    } else if (selection.kind === 'blocked') {
+      toast.error({
+        title: 'Franja no disponible',
+        message: 'La franja elegida ya no está libre. Elige otra para continuar.',
+      });
+      return;
+    } else if (selection.kind === 'mixed-currency') {
+      toast.error({
+        title: 'Monedas distintas',
+        message: 'Las franjas elegidas no comparten moneda. Reserva por separado.',
+      });
+      return;
     }
-    if (slots.length === 0) {
+
+    if (ranges.length === 0 && flowMock) {
+      const mock = flowMock.mockSlot();
+      ranges = [{ startsAt: mock.startsAt, endsAt: mock.endsAt }];
+      bookingsToCreate = 1;
+    }
+    if (ranges.length === 0) {
       toast.error({ title: 'Error', message: 'Selecciona al menos una franja libre.' });
       return;
     }
-    const resolvedPlayer =
-      playerId ?? (paymentFlowMockEnabled() ? MOCK_PLAYER_ID : null);
+    const resolvedPlayer = playerId ?? flowMock?.MOCK_PLAYER_ID ?? null;
     if (resolvedPlayer) {
       const openPending = findPlayerPendingBooking(bookingsSnapshot, resolvedPlayer);
       if (openPending) {
@@ -511,7 +671,18 @@ export function ReservationsPage() {
         return;
       }
     }
-    create.mutate(slots);
+    const code = discountCode.trim();
+    // El código se consume una sola vez: solo viaja cuando el envío crea una
+    // reserva (un rango o una franja suelta).
+    if (code && bookingsToCreate > 1) {
+      toast.error({
+        title: 'Un código por reserva',
+        message: 'El código se consume una sola vez: selecciona franjas consecutivas.',
+      });
+      return;
+    }
+    setSlotConflict([]);
+    create.mutate({ ranges, discountCode: code, startedBy: currentSessionScope() });
   }
 
   return (
@@ -652,36 +823,112 @@ export function ReservationsPage() {
             />
           </label>
           <ReservationPaymentMethods value={paymentMethod} onChange={setPaymentMethod} />
+          <label className="dash-field">
+            Código de descuento (opcional)
+            <input
+              value={discountCode}
+              onChange={(event) => setDiscountCode(event.target.value)}
+              placeholder="VERANO10"
+              autoComplete="off"
+              maxLength={32}
+            />
+            <span className="field-hint">
+              Con un rango o una franja; el servidor valida vigencia y aplica
+              el porcentaje.
+            </span>
+          </label>
           <div className="dash-slots">
             {!courtId || !date ? <p className="dash-empty">Selecciona cancha y fecha para ver franjas.</p> : null}
             {availability.isPending && courtId && date && <p className="dash-empty">Cargando disponibilidad…</p>}
             {availability.isSuccess && freeSlots.length === 0 && (
               <p className="dash-empty">No hay franjas libres ese día.</p>
             )}
-            {freeSlots.map((slot) => {
+            {/* Se pinta la grilla completa: una franja ocupada sigue visible y
+                la selección no desaparece si otra reserva se la lleva. */}
+            {slotGrid.map((slot) => {
               const on = chosen.includes(slot.startsAt);
+              // Una franja ocupada se pinta, pero solo se puede desmarcar si ya
+              // estaba elegida: nunca se suma una ocupada.
+              const selectable = slot.available || on;
               return (
                 <button
                   key={slot.startsAt}
                   type="button"
-                  className={on ? 'is-on' : undefined}
+                  className={`${on ? 'is-on' : ''}${slot.available ? '' : ' is-taken'}`.trim() || undefined}
                   aria-pressed={on}
-                  onClick={() =>
-                    setChosen((current) =>
-                      current.includes(slot.startsAt)
-                        ? current.filter((item) => item !== slot.startsAt)
-                        : [...current, slot.startsAt],
-                    )
-                  }
+                  aria-disabled={selectable ? undefined : true}
+                  disabled={!selectable}
+                  onClick={() => {
+                    setSlotConflict([]);
+                    setChosen((current) => toggleSlotChoice(current, slot));
+                  }}
                 >
                   <span>
                     {formatClock(slot.startsAt, timeZone)} – {formatClock(slot.endsAt, timeZone)}
                   </span>
-                  <small>{formatMinor(slot.priceMinor)}</small>
+                  <small>
+                    {slot.available ? 'Libre' : 'Ocupada'} · {formatMinor(slot.priceMinor)}
+                  </small>
                 </button>
               );
             })}
           </div>
+          {selection.kind === 'range' && selection.range.durationMinutes > 0 ? (
+            <p className="dash-range" role="status">
+              <strong>Una sola reserva</strong> ·{' '}
+              {formatClock(selection.range.startsAt, timeZone)} –{' '}
+              {formatClock(selection.range.endsAt, timeZone)} ·{' '}
+              {formatDuration(selection.range.durationMinutes)} ·{' '}
+              {formatMinor(selection.range.priceMinor)}
+            </p>
+          ) : null}
+          {selection.kind === 'separate' ? (
+            <p className="dash-range is-split" role="status">
+              Franjas no consecutivas: se crearán {selection.slots.length} reservas
+              independientes.
+            </p>
+          ) : null}
+          {selection.kind === 'blocked' ? (
+            <p className="field-error" role="alert">
+              Una franja elegida ya no está libre. Elige otra para continuar.
+            </p>
+          ) : null}
+          {slotConflict.length > 0 ? (
+            <div className="dash-range is-conflict" role="alert">
+              <p>
+                Otra reserva tomó esa franja. Tu formulario sigue igual: elige una
+                de estas alternativas o cambia el horario.
+              </p>
+              <div className="dash-slots">
+                {slotConflict.slice(0, 4).map((alternative) => (
+                  <button
+                    key={`${alternative.startsAt}-${alternative.endsAt}`}
+                    type="button"
+                    onClick={() => {
+                      setSlotConflict([]);
+                      setChosen(
+                        slotsCovering(
+                          slotGrid,
+                          alternative.startsAt,
+                          alternative.endsAt,
+                        ).map((item) => item.startsAt),
+                      );
+                    }}
+                  >
+                    <span>
+                      {formatClock(alternative.startsAt, timeZone)} –{' '}
+                      {formatClock(alternative.endsAt, timeZone)}
+                    </span>
+                    <small>
+                      {alternative.priceMinor
+                        ? formatMinor(alternative.priceMinor)
+                        : 'Sugerida'}
+                    </small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <button className="dash-lime" type="button" disabled={create.isPending} onClick={submit}>
             {create.isPending ? 'Creando…' : 'Crear Reserva'}
           </button>
@@ -715,7 +962,7 @@ export function ReservationsPage() {
       ) : null}
       <ReservationDetail
         reservation={selected}
-        onClose={() => setSelected(null)}
+        onClose={closeDetail}
         paymentLinkEmail={
           selected &&
           data.establishmentId &&
@@ -737,19 +984,21 @@ export function ReservationsPage() {
             ? (status) => statusChange.mutate({ id: selected.id, status })
             : undefined
         }
-        paymentMethod={
-          selected
-            ? bookingsSnapshot.find((booking) => booking.id === selected.id)?.paymentMethod
-            : undefined
-        }
-        booking={
-          selected
-            ? bookingsSnapshot.find((booking) => booking.id === selected.id)
-            : undefined
-        }
+        paymentMethod={selectedRaw?.paymentMethod}
+        booking={selectedRaw}
         customers={customers}
         establishmentId={data.establishmentId}
         statusPending={statusChange.isPending}
+        creditAction={
+          data.establishmentId && selected && canOpenCredit
+            ? isBookingCreditable(selected.status)
+              ? {
+                  onOpen: () => openCredit.mutate(selected.id),
+                  pending: openCredit.isPending,
+                }
+              : { disabled: true }
+            : undefined
+        }
       />
     </section>
   );

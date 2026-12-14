@@ -16,9 +16,9 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('./useOwnerCourts', () => ({ useOwnerCourts: () => api.owner }));
-vi.mock('./activeVenue', () => ({
+vi.mock('./activeVenue', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./activeVenue')>()),
   useActiveEstablishmentId: () => api.picked,
-  selectEstablishment: vi.fn(),
 }));
 
 vi.mock('../api/establishments', async (importOriginal) => {

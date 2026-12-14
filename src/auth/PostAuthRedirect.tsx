@@ -2,16 +2,25 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { MembershipsLoadError } from '../components/MembershipsLoadError';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { useMasterAccess } from '../dashboard/useMasterAccess';
-import { isAccountPath, isPanelPath, isTenantPanelPath, managedEstablishments, resolveLoginRedirect } from './managedEstablishments';
+import { isAccountPath, isPanelPath, isPublicReturnPath, isTenantPanelPath, managedEstablishments, resolveLoginRedirect } from './managedEstablishments';
 import { routesPreviewOpen } from './routePreview';
+import { safeInternalPath } from './safeRedirect';
 import { useMemberships } from './useMemberships';
 
-/** Redirige a onboarding de sede o al panel según las membresías del usuario. */
-export function PostAuthRedirect() {
+/**
+ * Redirige a onboarding de sede o al panel según las membresías del usuario.
+ *
+ * `from` llega de la URL (`?from=` del callback de Google) o del estado de
+ * navegación: se valida su origen efectivo antes de navegar, así que una ruta
+ * que se resuelve contra otro host no se sigue.
+ */
+export function PostAuthRedirect({ from: fromProp }: { from?: string } = {}) {
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from;
+  const from = safeInternalPath(
+    fromProp ?? (location.state as { from?: string } | null)?.from,
+  );
 
-  if (from && isAccountPath(from)) {
+  if (from && (isAccountPath(from) || isPublicReturnPath(from))) {
     return <Navigate to={from} replace />;
   }
   if (routesPreviewOpen()) {

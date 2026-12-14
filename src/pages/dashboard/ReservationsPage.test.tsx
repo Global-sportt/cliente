@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   updateBookingStatus: vi.fn(),
   fetchSpaceAvailability: vi.fn(),
   fetchEstablishmentBookings: vi.fn(),
+  createCreditFromBooking: vi.fn(),
+  permissions: { creditManage: true },
   data: {} as Record<string, unknown>,
 }));
 
@@ -32,6 +34,18 @@ vi.mock('../../api/establishments', async (importOriginal) => {
   return { ...actual, fetchSpaceAvailability: api.fetchSpaceAvailability };
 });
 
+vi.mock('../../api/credits', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/credits')>();
+  return { ...actual, createCreditFromBooking: api.createCreditFromBooking };
+});
+
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({
+    requirePermission: (code: string) =>
+      code === 'credit:manage' ? api.permissions.creditManage : true,
+  }),
+}));
+
 vi.mock('../../dashboard/useVenueContext', () => ({
   useVenueContext: () => ({ venues: [], establishmentId: 'est-1' }),
 }));
@@ -40,8 +54,21 @@ vi.mock('../../dashboard/useVenueData', () => ({
   useVenueData: () => api.data,
 }));
 
+const resolve = vi.hoisted(() => ({ resolveEstablishmentBooking: vi.fn() }));
+
+vi.mock('../../api/resolveBooking', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/resolveBooking')>();
+  return {
+    ...actual,
+    resolveEstablishmentBooking: resolve.resolveEstablishmentBooking,
+  };
+});
+
 import { ToastProvider } from '../../components/ToastProvider';
-import { ApiError } from '../../api/client';
+import { ApiError, login, logout } from '../../api/client';
+import { establishmentKeys } from '../../api/establishments';
+import { installTransport } from '../../api/testTransport';
+import { PREVIEW_USER } from '../../auth/routePreview';
 import { ReservationsPage } from './ReservationsPage';
 
 afterEach(() => {
@@ -156,17 +183,24 @@ function baseData(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderPage() {
+function renderPage(path = '/panel/est-1/reservas') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const tree = () => (
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/panel/est-1/reservas']}>
+      <MemoryRouter initialEntries={[path]}>
         <ToastProvider>
           <ReservationsPage />
         </ToastProvider>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree());
+  return {
+    client,
+    // Vuelve a pintar con la sesión vigente mientras una operación sigue en
+    // vuelo.
+    rerender: () => view.rerender(tree()),
+  };
 }
 
 function courtSelect() {
@@ -177,15 +211,16 @@ function customerSelect() {
   return screen.getAllByRole('combobox')[1];
 }
 
-function pickSlot() {
+function pickSlot(index = 0) {
   const container = document.querySelector('.dash-slots') as HTMLElement;
-  fireEvent.click(within(container).getAllByRole('button')[0]);
+  fireEvent.click(within(container).getAllByRole('button')[index]);
 }
 
 async function waitForSlots() {
   await waitFor(() => {
     const container = document.querySelector('.dash-slots');
-    expect(within(container as HTMLElement).getAllByRole('button')).toHaveLength(2);
+    // La grilla completa se pinta: las franjas ocupadas siguen visibles.
+    expect(within(container as HTMLElement).getAllByRole('button')).toHaveLength(3);
   });
 }
 
@@ -279,6 +314,66 @@ describe('ReservationsPage', () => {
     expect(within(screen.getByRole('dialog')).getByText('Confirmada')).toBeTruthy();
   });
 
+  it('abre la cuenta por cobrar desde una reserva confirmada', async () => {
+    api.createCreditFromBooking.mockResolvedValue({
+      id: 'cr-1',
+      balanceMinor: '4500000',
+    });
+
+    renderPage();
+    fireEvent.click((await screen.findByText('R-2')).closest('button')!);
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Abrir cuenta por cobrar' }),
+    );
+
+    await waitFor(() =>
+      expect(api.createCreditFromBooking).toHaveBeenCalledWith(
+        'est-1',
+        'bk-2',
+        expect.any(String),
+      ),
+    );
+    expect(await screen.findByText(/Ya está en Cartera/)).toBeTruthy();
+  });
+
+  it('explica que una reserva cobrada con tarjeta no deja saldo que acreditar', async () => {
+    api.createCreditFromBooking.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'BOOKING_NOT_CREDITABLE',
+        message: 'La reserva ya está cobrada con tarjeta; no deja saldo pendiente.',
+        details: { reason: 'CARD_PAYMENT_ALREADY_PAID' },
+      }),
+    );
+
+    renderPage();
+    fireEvent.click((await screen.findByText('R-2')).closest('button')!);
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Abrir cuenta por cobrar' }),
+    );
+
+    expect(
+      await screen.findByText(/no hace falta abrir un crédito/),
+    ).toBeTruthy();
+  });
+
+  it('no ofrece crédito para una reserva pendiente de pago', async () => {
+    renderPage();
+    fireEvent.click((await screen.findByText('R-1')).closest('button')!);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).queryByRole('button', { name: 'Abrir cuenta por cobrar' }),
+    ).toBeNull();
+    expect(
+      within(dialog).getByText(/Solo una reserva confirmada/),
+    ).toBeTruthy();
+  });
+
   it('crea una reserva en efectivo con cancha, cliente y franja libre', async () => {
     renderPage();
 
@@ -305,6 +400,339 @@ describe('ReservationsPage', () => {
       endsAt: '2026-12-05T16:00:00.000Z',
     });
     expect(await screen.findByText('La reserva fue agendada correctamente.')).toBeTruthy();
+  });
+
+  it('explica cómo salir de un total cero rechazado con tarjeta', async () => {
+    api.createTenantBooking.mockRejectedValue(
+      new ApiError(422, {
+        status: 422,
+        code: 'CARD_PAYMENT_TOTAL_REQUIRED',
+        message: 'El total a cobrar con tarjeta debe ser mayor que cero.',
+      }),
+    );
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Tarjeta/ }));
+    pickSlot();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    // El 422 no se queda en el texto del servidor: dice qué hacer para cobrar.
+    expect(
+      await screen.findByText(/quita el código de descuento o cobra en efectivo/),
+    ).toBeTruthy();
+  });
+
+  it('envía el código de descuento cuando hay una sola franja', async () => {
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.change(screen.getByLabelText(/Código de descuento/), {
+      target: { value: ' VERANO10 ' },
+    });
+    pickSlot();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
+    const [, input] = api.createTenantBooking.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(input.discountCode).toBe('VERANO10');
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText(/Código de descuento/) as HTMLInputElement).value,
+      ).toBe(''),
+    );
+  });
+
+  it('crea UNA sola reserva de 15–17 cuando las franjas son consecutivas', async () => {
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    pickSlot(0);
+    pickSlot(1);
+
+    // La duración y el importe se ven antes de guardar (hora local de la sede).
+    await waitFor(() => {
+      const summary = document.querySelector('.dash-range') as HTMLElement;
+      expect(summary).toBeTruthy();
+      expect(summary.textContent).toContain('10:00');
+      expect(summary.textContent).toContain('12:00');
+      expect(summary.textContent).toContain('2 h');
+      expect(summary.textContent).toContain('$ 90.000');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
+    const [, input] = api.createTenantBooking.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(input).toMatchObject({
+      spaceId: 'c1',
+      playerId: 'player-1',
+      paymentMethod: 'cash',
+      startsAt: '2026-12-05T15:00:00.000Z',
+      endsAt: '2026-12-05T17:00:00.000Z',
+    });
+  });
+
+  it('un rango consecutivo acepta el código de descuento en la misma reserva', async () => {
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.change(screen.getByLabelText(/Código de descuento/), {
+      target: { value: 'VERANO10' },
+    });
+    pickSlot(0);
+    pickSlot(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
+    const [, input] = api.createTenantBooking.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(input).toMatchObject({
+      startsAt: '2026-12-05T15:00:00.000Z',
+      endsAt: '2026-12-05T17:00:00.000Z',
+      discountCode: 'VERANO10',
+    });
+  });
+
+  it('con franjas no consecutivas mantiene una reserva por franja', async () => {
+    // Grilla 15–16, 16–17 (ocupada), 17–18: elegir 15 y 17 deja hueco.
+    api.fetchSpaceAvailability.mockResolvedValue({
+      date: '2026-12-05',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      spaceId: 'c1',
+      slots: [slots[0], { ...slots[1], available: false }, { ...slots[2], available: true }],
+    });
+
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    pickSlot(0);
+    pickSlot(2);
+
+    await waitFor(() => {
+      const summary = document.querySelector('.dash-range.is-split') as HTMLElement;
+      expect(summary).toBeTruthy();
+      expect(summary.textContent).toContain('se crearán 2 reservas');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(2));
+    const ranges = api.createTenantBooking.mock.calls.map(
+      (call) => call[1] as Record<string, unknown>,
+    );
+    expect(ranges.map((input) => [input.startsAt, input.endsAt])).toEqual([
+      ['2026-12-05T15:00:00.000Z', '2026-12-05T16:00:00.000Z'],
+      ['2026-12-05T17:00:00.000Z', '2026-12-05T18:00:00.000Z'],
+    ]);
+  });
+
+  it('no encadena la segunda reserva si la sesión cambió con la primera en vuelo', async () => {
+    api.fetchSpaceAvailability.mockResolvedValue({
+      date: '2026-12-05',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      spaceId: 'c1',
+      slots: [slots[0], { ...slots[1], available: false }, { ...slots[2], available: true }],
+    });
+    let finishFirst!: (value: Booking) => void;
+    api.createTenantBooking.mockImplementationOnce(
+      () =>
+        new Promise<Booking>((resolveFirst) => {
+          finishFirst = resolveFirst;
+        }),
+    );
+
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    pickSlot(0);
+    pickSlot(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
+
+    const transport = installTransport(({ url }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: {
+            user: { ...PREVIEW_USER, id: 'second-user' },
+            accessToken: 'tok',
+          },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+    try {
+      // Otra cuenta entra con la primera reserva todavía en vuelo: su
+      // respuesta no se da por buena y la segunda franja no se escribe.
+      await logout();
+      await login('second@example.test', 'password');
+      finishFirst(booking(99, 'confirmed'));
+
+      await waitFor(() =>
+        expect(
+          screen.getAllByText(/Tu sesión expiró/).length,
+        ).toBeGreaterThan(0),
+      );
+      expect(api.createTenantBooking).toHaveBeenCalledTimes(1);
+    } finally {
+      await logout();
+      transport.restore();
+    }
+  });
+
+  it('con un hueco el código de descuento sigue exigiendo una sola reserva', async () => {
+    api.fetchSpaceAvailability.mockResolvedValue({
+      date: '2026-12-05',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      spaceId: 'c1',
+      slots: [slots[0], { ...slots[1], available: false }, { ...slots[2], available: true }],
+    });
+
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.change(screen.getByLabelText(/Código de descuento/), {
+      target: { value: 'VERANO10' },
+    });
+    pickSlot(0);
+    pickSlot(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    expect(
+      await screen.findByText(
+        'El código se consume una sola vez: selecciona franjas consecutivas.',
+      ),
+    ).toBeTruthy();
+    expect(api.createTenantBooking).not.toHaveBeenCalled();
+  });
+
+  it('conserva el formulario y ofrece alternativas cuando el servidor responde 409', async () => {
+    api.createTenantBooking.mockRejectedValue(
+      new ApiError(409, {
+        status: 409,
+        code: 'SLOT_TAKEN',
+        message: 'La franja ya no está disponible.',
+        details: {
+          spaceId: 'c1',
+          alternatives: [
+            {
+              startsAt: '2026-12-05T16:00:00.000Z',
+              endsAt: '2026-12-05T17:00:00.000Z',
+              priceMinor: '4500000',
+              currency: 'COP',
+            },
+          ],
+        },
+      }),
+    );
+
+    renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+    fireEvent.change(customerSelect(), { target: { value: 'player-1' } });
+    fireEvent.change(screen.getByLabelText(/Código de descuento/), {
+      target: { value: 'VERANO10' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /Tarjeta/ }));
+    pickSlot(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+
+    await waitFor(() => {
+      const conflict = document.querySelector('.dash-range.is-conflict') as HTMLElement;
+      expect(conflict).toBeTruthy();
+      expect(conflict.textContent).toContain('Tu formulario sigue igual');
+    });
+
+    // Ni la cancha, ni la fecha, ni el jugador, ni el pago, ni el código se
+    // pierden: el dueño solo ajusta el horario.
+    expect((courtSelect() as HTMLSelectElement).value).toBe('c1');
+    expect((customerSelect() as HTMLSelectElement).value).toBe('player-1');
+    expect(
+      (screen.getByLabelText(/Código de descuento/) as HTMLInputElement).value,
+    ).toBe('VERANO10');
+    expect(
+      screen.getByRole('radio', { name: /Tarjeta/ }).getAttribute('aria-checked'),
+    ).toBe('true');
+
+    // La alternativa del servidor se puede adoptar sin reescribir nada.
+    const conflict = screen.getByRole('alert');
+    fireEvent.click(within(conflict).getByRole('button', { name: /11:00/ }));
+
+    await waitFor(() => {
+      const summary = document.querySelector('.dash-range') as HTMLElement;
+      expect(summary.textContent).toContain('11:00');
+      expect(summary.textContent).toContain('1 h');
+      expect(summary.textContent).toContain('$ 45.000');
+    });
+    const container = document.querySelector('.dash-slots') as HTMLElement;
+    const pressed = within(container)
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-pressed'));
+    expect(pressed.filter((value) => value === 'true')).toHaveLength(1);
+  });
+
+  it('permite deseleccionar una franja que otra reserva ocupó después', async () => {
+    const { client } = renderPage();
+
+    fireEvent.change(courtSelect(), { target: { value: 'c1' } });
+    await waitForSlots();
+
+    const container = document.querySelector('.dash-slots') as HTMLElement;
+    const primera = within(container).getAllByRole('button')[0] as HTMLButtonElement;
+    fireEvent.click(primera);
+    expect(primera.getAttribute('aria-pressed')).toBe('true');
+
+    // Otra reserva se lleva la franja: la grilla se refresca y sigue elegida.
+    client.setQueryData(establishmentKeys.availability('est-1', 'c1', '2026-12-05'), {
+      date: '2026-12-05',
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      spaceId: 'c1',
+      slots: slots.map((slot, index) => (index === 0 ? { ...slot, available: false } : slot)),
+    });
+
+    await waitFor(() => expect(primera.textContent).toContain('Ocupada'));
+    expect(screen.getByText(/ya no está libre/)).toBeTruthy();
+    // La franja ocupada que estaba elegida se puede quitar: no queda atrapada.
+    expect(primera.disabled).toBe(false);
+    fireEvent.click(primera);
+    expect(primera.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByText(/ya no está libre/)).toBeNull();
+
+    // Y una ocupada que nunca estuvo elegida no se puede sumar.
+    const tercera = within(container).getAllByRole('button')[2] as HTMLButtonElement;
+    expect(tercera.disabled).toBe(true);
+    fireEvent.click(tercera);
+    expect(tercera.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('avisa cuando faltan cancha, jugador o franja', async () => {
@@ -375,5 +803,22 @@ describe('ReservationsPage', () => {
     renderPage();
 
     expect(await screen.findByText('sin conexión')).toBeTruthy();
+  });
+
+  it('abre la reserva enlazada completa aunque no esté en la página', async () => {
+    // Una reserva con tarjeta pendiente que no viaja en la primera página: el
+    // detalle debe conservar el método de pago del objeto resuelto.
+    resolve.resolveEstablishmentBooking.mockResolvedValue(
+      booking(12, 'pending_payment', 'card'),
+    );
+    renderPage('/panel/est-1/reservas?reserva=bk-12');
+
+    expect(await screen.findByText('Detalle de la reserva · R-12')).toBeTruthy();
+    expect(resolve.resolveEstablishmentBooking).toHaveBeenCalledWith('est-1', 'bk-12');
+    const dialog = screen.getByRole('dialog');
+    // Sin `paymentMethod` (y sin `booking`) el detalle no monta el cobro con
+    // tarjeta: esto prueba que se usa el objeto enlazado, no la página.
+    expect(within(dialog).getByRole('region', { name: 'Cobro con tarjeta' })).toBeTruthy();
+    expect(within(dialog).getByText('Pendiente de pago')).toBeTruthy();
   });
 });

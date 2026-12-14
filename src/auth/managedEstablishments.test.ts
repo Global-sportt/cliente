@@ -3,10 +3,10 @@ import type { MyEstablishment } from '../api/establishments';
 import {
   CREATE_ESTABLISHMENT_PATH,
   hasActiveVenueMembership,
+  isPublicReturnPath,
   managedEstablishments,
   needsEstablishmentOnboarding,
   postLoginPath,
-  registerEstablishmentSkipRedirect,
   resolveLoginRedirect,
 } from './managedEstablishments';
 
@@ -39,14 +39,23 @@ describe('managedEstablishments', () => {
     expect(postLoginPath([venue(['staff'])])).toBe('/panel');
   });
 
-  it('registerEstablishmentSkipRedirect respeta jugadores y dueños', () => {
-    expect(registerEstablishmentSkipRedirect([])).toBeNull();
-    expect(registerEstablishmentSkipRedirect([venue(['player'])])).toBe('/');
-    expect(registerEstablishmentSkipRedirect([venue(['owner'])])).toBe('/panel');
+  it('reconoce solo rutas públicas de eventos como destino de retorno', () => {
+    expect(isPublicReturnPath('/eventos-publicos')).toBe(true);
+    expect(isPublicReturnPath('/eventos-publicos/ev-1')).toBe(true);
+    expect(isPublicReturnPath('/EVENTOS-PUBLICOS/ev-1/?origen=correo')).toBe(true);
+    expect(isPublicReturnPath('/eventos-publicos/ev-1/inscripcion')).toBe(false);
+    expect(isPublicReturnPath('/eventos')).toBe(false);
+    expect(isPublicReturnPath('/panel/eventos')).toBe(false);
+    expect(isPublicReturnPath('//evil.example/eventos-publicos')).toBe(false);
   });
 
-  it('login con sedes ignora volver al onboarding', () => {
-    expect(resolveLoginRedirect([venue(['owner'])], CREATE_ESTABLISHMENT_PATH)).toBe('/panel');
+  it('login con returnTo del alta vuelve al wizard aunque ya tenga sedes', () => {
+    expect(resolveLoginRedirect([venue(['owner'])], CREATE_ESTABLISHMENT_PATH)).toBe(
+      CREATE_ESTABLISHMENT_PATH,
+    );
+    expect(
+      resolveLoginRedirect([venue(['player'])], `${CREATE_ESTABLISHMENT_PATH}?origen=cuenta`),
+    ).toBe(CREATE_ESTABLISHMENT_PATH);
     expect(resolveLoginRedirect([venue(['owner'])], '/panel/establecimientos')).toBe(
       '/panel/establecimientos',
     );

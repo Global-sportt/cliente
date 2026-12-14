@@ -178,6 +178,108 @@ export const createEstablishmentSchema = z.object({
 });
 
 export type CreateEstablishmentValues = z.infer<typeof createEstablishmentSchema>;
+
+/**
+ * Datos de contacto de una sede ya creada (checklist de primer acceso).
+ *
+ * Mismos límites que `UpdateEstablishmentDto` del API: dirección 300, ciudad
+ * 120 y teléfono 40. Viajan sueltos en `PATCH /establishments/:id`, así que
+ * guardarlos no toca nombre, zona horaria ni el resto del perfil.
+ */
+export const venueContactSchema = z.object({
+  address: z
+    .string()
+    .trim()
+    .min(1, 'La dirección es obligatoria.')
+    .max(300, 'La dirección es demasiado larga.'),
+  city: z
+    .string()
+    .trim()
+    .min(1, 'La ciudad es obligatoria.')
+    .max(120, 'La ciudad es demasiado larga.'),
+  contactPhone: z
+    .string()
+    .trim()
+    .min(1, 'El teléfono de contacto es obligatorio.')
+    .max(40, 'El teléfono es demasiado largo.'),
+});
+
+export type VenueContactValues = z.infer<typeof venueContactSchema>;
+
+/**
+ * Llave de transferencias en `PUT /establishments/:id/transfer-key`: vacía la
+ * limpia y, si se escribe, el API exige entre 4 y 120 caracteres.
+ */
+export const transferKeyUpdateSchema = z
+  .string()
+  .trim()
+  .max(120, 'La llave no puede superar 120 caracteres.')
+  .refine((value) => value === '' || value.length >= 4, {
+    message: 'La llave debe tener entre 4 y 120 caracteres.',
+  });
+
+/**
+ * Paso 1 del alta de sede del portal: lo mínimo que exige la API para crear
+ * una sede con dueño activo. La llave de transferencias es obligatoria porque
+ * la sede nace operativa.
+ */
+export const ownerEstablishmentSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'El nombre de la sede es obligatorio.')
+    .max(120, 'El nombre no puede superar 120 caracteres.'),
+  slug: establishmentSlugSchema,
+  timezone: z
+    .string()
+    .trim()
+    .min(1, 'La zona horaria es obligatoria.')
+    .max(64, 'La zona horaria es demasiado larga.')
+    .refine((value) => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: value });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Usa una zona IANA válida (ej. America/Bogota).'),
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((value) => /^[A-Z]{3}$/.test(value), {
+      message: 'Usa el código ISO de 3 letras (ej. COP).',
+    }),
+  transferKey: z
+    .string()
+    .trim()
+    .min(4, 'La llave debe tener al menos 4 caracteres.')
+    .max(120, 'La llave no puede superar 120 caracteres.'),
+});
+
+/** Paso 2: la cuenta del dueño. La confirmación solo existe para cuentas nuevas. */
+export const ownerAccountSchema = z
+  .object({
+    nationalId: nationalIdSchema,
+    email: emailSchema,
+    displayName: z
+      .string()
+      .trim()
+      .min(1, 'Escribe el nombre que verán tus clientes.')
+      .max(120, 'El nombre no puede superar 120 caracteres.'),
+    password: passwordSchema,
+    confirmPassword: z.string().min(1, 'Confirma tu contraseña.'),
+    terms: z
+      .boolean()
+      .refine((accepted) => accepted, 'Debes aceptar los términos para continuar.'),
+  })
+  .refine((values) => values.password === values.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Las contraseñas no coinciden.',
+  });
+
+export type OwnerEstablishmentValues = z.infer<typeof ownerEstablishmentSchema>;
+export type OwnerAccountValues = z.infer<typeof ownerAccountSchema>;
 export type ForgotPasswordValues = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordValues = z.infer<typeof resetPasswordSchema>;
 

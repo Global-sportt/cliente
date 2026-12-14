@@ -24,9 +24,31 @@ const owner = vi.hoisted(() => ({
 }));
 const master = vi.hoisted(() => ({ isMaster: false, checking: false }));
 const preview = vi.hoisted(() => ({ open: false }));
+const caps = vi.hoisted(() => ({
+  allowed: true,
+  known: true,
+  error: null as unknown,
+  refetch: vi.fn(),
+}));
 
 vi.mock('./AuthProvider', () => ({ useAuth: () => ({ status: auth.status }) }));
 vi.mock('./usePermissions', () => ({ usePermissions: () => perms.current }));
+vi.mock('./useCapabilities', () => ({
+  useCapabilities: () => ({
+    context: caps.known
+      ? {
+          establishmentId: 'est-1',
+          plan: { id: 'premium', name: 'Premium' },
+          permissions: {},
+          capabilities: caps.allowed ? ['noticias.crear'] : [],
+        }
+      : null,
+    hasCapability: () => caps.allowed,
+    isLoading: false,
+    error: caps.error,
+    refetch: caps.refetch,
+  }),
+}));
 vi.mock('./guardMode', () => ({ authzGuardEnabled: true }));
 vi.mock('./routePreview', () => ({ routesPreviewOpen: () => preview.open }));
 vi.mock('../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner }));
@@ -74,6 +96,9 @@ beforeEach(() => {
   master.isMaster = false;
   master.checking = false;
   preview.open = false;
+  caps.allowed = true;
+  caps.error = null;
+  caps.refetch.mockReset();
 });
 
 describe('ProtectedRoute', () => {
@@ -166,6 +191,32 @@ describe('PermissionRoute', () => {
     expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
     screen.getByRole('button', { name: 'Reintentar' }).click();
     expect(perms.current.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('niega sin montar cuando falta la capacidad de plan', () => {
+    caps.allowed = false;
+
+    renderGuard(
+      <PermissionRoute permission="establishment:read" capability="noticias.crear">
+        <p>contenido permitido</p>
+      </PermissionRoute>,
+    );
+
+    expect(
+      screen.getByRole('heading', { name: 'Tu plan no incluye esta función' }),
+    ).toBeTruthy();
+    expect(screen.getByText('noticias.crear')).toBeTruthy();
+    expect(screen.queryByText('contenido permitido')).toBeNull();
+  });
+
+  it('monta la pantalla con permiso y capacidad', () => {
+    renderGuard(
+      <PermissionRoute permission="establishment:read" capability="noticias.crear">
+        <p>contenido permitido</p>
+      </PermissionRoute>,
+    );
+
+    expect(screen.getByText('contenido permitido')).toBeTruthy();
   });
 
   it('con vista previa activa deja pasar', () => {
