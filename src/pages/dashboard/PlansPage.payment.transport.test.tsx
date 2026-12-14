@@ -25,6 +25,7 @@ vi.mock('../../lib/davipayCheckout', async (importOriginal) => {
   return { ...actual, openDavipayCheckout: davipay.openDavipayCheckout };
 });
 
+import { SubscriptionCheckoutDialog } from '../../components/plans/SubscriptionCheckoutDialog';
 import { PlansPage } from './PlansPage';
 
 const PAYMENT_SESSION = (establishmentId: string) =>
@@ -157,6 +158,69 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
   afterEach(() => {
     transport.restore();
     cleanup();
+  });
+
+  function renderCheckout() {
+    const client = new QueryClient();
+    const onVerify = vi.fn();
+    const openCheckout = vi.fn().mockResolvedValue(true);
+    const dialog = (reads: number) => (
+      <QueryClientProvider client={client}>
+        <SubscriptionCheckoutDialog
+          establishmentId="est-1"
+          plan={catalogPayload.plans[1]}
+          lastReadCount={reads}
+          onClose={vi.fn()}
+          onVerify={onVerify}
+          openCheckout={openCheckout}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(dialog(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }));
+    return { onVerify, openCheckout, verified: () => view.rerender(dialog(2)) };
+  }
+
+  it('un alta 502 y una recuperación sin respuesta exigen verificar antes del siguiente POST', async () => {
+    const path = '/establishments/est-1/subscription';
+    transport.setHandler((request) => {
+      if (request.url === path) return { status: 502, data: { code: 'BAD_GATEWAY' } };
+      if (paymentSessionPosts() === 1) return { error: 'timeout' };
+      return { status: 201, data: checkoutPayload };
+    });
+    const { onVerify, openCheckout, verified } = renderCheckout();
+    const retake = () => screen.getByRole('button', { name: 'Retomar pago pendiente' });
+    await screen.findByText(/No recibimos la respuesta del alta/);
+    fireEvent.click(retake());
+    await screen.findByText(/No recibimos la respuesta del pago pendiente/);
+    expect(onVerify).toHaveBeenCalledTimes(2);
+    expect((retake() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(retake());
+    expect(paymentSessionPosts()).toBe(1);
+    verified();
+    fireEvent.click(retake());
+    await screen.findByText('ref-pendiente');
+    expect(transport.requests.map((r) => [r.method, r.url])).toEqual([
+      ['post', path],
+      ['post', PAYMENT_SESSION('est-1')],
+      ['post', PAYMENT_SESSION('est-1')],
+    ]);
+    expect(openCheckout).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y abrir el pago' }));
+    await waitFor(() => expect(openCheckout).toHaveBeenCalledTimes(1));
+  });
+
+  it('un 409 en el alta muestra el rechazo sin intentar recuperar otro pago', async () => {
+    transport.setHandler(() => ({
+      status: 409,
+      data: { status: 409, code: 'ALREADY_ACTIVE', message: 'Ya hay un plan activo.' },
+    }));
+    const { onVerify, openCheckout } = renderCheckout();
+    await screen.findByText('Ya hay un plan activo.');
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.requests[0].url).toBe('/establishments/est-1/subscription');
+    expect(onVerify).not.toHaveBeenCalled();
+    expect(openCheckout).not.toHaveBeenCalled();
   });
 
   it('una caída de red deja el pago en duda, cuenta un solo POST y se retoma tras leer el estado', async () => {

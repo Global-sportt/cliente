@@ -747,6 +747,10 @@ describe('PlansPage', () => {
     rerender();
 
     await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
+    owner.useOwnerPlan.mockReturnValue(ownerPlanFor('est-1'));
+    rerender();
+    await screen.findByRole('button', { name: 'Pagar período pendiente' });
+    expect(screen.queryByText('ref-1')).toBeNull();
     expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
   });
 

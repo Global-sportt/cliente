@@ -86,6 +86,11 @@ export function PlansPage() {
   const currentVenue = useRef<string | null>(establishmentId ?? null);
   useEffect(() => {
     currentVenue.current = establishmentId ?? null;
+    pendingIdentity.current = null;
+    setPendingVenueId(null);
+    setPendingSession(null);
+    setCheckoutPlan(null);
+    setQuote(null);
   }, [establishmentId]);
 
   const catalog = useQuery({
@@ -235,6 +240,7 @@ export function PlansPage() {
    */
   const canOpenPending =
     Boolean(visiblePendingSession) &&
+    subscriptionCanPayPending(subscription.data) &&
     subscriptionKnown &&
     !subscription.isFetching &&
     !paymentUncertain;
@@ -246,13 +252,15 @@ export function PlansPage() {
       const identity = pendingIdentity.current;
       const venue = pendingVenueId;
       if (identity === null || venue === null) return false;
-      if (!subscriptionKnown) return false;
+      if (!canOpenPending) return false;
       if (currentSessionVersion() !== identity || currentVenue.current !== venue) {
         return false;
       }
       const opened = await openDavipayCheckout(session, 'onpage', {
         identity: () =>
-          currentSessionVersion() === identity && currentVenue.current === venue,
+          pendingIdentity.current === identity &&
+          currentSessionVersion() === identity &&
+          currentVenue.current === venue,
       });
       return opened !== false;
     },

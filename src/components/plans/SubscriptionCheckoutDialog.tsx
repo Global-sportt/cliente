@@ -351,6 +351,15 @@ export function SubscriptionCheckoutDialog({
             </p>
           )}
 
+          {reopen.isError && chargeOutcomeUncertain(reopen.error) && (
+            <p className="plan-checkout-note" role="alert">
+              No recibimos la respuesta del pago pendiente.{' '}
+              {reopenUnlocked && !paymentBlocked
+                ? 'Ya verificamos el estado. Puedes retomar el pago.'
+                : 'Verifica el estado antes de volver a intentarlo.'}
+            </p>
+          )}
+
           {unsupported ? (
             <>
               <p className="plan-checkout-note" role="status">
@@ -396,30 +405,10 @@ export function SubscriptionCheckoutDialog({
                   className="dash-payment-secondary"
                   onClick={closeDialog}
                 >
-                  {paymentBlocked ? 'Cerrar' : 'Verificar estado'}
+                  {paymentBlocked || !reopenUnlocked ? 'Cerrar' : 'Verificar estado'}
                 </button>
               </div>
 
-              {reopen.isError && chargeOutcomeUncertain(reopen.error) && (
-                <div className="plan-checkout-note" role="alert">
-                  <p>
-                    No recibimos la respuesta del pago pendiente: la API pudo
-                    abrirlo, así que no repetimos la solicitud.{' '}
-                    {reopenUnlocked
-                      ? 'El estado ya se verificó: puedes retomarlo cuando quieras.'
-                      : 'Verifica el estado; cuando la consulta llegue bien podrás retomarlo.'}
-                  </p>
-                  {!reopenUnlocked && onVerify && (
-                    <button
-                      type="button"
-                      className="dash-payment-secondary"
-                      onClick={onVerify}
-                    >
-                      Verificar estado
-                    </button>
-                  )}
-                </div>
-              )}
               {reopen.isError && !chargeOutcomeUncertain(reopen.error) && (
                 <p className="dash-form-error" role="alert">
                   {apiMessage(reopen.error)}{' '}
@@ -512,6 +501,11 @@ export function SubscriptionCheckoutDialog({
               )}
 
               <div className="plan-checkout-actions">
+                {reconciling && !reopenUnlocked && onVerify && (
+                  <button type="button" className="dash-payment-secondary" onClick={onVerify}>
+                    Verificar estado
+                  </button>
+                )}
                 {reconciling ? (
                   <button
                     type="button"
@@ -541,7 +535,7 @@ export function SubscriptionCheckoutDialog({
                 </button>
               </div>
 
-              {reconciling && reopen.isError && (
+              {reconciling && reopen.isError && !chargeOutcomeUncertain(reopen.error) && (
                 <p className="dash-form-error" role="alert">
                   {apiMessage(reopen.error)}
                 </p>
