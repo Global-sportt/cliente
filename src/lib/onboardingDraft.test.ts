@@ -93,6 +93,32 @@ describe('borrador del alta de sede', () => {
     expect(readEstablishmentDraft()).toBeNull();
   });
 
+  it('mantiene la última edición de cada cuenta sin acceso a sessionStorage', () => {
+    saveEstablishmentDraft(draft, 'u-1');
+    stashAlternativeDraft('u-1', draft);
+    const updated = { ...draft, name: 'Cancha Sur', slug: 'cancha-sur' };
+    const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage')!;
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      get: () => { throw new Error('Almacenamiento bloqueado'); },
+    });
+    try {
+      saveEstablishmentDraft({ ...updated, currency: 'cop' }, 'u-1');
+      stashAlternativeDraft('u-1', updated);
+      expect(readEstablishmentDraft('u-1')).toEqual(updated);
+      expect(readEstablishmentDraft('u-2')).toBeNull();
+      expect(readEstablishmentDraft()).toBeNull();
+      clearEstablishmentDraftIfCurrent(draft, 'u-1');
+      expect(adoptEstablishmentDraft('u-1')).toEqual(updated);
+    } finally {
+      Object.defineProperty(window, 'sessionStorage', original);
+    }
+    expect(readEstablishmentDraft('u-1')).toEqual(updated);
+    expect(consumeAlternativeDraft('u-1')).toEqual(updated);
+    clearEstablishmentDraftIfCurrent(updated, 'u-1');
+    expect(readEstablishmentDraft('u-1')).toBeNull();
+  });
+
   it('sobrevive a un navegador que bloquea el almacenamiento', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('bloqueado');

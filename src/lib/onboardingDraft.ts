@@ -159,7 +159,12 @@ function releaseAnonymousClaim(storage: DraftStorage | null): void {
  */
 function removeAnonymousDraft(storage: DraftStorage): void {
   removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
-  if (readDraftAt(storage, ONBOARDING_DRAFT_KEY)) return;
+  try {
+    if (storage.getItem(ONBOARDING_DRAFT_KEY) !== null) return;
+  } catch {
+    // Si tampoco se puede leer, no podemos confirmar que se haya eliminado.
+    return;
+  }
   releaseAnonymousClaim(storage);
 }
 
@@ -168,8 +173,8 @@ function alternativeDraftOf(
   ownerUserId: string,
 ): OwnerEstablishmentValues | null {
   return (
-    readDraftAt(storage, alternativeKey(ownerUserId)) ??
     unpersistedAlternativeDrafts.get(ownerUserId) ??
+    readDraftAt(storage, alternativeKey(ownerUserId)) ??
     null
   );
 }
@@ -220,7 +225,11 @@ export function saveEstablishmentDraft(
   ownerUserId?: string | null,
 ): OwnerEstablishmentValues {
   const storage = draftStorage();
-  if (!storage) return ownerEstablishmentSchema.parse(values);
+  if (!storage) {
+    const normalized = ownerEstablishmentSchema.parse(values);
+    if (ownerUserId) unpersistedOwnerDrafts.set(ownerUserId, normalized);
+    return normalized;
+  }
   const key = draftKey(ownerUserId);
   const saved = writeDraftAt(storage, key, values);
   const persisted = readDraftAt(storage, key);
@@ -253,8 +262,7 @@ export function clearEstablishmentDraft(ownerUserId?: string | null): void {
     removeDraftAt(storage, alternativeKey(ownerUserId));
     return;
   }
-  removeDraftAt(storage, ONBOARDING_DRAFT_KEY);
-  releaseAnonymousClaim(storage);
+  removeAnonymousDraft(storage);
 }
 
 /**
