@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import {
+  assertSessionScope,
+  currentSessionScope,
+  type SessionScope,
+} from '../../api/sessionScope';
+import {
   createSpace,
   establishmentKeys,
   replaceOperatingHours,
@@ -225,10 +230,19 @@ export function CourtForm({
       hours: CourtDayDraft[];
       imageUrl: string;
       file: File | null;
+      /** Sesión que envió el formulario: cada paso posterior se ata a ella. */
+      startedBy: SessionScope;
     }) => {
+      const { startedBy } = input;
+      // Cada paso del alta (POST, foto firmada, PATCH y grilla) se comprueba
+      // contra la sesión que envió el formulario: un 401 tardío no encadena el
+      // siguiente paso bajo otra cuenta.
+      assertSessionScope(startedBy);
       const built = buildSpaceInput(input.values);
       if (!built.input) throw new Error('Datos incompletos.');
-      const image = parseImageChoice(input.imageUrl);
+      // Con archivo elegido la URL anterior no cuenta: no se valida ni decide
+      // nada, porque la foto la reemplaza la subida.
+      const image = parseImageChoice(input.file ? '' : input.imageUrl);
       if (image.error) throw new Error(image.error);
       const grid = canSchedule
         ? planOperatingHours(input.hours, space?.operatingHours ?? [], {
@@ -241,12 +255,18 @@ export function CourtForm({
 
       let saved = space ?? createdRef.current;
       if (!saved) {
-        saved = await createSpace(establishmentId, built.input);
-        createdRef.current = saved;
+        const created = await createSpace(establishmentId, built.input);
+        // Un alta que vuelve con otra sesión no se adopta como propia: no se
+        // guarda en `createdRef` ni se PATCHea en el reintento.
+        assertSessionScope(startedBy);
+        saved = created;
+        createdRef.current = created;
       } else {
         // Reintento de un alta parcial: la cancha ya existe, así que las
         // correcciones del formulario se guardan con un PATCH de la misma sede.
+        assertSessionScope(startedBy);
         saved = await updateSpace(establishmentId, saved.id, built.input);
+        assertSessionScope(startedBy);
       }
 
       // La imagen es update-only en la API: una cancha nueva la recibe con un
@@ -254,33 +274,52 @@ export function CourtForm({
       if (input.file) {
         // La carga la firma el servicio de gestión y el objeto queda en la
         // ruta de la sede; guardamos la URL pública que devuelve el ticket.
+        // El PUT firmado no pasa por el cliente del portal, así que el cambio
+        // de sesión durante la subida solo lo ve este control: la URL pública
+        // no se escribe en la cancha bajo otra sesión.
+        assertSessionScope(startedBy);
         const publicUrl = await uploadSpaceImage(
           establishmentId,
           saved.id,
           input.file,
         );
+        assertSessionScope(startedBy);
         saved = await updateSpace(establishmentId, saved.id, {
           presentationImageUrl: publicUrl,
         });
       } else if (image.choice.kind === 'custom') {
         if (saved.presentationImageUrl !== image.choice.url) {
+          assertSessionScope(startedBy);
           saved = await updateSpace(establishmentId, saved.id, {
             presentationImageUrl: image.choice.url,
           });
         }
       } else if (space?.presentationImageUrl) {
+        assertSessionScope(startedBy);
         saved = await updateSpace(establishmentId, saved.id, {
           presentationImageUrl: null,
         });
       }
 
       if (canSchedule && grid?.changed && grid.hours.length > 0) {
+        assertSessionScope(startedBy);
         await replaceOperatingHours(establishmentId, saved.id, grid.hours);
       }
 
+      // Último paso tardío: la grilla ya viajó, pero un cambio de sesión aquí
+      // todavía impide cerrar el formulario como guardado.
+      assertSessionScope(startedBy);
       return saved;
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, input) => {
+      try {
+        assertSessionScope(input.startedBy);
+      } catch {
+        // La cancha quedó en la API, pero este formulario ya no pertenece a la
+        // sesión que la guardó: no se invalida la lista ni se cierra como
+        // guardada.
+        return;
+      }
       await queryClient.invalidateQueries({
         queryKey: establishmentKeys.spaces(establishmentId),
       });
@@ -338,7 +377,15 @@ export function CourtForm({
     if (!result.input || image.error || Object.keys(grid.errors).length > 0) {
       return;
     }
-    mutation.mutate({ values, hours: week, imageUrl: values.imageUrl, file: photoFile });
+    // La marca se toma al enviar, no al construir la mutación: el reintento
+    // conserva la sesión del envío original.
+    mutation.mutate({
+      values,
+      hours: week,
+      imageUrl: values.imageUrl,
+      file: photoFile,
+      startedBy: currentSessionScope(),
+    });
   };
 
   const choosePhoto = (file: File | null) => {

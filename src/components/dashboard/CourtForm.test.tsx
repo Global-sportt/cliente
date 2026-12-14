@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SpaceSummary } from '../../api/establishments';
+import { login, logout } from '../../api/client';
+import { installTransport } from '../../api/testTransport';
 
 const granted = vi.hoisted(() => new Set<string>());
 
@@ -230,6 +232,125 @@ describe('CourtForm: permisos y foto', () => {
     expect(api.updateSpace).toHaveBeenCalledWith('est-1', 'space-1', {
       presentationImageUrl: ticket.publicUrl,
     });
+  });
+
+  it('no guarda la foto ni da el alta por buena si la sesión cambia durante la subida', async () => {
+    granted.add('space:update');
+    granted.add('schedule:manage');
+    granted.add('establishment:update');
+    const transport = installTransport(({ url }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { id: 'user-1' }, accessToken: 'tok-1' },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+    // La subida firmada no pasa por el cliente del portal: el cambio de sesión
+    // ocurre durante el PUT y solo lo ve el propio formulario.
+    uploads.uploadSpaceImage.mockImplementation(async () => {
+      await logout();
+      await login('ana@test.com', 'secreta');
+      return ticket.publicUrl;
+    });
+
+    try {
+      const { onSaved } = renderForm(space);
+      const file = new File([new Uint8Array([1, 2, 3])], 'cancha.png', {
+        type: 'image/png',
+      });
+      fireEvent.change(screen.getByLabelText('Subir foto de la cancha'), {
+        target: { files: [file] },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+      expect(
+        await screen.findByText(/La sesión cambió durante la operación/),
+      ).toBeTruthy();
+      await waitFor(() =>
+        expect(uploads.uploadSpaceImage).toHaveBeenCalledTimes(1),
+      );
+      // La URL pública del ticket no se escribe en la cancha: el PATCH de la
+      // foto no sale con la sesión nueva.
+      expect(api.updateSpace).not.toHaveBeenCalledWith('est-1', 'space-1', {
+        presentationImageUrl: ticket.publicUrl,
+      });
+      expect(api.replaceOperatingHours).not.toHaveBeenCalled();
+      expect(onSaved).not.toHaveBeenCalled();
+
+      // El reintento conserva la sesión del envío: no PATCHea bajo la nueva.
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy(),
+      );
+      expect(uploads.uploadSpaceImage).toHaveBeenCalledTimes(1);
+      expect(onSaved).not.toHaveBeenCalled();
+    } finally {
+      await logout();
+      transport.restore();
+    }
+  });
+
+  it('no adopta la cancha creada si la sesión cambió durante el alta', async () => {
+    granted.add('space:create');
+    const transport = installTransport(({ url }) => {
+      if (url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { id: 'user-1' }, accessToken: 'tok-1' },
+        };
+      }
+      if (url === '/auth/logout') return { status: 204 };
+      throw new Error(`Solicitud inesperada: ${url}`);
+    });
+    // El cambio ocurre dentro del POST de alta: la cancha llega creada, pero
+    // ya no pertenece a la sesión que envió el formulario.
+    let firstCreate = true;
+    api.createSpace.mockImplementation(async () => {
+      if (firstCreate) {
+        firstCreate = false;
+        await logout();
+        await login('ana@test.com', 'secreta');
+      }
+      return { ...space, id: 'space-new' };
+    });
+
+    try {
+      const { onSaved } = renderForm(null);
+      fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+        target: { value: 'Cancha Sur' },
+      });
+      fireEvent.change(screen.getByLabelText('Deporte'), {
+        target: { value: 'futbol5' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+      expect(
+        await screen.findByText(/La sesión cambió durante la operación/),
+      ).toBeTruthy();
+      expect(onSaved).not.toHaveBeenCalled();
+      expect(api.createSpace).toHaveBeenCalledTimes(1);
+      // Sin `createdRef` la cancha a medias no se PATCHea: ni en el reintento
+      // ni en un envío nuevo bajo otra sesión.
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy(),
+      );
+      expect(api.updateSpace).not.toHaveBeenCalled();
+      expect(api.createSpace).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+      // Un envío nuevo vuelve a crear en vez de adoptar la cancha anterior.
+      expect(api.createSpace).toHaveBeenCalledTimes(2);
+      expect(api.updateSpace).not.toHaveBeenCalled();
+    } finally {
+      await logout();
+      transport.restore();
+    }
   });
 
   it('rechaza un archivo que no es imagen sin pedir la firma', async () => {

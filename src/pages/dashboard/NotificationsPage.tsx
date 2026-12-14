@@ -7,6 +7,7 @@ import {
   type BookingNotice,
 } from '../../api/bookingNotices';
 import { shouldRetry } from '../../api/client';
+import { currentSessionScope } from '../../api/sessionScope';
 import { dayCloseNoticeKeys } from '../../api/dayCloseNotices';
 import { apiMessage } from '../../api/establishments';
 import { BookingNoticeDialog } from '../../components/dashboard/BookingNoticeDialog';
@@ -50,7 +51,14 @@ export function NotificationsPage() {
       markBookingNoticeRead(input.establishmentId, input.notice.id),
     onMutate: (input) => {
       const key = bookingNoticeKeys.list(input.establishmentId);
-      const previous = queryClient.getQueryData<BookingNotice[]>(key);
+      // El rollback guarda solo el `readAt` de este aviso: no se apila la
+      // lista completa, que puede ser la de otra sesión o haber cambiado con
+      // un refetch mientras la marca viajaba.
+      const previousReadAt =
+        queryClient
+          .getQueryData<BookingNotice[]>(key)
+          ?.find((item) => item.id === input.notice.id)?.recipient.readAt ??
+        null;
       const readAt = new Date().toISOString();
       setReadFailedId(null);
       queryClient.setQueryData<BookingNotice[]>(key, (current) =>
@@ -63,9 +71,17 @@ export function NotificationsPage() {
             : item,
         ),
       );
-      return { key, previous };
+      return {
+        key,
+        noticeId: input.notice.id,
+        previousReadAt,
+        startedBy: currentSessionScope(),
+      };
     },
-    onSuccess: (receipt, input) => {
+    onSuccess: (receipt, input, context) => {
+      // El leído pertenece a la sesión que lo marcó: una respuesta que llega
+      // tras cambiar de cuenta no se escribe en la caché nueva.
+      if (context && currentSessionScope() !== context.startedBy) return;
       setReadFailedId(null);
       queryClient.setQueryData<BookingNotice[]>(
         bookingNoticeKeys.list(input.establishmentId),
@@ -81,8 +97,19 @@ export function NotificationsPage() {
       );
     },
     onError: (error, input, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(context.key, context.previous);
+      // Tras un cambio de sesión la caché ya no es la del aviso: revertir ahí
+      // insertaría una lista vieja bajo otra cuenta.
+      if (context && currentSessionScope() === context.startedBy) {
+        queryClient.setQueryData<BookingNotice[]>(context.key, (current) =>
+          current?.map((item) =>
+            item.id === context.noticeId
+              ? {
+                  ...item,
+                  recipient: { ...item.recipient, readAt: context.previousReadAt },
+                }
+              : item,
+          ),
+        );
       }
       setReadFailedId(input.notice.id);
       toast.error(apiMessage(error));
