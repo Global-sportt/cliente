@@ -242,8 +242,10 @@ describe('PlansPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar y pagar' }));
 
     await waitFor(() => expect(davipay.openDavipayCheckout).toHaveBeenCalledTimes(1));
+    await screen.findByRole('button', { name: 'Confirmar y pagar' });
     // No hubo checkout que cerrar: no se anuncia nada y la cotización sigue ahí.
     expect(screen.queryByText(/Cerraste el checkout de DaviPay/i)).toBeNull();
+    expect(screen.queryByText(/La API registró el alta/i)).toBeNull();
     expect(screen.getByRole('button', { name: 'Confirmar y pagar' })).toBeTruthy();
   });
 
@@ -273,6 +275,7 @@ describe('PlansPage', () => {
     );
     expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
     expect(screen.queryByText(/Cerraste el checkout de DaviPay/i)).toBeNull();
+    expect(screen.queryByText(/La API registró el alta/i)).toBeNull();
   });
 
   it('programa el descenso al final del ciclo pagado', async () => {

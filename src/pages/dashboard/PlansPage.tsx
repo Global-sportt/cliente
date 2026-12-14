@@ -143,16 +143,7 @@ export function PlansPage() {
       return opened !== false;
     },
     onSuccess: (opened) => {
-      if (!opened) {
-        // La API registró el alta y el checkout no llegó a abrirse: se refresca
-        // el estado para retomar el período pendiente sin repetir la
-        // contratación, y sin anunciar ningún cobro.
-        setProviderNote(
-          'La API registró el alta, pero el checkout no llegó a abrirse. Refrescamos el estado: si queda un período pendiente, retómalo desde «Plan actual» sin repetir la contratación.',
-        );
-        refreshSubscription();
-        return;
-      }
+      if (!opened) return;
       setQuote(null);
       // El checkout resuelve también cuando el usuario solo lo cierra: aquí no
       // se anuncia un cobro, se deja el ascenso en verificación y se consulta
