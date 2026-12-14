@@ -106,6 +106,20 @@ export function clearEstablishmentAttempt(userId: string): void {
 }
 
 /**
+ * Borra el intento solo si sigue siendo el que produjo una respuesta (201):
+ * una respuesta tardía no puede consumir el intento nuevo que la persona
+ * guardó mientras esperaba.
+ */
+export function clearEstablishmentAttemptIfCurrent(
+  userId: string,
+  idempotencyKey: string,
+): void {
+  const stored = readEstablishmentAttempt(userId);
+  if (!stored || stored.idempotencyKey !== idempotencyKey) return;
+  clearEstablishmentAttempt(userId);
+}
+
+/**
  * Intento a enviar para estos datos.
  *
  * Si la cuenta ya tiene un intento con el mismo cuerpo se reutiliza tal cual

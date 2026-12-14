@@ -223,9 +223,9 @@ consumen `src/modules/discounts` de `api-cu-reservas`:
 - Los errores de la API se mapean al campo (`VALIDATION_ERROR`,
   `PROMOTION_NAME_EXISTS`, `DISCOUNT_CODE_EXISTS`) y el formulario conserva lo
   escrito para corregir sin reescribirlo.
-- Noticias y los KPI de promociones/códigos del inicio siguen leyendo el store
-  local: la API no expone noticias y el tablero aún no suma los endpoints
-  nuevos por sede.
+- Noticias y los KPI de promociones/códigos del inicio leen la API:
+  `GET /news`, `/promotions` y `/discount-codes` por sede (ver §11); ya no
+  quedan datos de demostración en esas superficies.
 
 Brechas de contrato que quedan del lado de la API: no hay valor fijo ni cupo
 máximo de reclamos (el código es de un solo uso), no hay asociación a un
@@ -243,8 +243,8 @@ Fecha: 13 de diciembre de 2026 · rama `feature/cu-comercial` (integración).
 - Si la consulta falla o la membresía no tiene `price:read`, el KPI muestra
   `—`: nunca un número de demostración. La pestaña de promociones del feed usa
   la misma consulta y su estado vacío.
-- «Novedades» (noticias) sigue siendo lo único de demostración, porque la API
-  no expone el módulo; la nota al pie lo dice así.
+- «Novedades» (noticias) también se lee de la API (`src/api/news.ts`): el
+  inicio ya no muestra contenido de demostración.
 - La ciudad de la tarjeta de sede sale de `establishment.city`; sin ciudad la
   línea no se pinta.
 - Recaudo no vuelve al panel: sigue en `/panel/:establishmentId/recaudo`, con
