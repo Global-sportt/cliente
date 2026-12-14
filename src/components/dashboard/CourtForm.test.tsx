@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SpaceSummary } from '../../api/establishments';
@@ -91,23 +92,28 @@ const space: SpaceSummary = {
 
 function renderForm(
   target: SpaceSummary | null = null,
-  options: { establishmentId?: string; probe?: boolean } = {},
+  options: { establishmentId?: string; probe?: boolean; strict?: boolean } = {},
 ) {
   const onSaved = vi.fn();
   const onClose = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const tree = (establishmentId: string) => (
-    <QueryClientProvider client={client}>
-      {options.probe ? <SpacesProbe /> : null}
-      <CourtForm
-        establishmentId={establishmentId}
-        currency="COP"
-        space={target}
-        onClose={onClose}
-        onSaved={onSaved}
-      />
-    </QueryClientProvider>
-  );
+  const tree = (establishmentId: string) => {
+    const content = (
+      <QueryClientProvider client={client}>
+        {options.probe ? <SpacesProbe /> : null}
+        <CourtForm
+          establishmentId={establishmentId}
+          currency="COP"
+          space={target}
+          onClose={onClose}
+          onSaved={onSaved}
+        />
+      </QueryClientProvider>
+    );
+    // StrictMode monta, limpia y vuelve a montar los efectos: la variante que
+    // lo usa comprueba que la instancia sigue viva después de esa limpieza.
+    return options.strict ? <StrictMode>{content}</StrictMode> : content;
+  };
   const view = render(tree(options.establishmentId ?? 'est-1'));
   return {
     onSaved,
@@ -739,5 +745,114 @@ describe('CourtForm · alta parcial y respuestas tardías', () => {
     keys.forEach((key) =>
       expect(client.getQueryState(key)?.isInvalidated).toBe(true),
     );
+  });
+
+  it('reusa la cancha del intento cuando el POST confirma con otra sede en pantalla', async () => {
+    granted.add('space:create');
+    granted.add('schedule:manage');
+    granted.add('establishment:update');
+    const gate = deferred<SpaceSummary>();
+    api.createSpace.mockImplementation(() => gate.promise);
+    // La foto falla después del alta: la cancha ya existe en la sede A.
+    uploads.uploadSpaceImage
+      .mockRejectedValueOnce(new Error('La foto no se pudo subir.'))
+      .mockResolvedValue(ticket.publicUrl);
+    const { onSaved, rerender } = renderForm(null, { probe: true });
+
+    fillNewSpace();
+    pickPhoto();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+    await waitFor(() => expect(api.createSpace).toHaveBeenCalledTimes(1));
+
+    // El POST se confirma cuando la pantalla ya muestra la sede B.
+    rerender('est-2');
+    gate.resolve({ ...space, id: 'space-new' });
+
+    expect(await screen.findByText('La foto no se pudo subir.')).toBeTruthy();
+    // El listado que se refresca es el de la sede que creó la cancha, no el
+    // de la sede que se está viendo.
+    await waitFor(() =>
+      expect(probe.fetchSpaces.mock.calls.length).toBeGreaterThanOrEqual(2),
+    );
+
+    // El reintento de ESTE envío reusa la cancha creada en A: un PATCH en su
+    // sede, nunca un segundo POST ni un PATCH bajo la sede que se ve ahora.
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    await waitFor(() =>
+      expect(api.replaceOperatingHours).toHaveBeenCalledWith(
+        'est-1',
+        'space-new',
+        expect.any(Array),
+      ),
+    );
+    expect(api.createSpace).toHaveBeenCalledTimes(1);
+    expect(api.updateSpace).toHaveBeenCalledWith(
+      'est-1',
+      'space-new',
+      expect.objectContaining({ name: 'Cancha Sur' }),
+    );
+    expect(api.updateSpace).not.toHaveBeenCalledWith(
+      'est-2',
+      expect.anything(),
+      expect.anything(),
+    );
+    // La vista de la sede B no adopta la cancha creada en A.
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('un alta nueva en otra sede no adopta la cancha del intento anterior', async () => {
+    granted.add('space:create');
+    granted.add('schedule:manage');
+    granted.add('establishment:update');
+    const gate = deferred<SpaceSummary>();
+    api.createSpace.mockImplementation(() => gate.promise);
+    uploads.uploadSpaceImage
+      .mockRejectedValueOnce(new Error('La foto no se pudo subir.'))
+      .mockResolvedValue(ticket.publicUrl);
+    const { onSaved, rerender } = renderForm(null, { probe: true });
+
+    fillNewSpace();
+    pickPhoto();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+    await waitFor(() => expect(api.createSpace).toHaveBeenCalledTimes(1));
+
+    rerender('est-2');
+    gate.resolve({ ...space, id: 'space-new' });
+    expect(await screen.findByText('La foto no se pudo subir.')).toBeTruthy();
+
+    // Un envío nuevo (no el reintento) en la sede B crea la suya: la cancha
+    // del intento anterior pertenece a otra sede y no se PATCHea aquí.
+    api.createSpace.mockImplementation((_id: string, input: Partial<SpaceSummary>) =>
+      Promise.resolve({ ...space, id: 'space-b', ...input }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(api.createSpace).toHaveBeenCalledTimes(2);
+    expect(api.createSpace).toHaveBeenLastCalledWith(
+      'est-2',
+      expect.objectContaining({ name: 'Cancha Sur' }),
+    );
+    expect(api.updateSpace).not.toHaveBeenCalledWith(
+      'est-1',
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('sigue siendo un formulario vivo tras el montaje doble de StrictMode', async () => {
+    granted.add('space:update');
+    granted.add('schedule:manage');
+    const { onSaved } = renderForm(space, { strict: true });
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Norte 1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    // La limpieza simulada del primer montaje no deja la instancia cerrada:
+    // la respuesta de este envío sí puede cerrar el formulario en pantalla.
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 });
