@@ -76,6 +76,17 @@ export function PlansPage() {
    * puede cobrar ni dejar a la vista los datos de otra cuenta.
    */
   const pendingIdentity = useRef<number | null>(null);
+  /**
+   * Sede con la que la API devolvió el pago pendiente. Se guarda junto con la
+   * sesión: una respuesta de otro establecimiento no se pinta —ni siquiera un
+   * instante— ni se entrega al SDK.
+   */
+  const [pendingVenueId, setPendingVenueId] = useState<string | null>(null);
+  /** Sede visible ahora mismo, para juzgar respuestas que llegan tarde. */
+  const currentVenue = useRef<string | null>(establishmentId ?? null);
+  useEffect(() => {
+    currentVenue.current = establishmentId ?? null;
+  }, [establishmentId]);
 
   const catalog = useQuery({
     queryKey: subscriptionKeys.catalog(),
@@ -135,10 +146,14 @@ export function PlansPage() {
       // confirma la cotización o el SDK carga, no se abre un checkout a nombre
       // de nadie y no se anuncia un cierre que no ocurrió.
       const identity = currentSessionVersion();
-      const session = await confirmPlanUpgrade(establishmentId!, created.id);
-      if (currentSessionVersion() !== identity) return false;
+      const venue = establishmentId!;
+      const session = await confirmPlanUpgrade(venue, created.id);
+      if (currentSessionVersion() !== identity || currentVenue.current !== venue) {
+        return false;
+      }
       const opened = await openDavipayCheckout(session, 'onpage', {
-        identity: () => currentSessionVersion() === identity,
+        identity: () =>
+          currentSessionVersion() === identity && currentVenue.current === venue,
       });
       return opened !== false;
     },
@@ -173,10 +188,16 @@ export function PlansPage() {
   const pendingPayment = useMutation({
     mutationFn: async () => {
       const identity = currentSessionVersion();
-      const session = await startPendingPayment(establishmentId!);
-      // La sesión tampoco vale si la cuenta cambió: no se muestra ni se cobra.
-      if (currentSessionVersion() !== identity) return null;
+      // La sede se captura al pedir la sesión: la respuesta vale para ella, no
+      // para la que el dueño esté viendo cuando llegue.
+      const venue = establishmentId!;
+      const session = await startPendingPayment(venue);
+      // Otra cuenta u otra sede: la sesión no se muestra ni se cobra.
+      if (currentSessionVersion() !== identity || currentVenue.current !== venue) {
+        return null;
+      }
       pendingIdentity.current = identity;
+      setPendingVenueId(venue);
       return session;
     },
     onSuccess: (session) => {
@@ -193,22 +214,50 @@ export function PlansPage() {
       // repite el POST a ciegas.
       if (!chargeOutcomeUncertain(error)) return;
       setPaymentUncertain(true);
+      // La reconciliación automática informa, pero no retira la duda: eso solo
+      // lo hace una lectura pedida expresamente por la persona.
       refreshSubscription();
     },
   });
 
+  /**
+   * La tarjeta de pago solo existe para la sede con la que la API devolvió la
+   * sesión. Al cambiar de sede deja de pintarse en el mismo render, sin mostrar
+   * un instante la referencia de otro establecimiento.
+   */
+  const visiblePendingSession =
+    pendingSession && pendingVenueId === establishmentId ? pendingSession : null;
+
+  /**
+   * Abrir el pago pendiente exige el estado verificado **ahora**: una caché que
+   * todavía dice «pago pendiente» no basta si la última lectura falló o sigue en
+   * curso, porque no sabemos si el cobro ya se aplicó.
+   */
+  const canOpenPending =
+    Boolean(visiblePendingSession) &&
+    subscriptionKnown &&
+    !subscription.isFetching &&
+    !paymentUncertain;
+
   const openPendingPayment = useMutation({
     mutationFn: async (session: SubscriptionCheckout) => {
-      // La identidad que vale es la de la respuesta de la API, no la del clic:
-      // entre ambas puede haber un logout o un cambio de cuenta.
+      // La identidad y la sede que valen son las de la respuesta de la API, no
+      // las del clic: entre ambas puede haber un logout, otra cuenta u otra sede.
       const identity = pendingIdentity.current;
-      if (identity === null || currentSessionVersion() !== identity) return false;
+      const venue = pendingVenueId;
+      if (identity === null || venue === null) return false;
+      if (!subscriptionKnown) return false;
+      if (currentSessionVersion() !== identity || currentVenue.current !== venue) {
+        return false;
+      }
       const opened = await openDavipayCheckout(session, 'onpage', {
-        identity: () => currentSessionVersion() === identity,
+        identity: () =>
+          currentSessionVersion() === identity && currentVenue.current === venue,
       });
       return opened !== false;
     },
     onSuccess: (opened) => {
+      setPendingVenueId(null);
       if (!opened) {
         // La sesión cambió con el SDK cargando o ya no vale: no se anuncia nada
         // y no se deja a la vista un pago de otra cuenta.
@@ -237,26 +286,67 @@ export function PlansPage() {
     if (subscriptionCanPayPending(subscription.data)) return;
     setPendingSession(null);
     pendingIdentity.current = null;
+    setPendingVenueId(null);
   }, [pendingSession, subscription.data]);
 
   /**
-   * Volver a consultar el estado no envía ninguna solicitud de pago y además
-   * descarta la duda de un POST sin respuesta: con el estado verificado, la
-   * persona puede retomar el pago a sabiendas.
+   * Lectura explícita del estado que decide la duda de un POST sin respuesta.
+   *
+   * Se espera la respuesta: la duda se retira **solo** si esa lectura llega
+   * bien. Mientras está en vuelo —y si falla— el pago sigue bloqueado, porque
+   * repetirlo a ciegas podría duplicar el cobro.
+   */
+  const verifyPaymentState = async () => {
+    try {
+      await queryClient.fetchQuery({
+        queryKey: subscriptionKeys.subscription(establishmentId ?? undefined),
+        queryFn: () => fetchVenueSubscription(establishmentId!),
+        staleTime: 0,
+        retry: false,
+      });
+      setPaymentUncertain(false);
+    } catch {
+      // Sin lectura nueva y exitosa la duda sigue y el cobro queda bloqueado.
+    }
+    void ownerPlan.refetch();
+  };
+
+  /**
+   * Volver a consultar el estado no envía ninguna solicitud de pago. Con un
+   * pago en duda, la verificación espera la lectura antes de desbloquear.
    */
   const verifySubscription = () => {
-    setPaymentUncertain(false);
+    if (paymentUncertain) {
+      void verifyPaymentState();
+      return;
+    }
     refreshSubscription();
   };
 
+  /**
+   * Contador de lecturas exitosas de la suscripción. La tarjeta de pago lo usa
+   * para exigir una lectura **posterior** a la que falló: la marca de tiempo no
+   * distingue dos lecturas del mismo milisegundo.
+   */
+  const subscriptionReads =
+    queryClient.getQueryState(
+      subscriptionKeys.subscription(establishmentId ?? undefined),
+    )?.dataUpdateCount ?? 0;
+
   const subscriptionError = subscription.error;
+  /**
+   * Un POST sin respuesta no imprime su texto técnico ni cuando la lectura ya
+   * confirmó el estado: sigue sin saberse si el proveedor llegó a abrir el pago.
+   */
+  const pendingPaymentError =
+    pendingPayment.error && chargeOutcomeUncertain(pendingPayment.error)
+      ? null
+      : pendingPayment.error;
   const actionError =
     quoteUpgrade.error ??
     confirmUpgrade.error ??
     downgrade.error ??
-    // Sin respuesta no se imprime el texto técnico del proveedor: el aviso de
-    // la tarjeta explica que no sabemos si el pago llegó a abrirse.
-    (paymentUncertain ? null : pendingPayment.error) ??
+    pendingPaymentError ??
     openPendingPayment.error;
 
   return (
@@ -404,12 +494,27 @@ export function PlansPage() {
               <div className="plan-summary-actions">
                 {subscriptionCanPayPending(subscription.data) &&
                   subscriptionKnown &&
-                  !pendingSession && (
+                  !visiblePendingSession && (
                     <button
                       type="button"
                       className="dash-lime"
-                      disabled={pendingPayment.isPending || paymentUncertain}
-                      onClick={() => pendingPayment.mutate()}
+                      disabled={
+                        pendingPayment.isPending ||
+                        paymentUncertain ||
+                        subscription.isFetching
+                      }
+                      onClick={() => {
+                        // Con el estado sin verificar —o con una lectura en
+                        // vuelo— no se pide otra sesión de pago.
+                        if (
+                          !subscriptionKnown ||
+                          paymentUncertain ||
+                          subscription.isFetching
+                        ) {
+                          return;
+                        }
+                        pendingPayment.mutate();
+                      }}
                     >
                       {pendingPayment.isPending
                         ? 'Consultando el pago…'
@@ -419,6 +524,7 @@ export function PlansPage() {
                 <button
                   type="button"
                   className="dash-payment-secondary"
+                  disabled={subscription.isFetching}
                   onClick={verifySubscription}
                 >
                   Verificar estado
@@ -429,7 +535,8 @@ export function PlansPage() {
                 <p className="plan-checkout-note" role="status">
                   No recibimos la respuesta del proveedor, así que no sabemos si el
                   pago pendiente se abrió. No repetimos la solicitud: verifica el
-                  estado y retoma el pago si sigue pendiente.
+                  estado y retoma el pago si sigue pendiente. Mientras la consulta
+                  esté en curso —o si falla— el pago queda bloqueado.
                 </p>
               )}
 
@@ -517,22 +624,27 @@ export function PlansPage() {
         </section>
       )}
 
-      {pendingSession && (
+      {visiblePendingSession && (
         <section className="dash-card plan-quote" aria-labelledby="plan-pending-title">
           <h3 id="plan-pending-title">Pagar período pendiente</h3>
           <p>
             La API devolvió este pago pendiente: referencia{' '}
-            <strong>{pendingSession.reference}</strong> por{' '}
-            <strong>{formatPlanAmount(pendingSession.amountMinor)}</strong> (
-            {periodKeyLabel(sessionPeriodKey(pendingSession))}). Abrimos el
+            <strong>{visiblePendingSession.reference}</strong> por{' '}
+            <strong>{formatPlanAmount(visiblePendingSession.amountMinor)}</strong> (
+            {periodKeyLabel(sessionPeriodKey(visiblePendingSession))}). Abrimos el
             checkout de DaviPay al confirmar; el portal no declara el cobro.
           </p>
           <div className="plan-summary-actions">
             <button
               type="button"
               className="dash-lime"
-              disabled={openPendingPayment.isPending}
-              onClick={() => openPendingPayment.mutate(pendingSession)}
+              disabled={openPendingPayment.isPending || !canOpenPending}
+              onClick={() => {
+                // Ni con el estado sin verificar ni con una lectura en vuelo se
+                // entrega la sesión al SDK, aunque la caché aún diga «pendiente».
+                if (!canOpenPending || !visiblePendingSession) return;
+                openPendingPayment.mutate(visiblePendingSession);
+              }}
             >
               {openPendingPayment.isPending
                 ? 'Abriendo pago…'
@@ -541,18 +653,25 @@ export function PlansPage() {
             <button
               type="button"
               className="dash-payment-secondary"
-              disabled={openPendingPayment.isPending}
+              disabled={openPendingPayment.isPending || !canOpenPending}
               onClick={() => {
                 // Descartar el pago no envía nada: solo se vuelve a consultar
                 // el estado real de la suscripción.
                 setPendingSession(null);
                 pendingIdentity.current = null;
+                setPendingVenueId(null);
                 refreshSubscription();
               }}
             >
               Cancelar
             </button>
           </div>
+          {!canOpenPending && (
+            <p className="plan-checkout-note" role="status">
+              El estado de la suscripción no está verificado: no abrimos este pago
+              hasta confirmarlo. Verifica el estado y vuelve a intentarlo.
+            </p>
+          )}
         </section>
       )}
 
@@ -674,6 +793,7 @@ export function PlansPage() {
           establishmentId={establishmentId}
           plan={checkoutPlan}
           paymentBlocked={!subscriptionKnown}
+          lastReadCount={subscriptionReads}
           onClose={() => setCheckoutPlan(null)}
           onVerify={refreshSubscription}
           onVerifying={() => {
