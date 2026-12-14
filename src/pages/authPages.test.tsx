@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -225,6 +225,41 @@ describe('RegisterPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
     expect(await screen.findByText('Selecciona una ciudad de la lista.')).toBeTruthy();
     expect(api.register).not.toHaveBeenCalled();
+  });
+
+  it('muestra el catálogo por bloques y busca también en los municipios aún no visibles', async () => {
+    api.fetchResidenceCities.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({
+      code: String(10000 + i), name: `Ciudad ${i}`, department: 'Nariño',
+    })));
+    renderRoute(<RegisterPage />, '/registro');
+    const input = screen.getByLabelText(/^Ciudad de residencia/) as HTMLInputElement;
+    await waitFor(() => expect(input.disabled).toBe(false));
+    fireEvent.focus(input);
+    const list = screen.getByRole('listbox');
+    const count = within(list).getAllByRole('option').length;
+    expect(count).toBeLessThan(100);
+    fireEvent.scroll(list);
+    expect(within(list).getAllByRole('option').length).toBeGreaterThan(count);
+    fireEvent.change(input, { target: { value: 'Ciudad 99' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('Ciudad 99 · Nariño');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.click(input);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(input.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('envía el código del municipio escogido aun cuando hay dos con el mismo nombre', async () => {
+    api.register.mockResolvedValue({ message: 'Cuenta creada.' });
+    renderRoute(<RegisterPage />, '/registro');
+    await fillRegistration();
+    const input = screen.getByLabelText(/^Ciudad de residencia/);
+    fireEvent.change(input, { target: { value: 'narino' } });
+    fireEvent.click(screen.getByRole('option', { name: /La Unión · Nariño/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
+    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({
+      residenceCountry: 'CO', residenceCity: 'La Unión', residenceCityCode: '52399',
+    })));
   });
 
   it('permite reintentar la carga de ciudades', async () => {

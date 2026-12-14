@@ -1,12 +1,18 @@
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter } from 'react-router-dom';
-import App from './App';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { FullPageLoader } from './components/FullPageLoader';
 import { AuthProvider } from './auth/AuthProvider';
 import { ToastProvider } from './components/ToastProvider';
 import { installPaymentFlowMock } from './mocks/paymentFlow';
 import './styles.css';
+
+// La restauración de sesión y la descarga de la pantalla inicial pueden avanzar en paralelo.
+const App = lazy(() => import('./App'));
+const RegisterPage = lazy(() =>
+  import('./pages/RegisterPage').then(({ RegisterPage }) => ({ default: RegisterPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,7 +40,12 @@ async function boot(): Promise<void> {
         <BrowserRouter>
           <AuthProvider>
             <ToastProvider>
-              <App />
+              <Suspense fallback={<FullPageLoader />}>
+                <Routes>
+                  <Route path="/registro" element={<RegisterPage />} />
+                  <Route path="*" element={<App />} />
+                </Routes>
+              </Suspense>
             </ToastProvider>
           </AuthProvider>
         </BrowserRouter>

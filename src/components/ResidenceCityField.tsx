@@ -1,7 +1,9 @@
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { ResidenceCity } from '../api/client';
 import { Field } from './Field';
 import { requiredMark } from './SelectField';
+
+const pageSize = 30;
 
 type Props = {
   cities: ResidenceCity[];
@@ -30,19 +32,36 @@ export function ResidenceCityField({
   const id = useId();
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
+  const [above, setAbove] = useState(false);
   const [active, setActive] = useState(-1);
+  const [limit, setLimit] = useState(pageSize);
+  const catalog = useMemo(
+    () => cities.map(city => ({ ...city, search: normalize(label(city)) })),
+    [cities],
+  );
   const selected = cities.find(city => city.code === value);
   const term = normalize(search);
-  const options = term ? cities.filter(city => normalize(label(city)).includes(term)) : cities;
+  const options = useMemo(
+    () => term ? catalog.filter(city => city.search.includes(term)) : catalog,
+    [catalog, term],
+  );
   const activeId = open && options[active] ? id + '-' + options[active].code : undefined;
 
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeId]);
 
+  function show(input: HTMLInputElement) {
+    const { top, bottom } = input.getBoundingClientRect();
+    const below = window.innerHeight - bottom;
+    setAbove(below < 240 && top > below);
+    setOpen(true);
+  }
+
   function close() {
     setOpen(false);
     setActive(-1);
+    setLimit(pageSize);
   }
 
   function select(city: ResidenceCity) {
@@ -56,12 +75,12 @@ export function ResidenceCityField({
     if (event.key === 'Escape') close();
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      setOpen(true);
-      const last = options.length - 1;
-      const previous = active <= 0 ? last : active - 1;
-      setActive(event.key === 'ArrowDown' ? Math.min(active + 1, last) : previous);
+      if (!open) show(event.currentTarget);
+      const next = event.key === 'ArrowDown' ? active + 1 : Math.max(active - 1, 0);
+      setActive(Math.min(next, options.length - 1));
+      if (next >= limit) setLimit(limit + pageSize);
     }
-    if (event.key === 'Enter' && open && options.length) {
+    if (event.key === 'Enter' && open) {
       event.preventDefault();
       if (options[active]) select(options[active]);
       else if (options.length === 1) select(options[0]);
@@ -80,42 +99,61 @@ export function ResidenceCityField({
         aria-activedescendant={activeId}
         autoComplete="off"
         placeholder={loading ? 'Cargando ciudades…' : 'Buscar ciudad'}
+        trailing={
+          <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="1.8" fill="none" />
+          </svg>
+        }
         required
         disabled={loading || !!onRetry}
         error={onRetry ? 'No se pudo cargar la lista de ciudades.' : error}
         value={selected ? label(selected) : search}
         onFocus={event => {
           event.target.select();
-          setOpen(true);
+          show(event.currentTarget);
         }}
         onClick={event => {
           if (selected) event.currentTarget.select();
-          setOpen(true);
+          show(event.currentTarget);
         }}
         onBlur={() => { close(); onBlur(); }}
         onChange={event => {
           onChange('');
           setSearch(event.target.value);
-          setOpen(true);
+          if (!open) show(event.currentTarget);
           setActive(-1);
+          setLimit(pageSize);
         }}
         onKeyDown={handleKey}
       />
       {onRetry && <button type="button" onClick={onRetry} disabled={loading}>Reintentar</button>}
       {open && (
-        <div className="residence-options">
-          <ul id={id} role="listbox" aria-label="Ciudades de Colombia">
-            {options.map((city, index) => (
+        <div className={above ? 'residence-options residence-options-above' : 'residence-options'}>
+          <ul
+            key={term}
+            id={id}
+            role="listbox"
+            aria-label="Ciudades de Colombia"
+            onScroll={({ currentTarget: list }) => {
+              if (limit < options.length && list.scrollTop + list.clientHeight >= list.scrollHeight - 80) {
+                setLimit(limit + pageSize);
+              }
+            }}
+          >
+            {options.slice(0, limit).map((city, index) => (
               <li
                 key={city.code}
                 id={id + '-' + city.code}
                 role="option"
                 aria-selected={city.code === value}
+                aria-label={label(city)}
+                aria-posinset={index + 1}
+                aria-setsize={options.length}
                 className={index === active ? 'active' : undefined}
                 onMouseDown={event => event.preventDefault()}
                 onClick={() => select(city)}
               >
-                {label(city)}
+                {city.name} <span>{city.department}</span>
               </li>
             ))}
           </ul>

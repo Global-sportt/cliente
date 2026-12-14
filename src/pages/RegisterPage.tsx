@@ -97,8 +97,6 @@ export function RegisterPage() {
 
   return (
     <RegisterUserLayout>
-      <Alert error={problem} />
-
       <form className="register-user-form" onSubmit={onSubmit} noValidate>
         <div className="form-grid register-user-grid">
           <Field
@@ -220,7 +218,7 @@ export function RegisterPage() {
           {...register('residenceAddress')}
         />
 
-        <div className="form-grid register-user-grid">
+        <div className="form-grid register-user-grid register-residence-grid">
           <SelectField
             label={<>País de residencia{requiredMark()}</>}
             autoComplete="country"
@@ -289,6 +287,7 @@ export function RegisterPage() {
           </p>
         </div>
 
+        <Alert error={problem} />
         <button
           className="button button-primary register-user-submit"
           type="submit"

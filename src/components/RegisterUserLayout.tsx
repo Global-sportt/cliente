@@ -16,15 +16,7 @@ export function RegisterUserLayout({
   return (
     <div className="register-user-shell">
       <div className="register-user-page-bg" aria-hidden="true">
-        <div className="register-user-page-mesh">
-          <span className="mesh-orb mesh-orb-1" />
-          <span className="mesh-orb mesh-orb-2" />
-          <span className="mesh-orb mesh-orb-3" />
-          <span className="mesh-orb mesh-orb-4" />
-        </div>
-        <div className="register-user-page-beams" />
         <div className="register-user-page-grid" />
-        <div className="register-user-page-shimmer" />
         <svg
           className="register-user-page-swoosh register-user-page-swoosh--br"
           viewBox="0 0 640 280"
@@ -87,6 +79,8 @@ export function RegisterUserLayout({
               <img
                 className="register-user-aside-photo"
                 src={hero}
+                decoding="async"
+                fetchPriority="low"
                 alt=""
                 aria-hidden="true"
               />
