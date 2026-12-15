@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ const auth = vi.hoisted(() => ({
   logout: vi.fn(),
 }));
 const api = vi.hoisted(() => ({
+  fetchResidenceCities: vi.fn(),
   register: vi.fn(),
   forgotPassword: vi.fn(),
   resetPassword: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>();
   return {
     ...actual,
+    fetchResidenceCities: api.fetchResidenceCities,
     register: api.register,
     forgotPassword: api.forgotPassword,
     resetPassword: api.resetPassword,
@@ -178,7 +180,7 @@ describe('LoginPage', () => {
   });
 });
 
-function fillRegistration(password = 'frase-segura-123', confirmPassword = password) {
+async function fillRegistration(password = 'frase-segura-123', confirmPassword = password) {
   for (const [label, value] of [
     [/^Nombres/, '  Ana  '],
     [/^Apellidos/, 'Pérez'],
@@ -187,24 +189,91 @@ function fillRegistration(password = 'frase-segura-123', confirmPassword = passw
     [/^Fecha de nacimiento/, '1990-05-17'],
     [/^Sexo/, 'femenino'],
     [/^Dirección de residencia/, 'Calle 10'],
-    [/^Ciudad de residencia/, 'Bogotá'],
     [/^Contraseña/, password],
     [/^Confirmar contraseña/, confirmPassword],
   ] as const) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
+  const city = screen.getByLabelText(/^Ciudad de residencia/);
+  await waitFor(() => expect(city.hasAttribute('disabled')).toBe(false));
+  fireEvent.change(city, { target: { value: 'bOgOtA' } });
+  fireEvent.click(screen.getByRole('option', { name: /Bogotá · Bogotá/ }));
 }
 
 describe('RegisterPage', () => {
   beforeEach(() => {
     auth.status = 'anonymous';
     api.register.mockReset();
+    api.fetchResidenceCities.mockResolvedValue([
+      { code: '11001', name: 'Bogotá', department: 'Bogotá D.C.' },
+      { code: '05400', name: 'La Unión', department: 'Antioquia' },
+      { code: '52399', name: 'La Unión', department: 'Nariño' },
+    ]);
+  });
+
+  it('distingue homónimos por teclado y descarta la selección al editar', async () => {
+    renderRoute(<RegisterPage />, '/registro');
+    await fillRegistration();
+    const input = screen.getByLabelText(/^Ciudad de residencia/) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'la union' } });
+    expect(screen.getAllByRole('option', { name: /^La Unión/ })).toHaveLength(2);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('La Unión · Antioquia');
+    fireEvent.change(input, { target: { value: 'abcdxyz' } });
+    expect(screen.getByText(/Sin coincidencias/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
+    expect(await screen.findByText('Selecciona una ciudad de la lista.')).toBeTruthy();
+    expect(api.register).not.toHaveBeenCalled();
+  });
+
+  it('muestra el catálogo por bloques y busca también en los municipios aún no visibles', async () => {
+    api.fetchResidenceCities.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({
+      code: String(10000 + i), name: `Ciudad ${i}`, department: 'Nariño',
+    })));
+    renderRoute(<RegisterPage />, '/registro');
+    const input = screen.getByLabelText(/^Ciudad de residencia/) as HTMLInputElement;
+    await waitFor(() => expect(input.disabled).toBe(false));
+    fireEvent.focus(input);
+    const list = screen.getByRole('listbox');
+    const count = within(list).getAllByRole('option').length;
+    expect(count).toBeLessThan(100);
+    fireEvent.scroll(list);
+    expect(within(list).getAllByRole('option').length).toBeGreaterThan(count);
+    fireEvent.change(input, { target: { value: 'Ciudad 99' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('Ciudad 99 · Nariño');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.click(input);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(input.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('envía el código del municipio escogido aun cuando hay dos con el mismo nombre', async () => {
+    api.register.mockResolvedValue({ message: 'Cuenta creada.' });
+    renderRoute(<RegisterPage />, '/registro');
+    await fillRegistration();
+    const input = screen.getByLabelText(/^Ciudad de residencia/);
+    fireEvent.change(input, { target: { value: 'narino' } });
+    fireEvent.click(screen.getByRole('option', { name: /La Unión · Nariño/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
+    await waitFor(() => expect(api.register).toHaveBeenCalledWith(expect.objectContaining({
+      residenceCountry: 'CO', residenceCity: 'La Unión', residenceCityCode: '52399',
+    })));
+  });
+
+  it('permite reintentar la carga de ciudades', async () => {
+    api.fetchResidenceCities.mockRejectedValueOnce(new Error('offline'));
+    renderRoute(<RegisterPage />, '/registro');
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+    await fillRegistration();
+    expect(screen.getByDisplayValue('Bogotá · Bogotá D.C.')).toBeTruthy();
   });
 
   it('valida la contraseña y su confirmación', async () => {
     renderRoute(<RegisterPage />, '/registro');
 
-    fillRegistration('corta', 'otra');
+    await fillRegistration('corta', 'otra');
     fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
 
     expect(
@@ -220,7 +289,7 @@ describe('RegisterPage', () => {
     });
     renderRoute(<RegisterPage />, '/registro');
 
-    fillRegistration();
+    await fillRegistration();
     fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
 
     expect(await screen.findByRole('heading', { name: 'Revisa el correo del usuario' })).toBeTruthy();
@@ -232,6 +301,8 @@ describe('RegisterPage', () => {
       nationalId: '1234567890',
       residenceAddress: 'Calle 10',
       residenceCity: 'Bogotá',
+      residenceCountry: 'CO',
+      residenceCityCode: '11001',
       birthDate: '1990-05-17',
       sex: 'femenino',
     });
@@ -251,7 +322,7 @@ describe('RegisterPage', () => {
     );
     renderRoute(<RegisterPage />, '/registro');
 
-    fillRegistration();
+    await fillRegistration();
     fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
 
     expect(await screen.findByText('Ese correo ya está registrado')).toBeTruthy();
@@ -260,16 +331,20 @@ describe('RegisterPage', () => {
   it('envía los datos de registro por HTTP y muestra el error si la solicitud expira', async () => {
     const client = await vi.importActual<typeof import('../api/client')>('../api/client');
     api.register.mockImplementation(client.register);
-    const transport = installTransport(() => ({ error: 'timeout' }));
+    api.fetchResidenceCities.mockImplementationOnce(client.fetchResidenceCities);
+    const transport = installTransport(({ url }) => url === '/auth/residence-cities'
+      ? { status: 200, data: [{ code: '11001', name: 'Bogotá', department: 'Bogotá D.C.' }] }
+      : { error: 'timeout' });
     try {
       renderRoute(<RegisterPage />, '/registro');
-      fillRegistration();
+      await fillRegistration();
       fireEvent.click(screen.getByRole('button', { name: 'Crear usuario' }));
 
       const alert = await screen.findByRole('alert');
       expect(alert.textContent).toContain('La solicitud tardó demasiado. Intenta de nuevo.');
-      expect(transport.requests).toHaveLength(1);
-      const [request] = transport.requests;
+      expect(transport.requests).toHaveLength(2);
+      const [catalog, request] = transport.requests;
+      expect(catalog).toMatchObject({ method: 'get', url: '/auth/residence-cities' });
       expect(request).toMatchObject({ method: 'post', url: '/auth/register' });
       expect(JSON.parse(request.data)).toEqual({
         email: 'ana@mock.test',
@@ -279,6 +354,8 @@ describe('RegisterPage', () => {
         nationalId: '1234567890',
         residenceAddress: 'Calle 10',
         residenceCity: 'Bogotá',
+        residenceCountry: 'CO',
+        residenceCityCode: '11001',
         birthDate: '1990-05-17',
         sex: 'femenino',
       });

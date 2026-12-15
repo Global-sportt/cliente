@@ -472,6 +472,16 @@ export async function login(
   return session;
 }
 
+export interface ResidenceCity {
+  code: string;
+  name: string;
+  department: string;
+}
+
+export function fetchResidenceCities(): Promise<ResidenceCity[]> {
+  return request<ResidenceCity[]>("/auth/residence-cities", { skipAuthRefresh: true });
+}
+
 export function register(input: {
   email: string;
   password: string;
@@ -480,6 +490,8 @@ export function register(input: {
   nationalId: string;
   residenceAddress: string;
   residenceCity: string;
+  residenceCountry: "CO";
+  residenceCityCode: string;
   birthDate: string;
   sex: string;
 }): Promise<RegisterResult> {

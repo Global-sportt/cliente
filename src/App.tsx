@@ -18,7 +18,6 @@ import { HomePage } from './pages/HomePage';
 import { RootPage } from './pages/RootPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SpacesPage } from './pages/SpacesPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
@@ -72,7 +71,6 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/registro" element={<RegisterPage />} />
       {/* CTA público y asistente comparten ruta: /crear-establecimiento es el alta real. */}
       <Route path={CREATE_ESTABLISHMENT_PATH} element={<CreateEstablishmentPage />} />
       <Route path="/registro/establecimiento" element={<LegacyEstablishmentRoute />} />

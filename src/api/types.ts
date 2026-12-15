@@ -11,6 +11,8 @@ export interface PublicUser {
   nationalId: string | null;
   residenceAddress: string | null;
   residenceCity: string | null;
+  residenceCountry?: string | null;
+  residenceCityCode?: string | null;
   birthDate: string | null;
   sex: ProfileSexValue | null;
   avatarUrl: string | null;

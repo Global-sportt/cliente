@@ -7518,141 +7518,6 @@ a.odash-action:hover {
     linear-gradient(152deg, #020f1f 0%, #041e3a 38%, #062a4a 68%, #031a30 100%);
 }
 
-.register-user-page-mesh {
-  position: absolute;
-  inset: -30%;
-}
-
-.register-user-page-mesh .mesh-orb {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(64px);
-  mix-blend-mode: screen;
-  will-change: transform;
-}
-
-.register-user-page-mesh .mesh-orb-1 {
-  top: 8%;
-  left: 5%;
-  width: 34%;
-  height: 34%;
-  background: rgba(14, 116, 178, 0.75);
-  animation: register-mesh-orbit-a 22s linear infinite;
-}
-
-.register-user-page-mesh .mesh-orb-2 {
-  top: 42%;
-  right: 0;
-  width: 38%;
-  height: 38%;
-  background: rgba(8, 82, 148, 0.85);
-  animation: register-mesh-orbit-b 28s linear infinite;
-}
-
-.register-user-page-mesh .mesh-orb-3 {
-  bottom: 5%;
-  left: 22%;
-  width: 32%;
-  height: 32%;
-  background: rgba(154, 230, 0, 0.35);
-  animation: register-mesh-orbit-c 19s linear infinite;
-}
-
-.register-user-page-mesh .mesh-orb-4 {
-  top: 18%;
-  right: 22%;
-  width: 26%;
-  height: 26%;
-  background: rgba(56, 189, 248, 0.4);
-  animation: register-mesh-orbit-d 24s linear infinite;
-}
-
-@keyframes register-mesh-orbit-a {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-
-  33% {
-    transform: translate3d(12%, 8%, 0) scale(1.12);
-  }
-
-  66% {
-    transform: translate3d(4%, 16%, 0) scale(0.92);
-  }
-
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes register-mesh-orbit-b {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-
-  40% {
-    transform: translate3d(-14%, -6%, 0) scale(1.08);
-  }
-
-  70% {
-    transform: translate3d(-6%, 12%, 0) scale(0.94);
-  }
-
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes register-mesh-orbit-c {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-
-  50% {
-    transform: translate3d(10%, -12%, 0) scale(1.15);
-  }
-
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes register-mesh-orbit-d {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-
-  45% {
-    transform: translate3d(-10%, 10%, 0) scale(0.9);
-  }
-
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-.register-user-page-beams {
-  position: absolute;
-  inset: -40%;
-  background: conic-gradient(
-    from 210deg at 50% 50%,
-    transparent 0deg,
-    rgba(154, 230, 0, 0.07) 42deg,
-    transparent 78deg,
-    rgba(56, 189, 248, 0.09) 128deg,
-    transparent 165deg,
-    rgba(154, 230, 0, 0.05) 220deg,
-    transparent 300deg
-  );
-  animation: register-page-beams-spin 36s linear infinite;
-}
-
-@keyframes register-page-beams-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .register-user-page-grid {
   position: absolute;
   inset: 0;
@@ -7662,43 +7527,6 @@ a.odash-action:hover {
   background-size: 48px 48px;
   mask-image: radial-gradient(ellipse 85% 75% at 50% 45%, #000 15%, transparent 72%);
   opacity: 0.65;
-  animation: register-page-grid-pulse 8s ease-in-out infinite;
-}
-
-@keyframes register-page-grid-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-
-  50% {
-    opacity: 0.72;
-  }
-}
-
-.register-user-page-shimmer {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    115deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.03) 42%,
-    rgba(154, 230, 0, 0.06) 50%,
-    rgba(255, 255, 255, 0.03) 58%,
-    transparent 100%
-  );
-  background-size: 220% 100%;
-  animation: register-page-shimmer 9s ease-in-out infinite;
-}
-
-@keyframes register-page-shimmer {
-  0% {
-    background-position: 120% 0;
-  }
-
-  100% {
-    background-position: -40% 0;
-  }
 }
 
 .register-user-page-swoosh {
@@ -7711,40 +7539,14 @@ a.odash-action:hover {
   right: -70px;
   bottom: -100px;
   width: min(520px, 72vw);
-  animation: register-page-swoosh-br 11s ease-in-out infinite;
+  opacity: 0.9;
 }
 
 .register-user-page-swoosh--tl {
   top: -60px;
   left: -90px;
   width: min(420px, 58vw);
-  animation: register-page-swoosh-tl 14s ease-in-out infinite;
-}
-
-@keyframes register-page-swoosh-br {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 0.9;
-  }
-
-  50% {
-    transform: translate3d(-12px, -10px, 0) scale(1.02);
-    opacity: 1;
-  }
-}
-
-@keyframes register-page-swoosh-tl {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) rotate(0deg);
-    opacity: 0.5;
-  }
-
-  50% {
-    transform: translate3d(8px, 6px, 0) rotate(-1.5deg);
-    opacity: 0.72;
-  }
+  opacity: 0.6;
 }
 
 .register-user-main {
@@ -7829,6 +7631,79 @@ a.odash-action:hover {
 
 .register-user-grid {
   gap: 0 14px;
+}
+
+@media (min-width: 901px) {
+  .register-residence-grid {
+    grid-template-columns: 1fr 2fr;
+  }
+}
+
+.residence-city {
+  position: relative;
+  min-width: 0;
+  align-self: start;
+}
+
+.residence-city .field-trailing {
+  right: 14px;
+  pointer-events: none;
+}
+
+.residence-options {
+  position: absolute;
+  inset: calc(100% - 12px) 0 auto;
+  z-index: 3;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgba(8, 43, 85, 0.16);
+  font-size: 14px;
+}
+
+.residence-options-above {
+  inset: auto 0 calc(100% + 4px);
+}
+
+.residence-options ul {
+  max-height: min(224px, 35dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.residence-options li,
+.residence-options p {
+  margin: 0;
+  padding: 12px 16px;
+}
+
+.residence-options li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.residence-options li span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.residence-options li:hover,
+.residence-options li.active,
+.residence-options li[aria-selected="true"] {
+  background: var(--blue-soft);
+  color: var(--blue-deep);
 }
 
 .register-user-callout {
@@ -7965,19 +7840,6 @@ a.odash-action:hover {
   }
 }
 
-@keyframes register-orbit-glow {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 0.65;
-  }
-
-  50% {
-    transform: scale(1.06);
-    opacity: 1;
-  }
-}
-
 .register-user-aside-motion {
   display: flex;
   justify-content: center;
@@ -8000,7 +7862,7 @@ a.odash-action:hover {
     rgba(8, 124, 193, 0.06) 45%,
     transparent 72%
   );
-  animation: register-orbit-glow 4.8s ease-in-out infinite;
+  opacity: 0.85;
 }
 
 .register-user-orbit-floor {
@@ -8024,8 +7886,7 @@ a.odash-action:hover {
   bottom: 8px;
   display: block;
   transform-origin: center bottom;
-  animation: register-orb-bounce 2.85s cubic-bezier(0.33, 0, 0.2, 1) infinite;
-  will-change: transform;
+  animation: register-orb-bounce 2.85s cubic-bezier(0.33, 0, 0.2, 1);
 }
 
 .register-user-orbit .orb svg {
@@ -8044,7 +7905,8 @@ a.odash-action:hover {
   border-radius: 50%;
   background: rgba(8, 43, 85, 0.22);
   filter: blur(1.5px);
-  animation: register-orb-shadow 2.85s cubic-bezier(0.33, 0, 0.2, 1) infinite;
+  opacity: 0.32;
+  animation: register-orb-shadow 2.85s cubic-bezier(0.33, 0, 0.2, 1);
   pointer-events: none;
 }
 
@@ -8090,12 +7952,6 @@ a.odash-action:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .register-user-page-swoosh,
-  .register-user-page-mesh .mesh-orb,
-  .register-user-page-beams,
-  .register-user-page-grid,
-  .register-user-page-shimmer,
-  .register-user-orbit-glow,
   .register-user-orbit .orb,
   .register-user-orbit .orb-shadow {
     animation: none;
