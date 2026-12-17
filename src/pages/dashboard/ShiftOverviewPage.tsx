@@ -59,7 +59,11 @@ function ShiftHistory({ shifts, timeZone }: ShiftList) {
   );
 }
 
-function ShiftReport({ shifts, timeZone }: ShiftList) {
+function ShiftReport({
+  shifts,
+  timeZone,
+  summaryHold,
+}: ShiftList & { summaryHold: string | null }) {
   const [params, setParams] = useSearchParams();
   const requested = params.get('turno');
   const selected = requested
@@ -86,7 +90,9 @@ function ShiftReport({ shifts, timeZone }: ShiftList) {
           </select>
         </label>
       </div>
-      {selected ? (
+      {summaryHold ? (
+        <p role="status">{summaryHold}</p>
+      ) : selected ? (
         <ShiftSummary shift={selected} timeZone={timeZone} />
       ) : (
         <p role="status">El turno solicitado no está disponible en esta sede y período.</p>
@@ -128,7 +134,10 @@ export function ShiftOverviewPage({ view }: { view: View }) {
   });
   const shifts = sortShifts((query.data ?? []).filter(shift => shift.establishmentId === establishmentId)).reverse();
   const error = access.error ?? detailError ?? query.error;
-  const revalidating = Boolean(query.data) && query.isFetching;
+  const confirming = Boolean(query.data) && (query.isFetching || query.isPaused);
+  const holdMessage = query.isPaused
+    ? 'Sin conexión. El cierre se mostrará cuando se confirme con la sede.'
+    : 'Revalidando el cierre del turno…';
 
   function content() {
     if (!establishmentId) return <p role="status">Selecciona una sede para consultar sus turnos.</p>;
@@ -138,18 +147,24 @@ export function ShiftOverviewPage({ view }: { view: View }) {
     if (!timeZone) return <p role="alert">Falta la zona horaria de la sede.</p>;
     if (query.isPending) return <p role="status">Cargando turnos…</p>;
     if (!shifts.length) return <p className="dash-empty">No hay turnos en los últimos 30 días.</p>;
-    if (revalidating && view === 'reports') {
-      return <p role="status">Revalidando el cierre del turno…</p>;
+    if (view === 'history') {
+      return (
+        <>
+          <p role="status" hidden={!confirming}>
+            {query.isPaused
+              ? 'Sin conexión. El historial se actualizará al recuperar la sede.'
+              : 'Revalidando los turnos de la sede…'}
+          </p>
+          <ShiftHistory shifts={shifts} timeZone={timeZone} />
+        </>
+      );
     }
-    const listing = view === 'history'
-      ? <ShiftHistory shifts={shifts} timeZone={timeZone} />
-      : <ShiftReport shifts={shifts} timeZone={timeZone} />;
-    if (!revalidating) return listing;
     return (
-      <>
-        <p role="status">Revalidando los turnos de la sede…</p>
-        {listing}
-      </>
+      <ShiftReport
+        shifts={shifts}
+        timeZone={timeZone}
+        summaryHold={confirming ? holdMessage : null}
+      />
     );
   }
 

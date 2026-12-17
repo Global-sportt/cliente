@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   cleanup,
   fireEvent,
@@ -97,6 +97,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
 });
 
 beforeEach(() => {
@@ -381,6 +382,7 @@ describe('Consultas de turnos', () => {
     focusManager.setFocused(true);
 
     expect(await screen.findByText('Revalidando el cierre del turno…')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Turno' })).toBeTruthy();
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
 
     release([
@@ -396,6 +398,19 @@ describe('Consultas de turnos', () => {
     expect(await screen.findByText(/cuando se cierre el turno/)).toBeTruthy();
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
     focusManager.setFocused(undefined);
+  });
+
+  it('oculta el cierre en caché mientras la revalidación está sin conexión', async () => {
+    renderOverview('/panel/turnos/reportes?sede=est-1&turno=shift-2');
+    expect(await screen.findByText(/Total del cierre/)).toBeTruthy();
+
+    onlineManager.setOnline(false);
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+
+    expect(await screen.findByText(/Sin conexión/)).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Turno' })).toBeTruthy();
+    expect(screen.queryByText(/Total del cierre/)).toBeNull();
   });
 
   it('no consulta la caja sin permiso de lectura de turnos', () => {
