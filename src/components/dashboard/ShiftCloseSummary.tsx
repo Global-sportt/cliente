@@ -57,10 +57,10 @@ export function ShiftCloseSummary({
               </tr>
             ))}
             <tr>
-              <th scope="row">Total del cierre</th>
+              <th scope="row">Subtotal de reservas</th>
               <td>{close.bookingsCount}</td>
               <td className="report-money">
-                {formatMinor(totals.totalMinor.toString())}
+                {formatMinor(totals.bookingsMinor.toString())}
               </td>
               <td className="report-money">
                 {formatMinor(totals.adjustmentsMinor.toString())}
@@ -69,6 +69,10 @@ export function ShiftCloseSummary({
           </tbody>
         </table>
       </div>
+      <p className="dash-empty">
+        Total del cierre:{' '}
+        <strong>{formatMinor(totals.totalMinor.toString())}</strong>
+      </p>
     </>
   );
 }

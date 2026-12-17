@@ -123,9 +123,12 @@ export function ShiftOverviewPage({ view }: { view: View }) {
     queryFn: () => fetchShifts(establishmentId!, from, today!),
     enabled: Boolean(establishmentId && today && canRead && !access.error),
     retry: shouldRetry,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
   const shifts = sortShifts((query.data ?? []).filter(shift => shift.establishmentId === establishmentId)).reverse();
   const error = access.error ?? detailError ?? query.error;
+  const revalidating = Boolean(query.data) && query.isFetching;
 
   function content() {
     if (!establishmentId) return <p role="status">Selecciona una sede para consultar sus turnos.</p>;
@@ -135,9 +138,19 @@ export function ShiftOverviewPage({ view }: { view: View }) {
     if (!timeZone) return <p role="alert">Falta la zona horaria de la sede.</p>;
     if (query.isPending) return <p role="status">Cargando turnos…</p>;
     if (!shifts.length) return <p className="dash-empty">No hay turnos en los últimos 30 días.</p>;
-    return view === 'history'
+    if (revalidating && view === 'reports') {
+      return <p role="status">Revalidando el cierre del turno…</p>;
+    }
+    const listing = view === 'history'
       ? <ShiftHistory shifts={shifts} timeZone={timeZone} />
       : <ShiftReport shifts={shifts} timeZone={timeZone} />;
+    if (!revalidating) return listing;
+    return (
+      <>
+        <p role="status">Revalidando los turnos de la sede…</p>
+        {listing}
+      </>
+    );
   }
 
   return (
