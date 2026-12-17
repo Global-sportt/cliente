@@ -20,6 +20,7 @@ import {
 import { usePermissions } from '../../auth/usePermissions';
 import { ConfirmDialog } from '../../components/dashboard/ConfirmDialog';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
+import { ShiftCloseSummary } from '../../components/dashboard/ShiftCloseSummary';
 import { STATUS_LABEL, personName } from '../../dashboard/bookingView';
 import { formatMinor } from '../../dashboard/model';
 import { normalizeDayKey } from '../../dashboard/DayCloseNoticeRoute';
@@ -39,7 +40,6 @@ import {
   closeTotals,
   latestClose,
   responsibleName,
-  shiftPaymentRows,
   shiftPhase,
   shiftSchedule,
   shiftTimeError,
@@ -148,21 +148,14 @@ export function ShiftsPage() {
     todayShifts[0] ??
     null;
   const selectedClose = selectedShift ? latestClose(selectedShift) : null;
-  const paymentRows = shiftPaymentRows(selectedClose);
-  const selectedTotals = selectedClose ? closeTotals(selectedClose) : null;
   const closedTotal = todayShifts.reduce((total, shift) => {
     const close = latestClose(shift);
     return close ? total + closeTotals(close).totalMinor : total;
   }, 0n);
 
-  const shiftListKey = shiftKeys.list(
-    establishmentId ?? 'none',
-    fromDate,
-    today ?? '',
-  );
-
+  // La operación diaria y las consultas de turnos usan rangos distintos.
   const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: shiftListKey });
+    queryClient.invalidateQueries({ queryKey: shiftKeys.venue(establishmentId ?? 'none') });
 
   const openMutation = useMutation({
     mutationFn: (input: CreateShiftInput) => openShift(establishmentId!, input),
@@ -553,68 +546,7 @@ export function ShiftsPage() {
                 cuando se cierre.
               </p>
             )}
-
-            {selectedClose && selectedTotals && (
-              <>
-                <p className="dash-empty">
-                  Cierre del{' '}
-                  {timeZone
-                    ? new Intl.DateTimeFormat('es-CO', {
-                        day: 'numeric',
-                        month: 'long',
-                        hour: 'numeric',
-                        minute: '2-digit',
-                        timeZone,
-                      }).format(new Date(selectedClose.closedAt))
-                    : selectedClose.closedAt}{' '}
-                  · canceladas: {selectedClose.cancelledCount} · ajustes:{' '}
-                  {formatMinor(selectedTotals.adjustmentsMinor.toString())}
-                </p>
-                <div className="report-table-wrap">
-                  <table className="report-table">
-                    <caption className="visually-hidden">
-                      Cobrado del cierre por medio de pago
-                    </caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Medio de pago</th>
-                        <th scope="col">Reservas</th>
-                        <th scope="col" className="report-money">
-                          Cobrado
-                        </th>
-                        <th scope="col" className="report-money">
-                          Ajustes
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {paymentRows.map((row) => (
-                        <tr key={row.method}>
-                          <td>{row.label}</td>
-                          <td>{row.bookingsCount}</td>
-                          <td className="report-money">
-                            {formatMinor(row.totalMinor)}
-                          </td>
-                          <td className="report-money">
-                            {formatMinor(row.adjustmentMinor)}
-                          </td>
-                        </tr>
-                      ))}
-                      <tr>
-                        <th scope="row">Total del cierre</th>
-                        <td>{selectedClose.bookingsCount}</td>
-                        <td className="report-money">
-                          {formatMinor(selectedTotals.totalMinor.toString())}
-                        </td>
-                        <td className="report-money">
-                          {formatMinor(selectedTotals.adjustmentsMinor.toString())}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
+            {selectedClose && <ShiftCloseSummary close={selectedClose} timeZone={timeZone} />}
           </section>
 
           <section className="dash-card" aria-labelledby="reservas-title">

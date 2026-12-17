@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { useActiveEstablishmentId, resolveActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
-import { PANEL_ACCESS, PANEL_SECTIONS, sectionVisible } from '../../auth/panelAccess';
+import { PANEL_ACCESS, PANEL_SECTIONS, SHIFT_VIEWS, sectionVisible } from '../../auth/panelAccess';
 import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
 import { routesPreviewOpen } from '../../auth/routePreview';
@@ -15,6 +15,45 @@ function initials(name: string, email: string): string {
   const parts = source.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   return source.slice(0, 2).toUpperCase();
+}
+
+const shiftLinks = [PANEL_ACCESS['/panel/operacion'], SHIFT_VIEWS.history, SHIFT_VIEWS.reports];
+
+function ShiftMenu({ onNavigate }: { onNavigate: () => void }) {
+  const { pathname } = useLocation();
+  const inside = shiftLinks.some(link => link.path === pathname);
+  const [expanded, setExpanded] = useState(inside);
+  useEffect(() => {
+    if (inside) setExpanded(true);
+  }, [inside, pathname]);
+
+  return (
+    <div className="dash-shifts">
+      <button
+        type="button"
+        className="dash-link"
+        aria-expanded={expanded}
+        aria-controls="shift-links"
+        onClick={() => setExpanded(open => !open)}
+      >
+        <NavIcon name="shift" />
+        Turnos
+        <NavIcon name="chevron" />
+      </button>
+      <div id="shift-links" hidden={!expanded}>
+        {shiftLinks.map(link => (
+          <NavLink
+            key={link.path}
+            to={link.path}
+            className={({ isActive }) => isActive ? 'dash-link is-active' : 'dash-link'}
+            onClick={onNavigate}
+          >
+            {link.label}
+          </NavLink>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function DashboardLayout() {
@@ -109,7 +148,9 @@ export function DashboardLayout() {
           <img src={logo} alt="" />
         </NavLink>
         <nav className="dash-nav" aria-label="Panel del propietario">
-          {visibleNav.map((item) => (
+          {visibleNav.map((item) => item.path === '/panel/operacion' ? (
+            <ShiftMenu key={item.path} onNavigate={() => setNavOpen(false)} />
+          ) : (
             <NavLink
               key={item.path}
               to={item.path}

@@ -27,6 +27,12 @@ export interface PanelSection {
   platformPermission?: string;
 }
 
+// Los tres destinos comparten el permiso de lectura de turnos de la sede.
+export const SHIFT_VIEWS = {
+  history: { path: '/panel/turnos/historial', label: 'Historial de turnos' },
+  reports: { path: '/panel/turnos/reportes', label: 'Reportes de turnos' },
+} as const;
+
 const PANEL_SECTION_DEFS = [
   {
     path: '/panel',

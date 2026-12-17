@@ -111,6 +111,17 @@ describe('turnos', () => {
     expect(shiftKeys.list('e1', 'a', 'b')).toEqual(['shifts', 'e1', 'a', 'b']);
   });
 
+  it('no entrega la lectura de turnos de otra sesión tras un 401 tardío', async () => {
+    const { error, urls } = await runLateSessionSwitch(
+      transport,
+      () => fetchShifts('e1', '2026-12-01', '2026-12-31'),
+      { url: '/establishments/e1/shifts', method: 'get' },
+    );
+
+    expect((error as { code?: string }).code).toBe('SESSION_CHANGED');
+    expect(urls.filter((url) => url === '/establishments/e1/shifts')).toHaveLength(1);
+  });
+
   it('no reenvía el cierre del turno bajo otra sesión tras un 401 tardío', async () => {
     const { error, urls } = await runLateSessionSwitch(
       transport,

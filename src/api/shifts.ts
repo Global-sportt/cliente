@@ -73,8 +73,9 @@ export interface CloseShiftInput {
 }
 
 export const shiftKeys = {
+  venue: (establishmentId: string) => ['shifts', establishmentId] as const,
   list: (establishmentId: string, from: string, to: string) =>
-    ['shifts', establishmentId, from, to] as const,
+    [...shiftKeys.venue(establishmentId), from, to] as const,
 };
 
 function shiftsPath(establishmentId: string): string {

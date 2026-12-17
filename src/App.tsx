@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { OwnerRoute } from './auth/OwnerRoute';
 import { CREATE_ESTABLISHMENT_PATH } from './auth/managedEstablishments';
-import { PANEL_ACCESS, type PanelSectionPath } from './auth/panelAccess';
+import { PANEL_ACCESS, SHIFT_VIEWS, type PanelSectionPath } from './auth/panelAccess';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { useActiveEstablishmentId, resolveActiveEstablishmentId } from './dashboard/activeVenue';
 import { useOwnerCourts } from './dashboard/useOwnerCourts';
@@ -42,6 +42,7 @@ import { EstablecimientosPage } from './pages/dashboard/EstablecimientosPage';
 import { NoticiasPage } from './pages/dashboard/NoticiasPage';
 import { NotificationsPage } from './pages/dashboard/NotificationsPage';
 import { ShiftsPage } from './pages/dashboard/ShiftsPage';
+import { ShiftOverviewPage } from './pages/dashboard/ShiftOverviewPage';
 import { TeamPage } from './pages/dashboard/TeamPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
@@ -165,6 +166,8 @@ export default function App() {
             <Route path={PANEL_ACCESS['/panel/canchas'].path} element={<PanelGuard section="/panel/canchas"><CourtsPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/reservas'].path} element={<PanelGuard section="/panel/reservas"><ReservationsPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/operacion'].path} element={<PanelGuard section="/panel/operacion"><ShiftsPage /></PanelGuard>} />
+            <Route path={SHIFT_VIEWS.history.path} element={<PanelGuard section="/panel/operacion"><ShiftOverviewPage view="history" /></PanelGuard>} />
+            <Route path={SHIFT_VIEWS.reports.path} element={<PanelGuard section="/panel/operacion"><ShiftOverviewPage view="reports" /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/equipo'].path} element={<PanelGuard section="/panel/equipo"><TeamPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/chat'].path} element={<PanelGuard section="/panel/chat"><ChatInboxPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/notificaciones'].path} element={<PanelGuard section="/panel/notificaciones"><NotificationsPage /></PanelGuard>} />

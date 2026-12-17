@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   cleanup,
   fireEvent,
@@ -8,9 +8,9 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Shift, ShiftClose } from '../../api/shifts';
+import { shiftKeys, type Shift, type ShiftClose } from '../../api/shifts';
 import { ApiError } from '../../api/client';
 import type { Agenda, EstablishmentMembership } from '../../api/venue';
 
@@ -87,14 +87,17 @@ vi.mock('../../dashboard/useVenueData', () => ({
 }));
 
 vi.mock('../../dashboard/useVenueContext', () => ({
-  useVenueContext: () => ({ venues: [], establishmentId: venue.establishmentId }),
+  useVenueContext: () => ({ ...venue, venues: [] }),
 }));
 
 import { ShiftsPage } from './ShiftsPage';
+import { ShiftOverviewPage } from './ShiftOverviewPage';
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
 });
 
 beforeEach(() => {
@@ -263,6 +266,171 @@ function shiftRow(text: string): HTMLElement {
   return row;
 }
 
+describe('Consultas de turnos', () => {
+  function renderOverview(path = '/panel/turnos/historial') {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/panel/turnos/historial" element={<ShiftOverviewPage view="history" />} />
+            <Route path="/panel/turnos/reportes" element={<ShiftOverviewPage view="reports" />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('abre el reporte del turno elegido y separa el cierre de un turno abierto', async () => {
+    renderOverview();
+    const closed = await screen.findByText('Cerrado');
+    expect(api.fetchShifts).toHaveBeenCalledWith('est-1', '2026-11-06', '2026-12-05');
+    expect(api.fetchAgenda).not.toHaveBeenCalled();
+    fireEvent.click(within(closed.closest('tr')!).getByRole('link', { name: /Ver reporte/ }));
+    expect(await screen.findByRole('heading', { name: 'Reportes de turnos' })).toBeTruthy();
+    expect(await screen.findByRole('combobox', { name: 'Turno' })).toHaveProperty('value', 'shift-2');
+    expect(screen.getByText('Inasistencias').previousSibling?.textContent).toBe('1');
+    expect(screen.getByText('Subtotal de reservas')).toBeTruthy();
+    expect(screen.getByText('$ 75.000')).toBeTruthy();
+    expect(screen.getByText('$ 70.000')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Turno'), { target: { value: 'shift-1' } });
+    expect(screen.getByText(/cuando se cierre el turno/)).toBeTruthy();
+    expect(screen.queryByText(/Total del cierre/)).toBeNull();
+  });
+
+  it('no presenta un cierre reabierto como el resumen vigente', async () => {
+    api.fetchShifts.mockResolvedValue([openShift({ closes: [closeSnapshot({ reopenedAt: '2026-12-05T23:10:00Z' })] })]);
+    renderOverview('/panel/turnos/reportes');
+    expect(await screen.findByText(/cuando se cierre el turno/)).toBeTruthy();
+    expect(screen.queryByText(/Total del cierre/)).toBeNull();
+  });
+
+  it('no sustituye un enlace de otra sede por un cierre de la sede actual', async () => {
+    renderOverview('/panel/turnos/reportes?sede=est-2&turno=shift-2');
+    expect(await screen.findByText(/turno solicitado no está disponible/)).toBeTruthy();
+    expect(screen.queryByText(/Total del cierre/)).toBeNull();
+  });
+
+  it('actualiza el historial al modificar un turno y no toca otra sede', async () => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    const otherVenueKey = shiftKeys.list('est-2', '2026-11-06', '2026-12-05');
+    const otherVenueShifts = [closedShift({ id: 'shift-other', establishmentId: 'est-2' })];
+    client.setQueryData(otherVenueKey, otherVenueShifts);
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ShiftsPage />
+          <ShiftOverviewPage view="history" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Historial de turnos' })).toBeTruthy();
+    const historyTable = await screen.findByRole('table', {
+      name: /Turnos del más reciente al más antiguo/,
+    });
+    expect(within(historyTable).getByText('Cerrado')).toBeTruthy();
+    expect(api.fetchShifts).toHaveBeenCalledWith('est-1', '2026-12-01', '2026-12-05');
+    expect(api.fetchShifts).toHaveBeenCalledWith('est-1', '2026-11-06', '2026-12-05');
+
+    api.reopenShift.mockImplementation(async () => {
+      const reopened = closedShift({
+        status: 'open',
+        closedAt: null,
+        closedByUserId: null,
+        closes: [closeSnapshot({ reopenedAt: '2026-12-05T23:10:00.000Z' })],
+      });
+      api.fetchShifts.mockResolvedValue([openShift(), reopened]);
+      return reopened;
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reabrir turno' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Reabrir turno',
+      }),
+    );
+
+    const updatedHistory = await screen.findByRole('table', {
+      name: /Turnos del más reciente al más antiguo/,
+    });
+    expect(await within(updatedHistory).findByText('Reabierto')).toBeTruthy();
+    expect(within(updatedHistory).queryByText('Cerrado')).toBeNull();
+    expect(client.getQueryData(otherVenueKey)).toEqual(otherVenueShifts);
+    expect(client.getQueryState(otherVenueKey)?.isInvalidated).toBe(false);
+  });
+
+  it('revalida el reporte al recuperar el foco y oculta un cierre ya reabierto', async () => {
+    renderOverview('/panel/turnos/reportes?sede=est-1&turno=shift-2');
+    expect(await screen.findByText(/Total del cierre/)).toBeTruthy();
+
+    let release: (shifts: Shift[]) => void = () => undefined;
+    api.fetchShifts.mockImplementation(
+      () =>
+        new Promise<Shift[]>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+
+    expect(await screen.findByText('Revalidando el cierre del turno…')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Turno' })).toBeTruthy();
+    expect(screen.queryByText(/Total del cierre/)).toBeNull();
+
+    release([
+      openShift(),
+      closedShift({
+        status: 'open',
+        closedAt: null,
+        closedByUserId: null,
+        closes: [closeSnapshot({ reopenedAt: '2026-12-05T23:10:00.000Z' })],
+      }),
+    ]);
+
+    expect(await screen.findByText(/cuando se cierre el turno/)).toBeTruthy();
+    expect(screen.queryByText(/Total del cierre/)).toBeNull();
+    focusManager.setFocused(undefined);
+  });
+
+  it('oculta el cierre en caché mientras la revalidación está sin conexión', async () => {
+    renderOverview('/panel/turnos/reportes?sede=est-1&turno=shift-2');
+    expect(await screen.findByText(/Total del cierre/)).toBeTruthy();
+
+    onlineManager.setOnline(false);
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+
+    expect(await screen.findByText(/Sin conexión/)).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Turno' })).toBeTruthy();
+    expect(screen.queryByText(/Total del cierre/)).toBeNull();
+  });
+
+  it('no consulta la caja sin permiso de lectura de turnos', () => {
+    perms.read = false;
+    renderOverview('/panel/turnos/reportes');
+    expect(screen.getByRole('alert').textContent).toContain('No tienes permiso');
+    expect(api.fetchShifts).not.toHaveBeenCalled();
+  });
+
+  it('distingue la falta de turnos de un error de la API', async () => {
+    api.fetchShifts.mockResolvedValue([]);
+    renderOverview();
+    expect(await screen.findByText(/No hay turnos en los últimos/)).toBeTruthy();
+    cleanup();
+    api.fetchShifts.mockRejectedValue(new ApiError(403, { status: 403, code: 'FORBIDDEN', message: 'Acceso denegado.' }));
+    renderOverview();
+    expect((await screen.findByRole('alert')).textContent).toContain('Tu membresía no tiene permiso');
+  });
+});
+
 describe('ShiftsPage', () => {
   it('lista los turnos del día con estado y responsable', async () => {
     renderPage();
@@ -390,7 +558,11 @@ describe('ShiftsPage', () => {
     expect(within(caja).getByText('Efectivo')).toBeTruthy();
     expect(within(caja).getByText('Transferencia')).toBeTruthy();
     expect(within(caja).getByText('Tarjeta')).toBeTruthy();
-    expect(within(caja).getByText('Total del cierre')).toBeTruthy();
+    expect(within(caja).getByText('Subtotal de reservas')).toBeTruthy();
+    expect(within(caja).getByText('$ 50.000')).toBeTruthy();
+    expect(within(caja).getByText('$ 25.000')).toBeTruthy();
+    expect(within(caja).getByText('$ 75.000')).toBeTruthy();
+    expect(within(caja).getByText(/Total del cierre:/)).toBeTruthy();
     expect(within(caja).getAllByText('$ 70.000').length).toBeGreaterThan(0);
     expect(within(caja).getByText(/canceladas: 2/)).toBeTruthy();
   });
