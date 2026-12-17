@@ -133,6 +133,10 @@ describe('DashboardPage', () => {
     expect(screen.getByText('22%')).toBeTruthy();
 
     expect(screen.getByRole('heading', { name: 'Cancha La Estrella' })).toBeTruthy();
+    const venues = within(screen.getByRole('region', { name: 'Mis establecimientos' }));
+    expect(venues.queryByText('Agregar establecimiento')).toBeNull();
+    expect(venues.getByRole('link', { name: /Ver todos/ }).getAttribute('href'))
+      .toBe('/panel/establecimientos');
     expect(screen.getAllByText('Barranquilla')).toHaveLength(2);
     expect(screen.getByText(/24 reservas este mes/)).toBeTruthy();
 

@@ -1,18 +1,23 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { apiMessage } from '../../api/establishments';
 import { changePassword } from '../../api/client';
 import { useAuth } from '../../auth/AuthProvider';
 import { usePermissions } from '../../auth/usePermissions';
 import { VenueBrandingForm } from '../../components/dashboard/VenueBrandingForm';
-import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
+import { PANEL_ACCESS } from '../../auth/panelAccess';
 import { useVenueContext } from '../../dashboard/useVenueContext';
 
 export function SettingsPage() {
   const { user } = useAuth();
-  const { venue, owner, staff } = useOwnerCourts();
   const venueContext = useVenueContext();
+  const venue = venueContext.venues.find(item => item.id === venueContext.establishmentId);
+  const owner = venue?.groups.includes('owner');
+  const staff = venue?.groups.includes('staff');
   const permissions = usePermissions(venueContext.establishmentId ?? undefined);
+  const team = PANEL_ACCESS['/panel/equipo'];
+  const canReadTeam = owner && permissions.requirePermission(team.permission, { scope: 'tenant' });
   const canEditBranding = permissions.requirePermission('establishment:update', {
     scope: 'tenant',
   });
@@ -53,6 +58,11 @@ export function SettingsPage() {
           <h2>Configuración</h2>
           <p>Datos de la cuenta que opera el establecimiento.</p>
         </div>
+        {canReadTeam && (
+          <Link className="button button-ghost button-compact" to={team.path}>
+            {team.label}
+          </Link>
+        )}
       </header>
       <form className="dash-card dash-settings" onSubmit={(event) => event.preventDefault()}>
         <label>

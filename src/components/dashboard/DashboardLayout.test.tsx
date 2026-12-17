@@ -10,7 +10,7 @@ const auth = vi.hoisted(() => ({
 const owner = vi.hoisted(() => ({
   owner: true,
   staff: false,
-  venues: [{ id: 'est-1', name: 'Sede Norte' }],
+  venues: [{ id: 'est-1', name: 'Sede Norte', groups: ['owner'] }],
 }));
 const master = vi.hoisted(() => ({ isMaster: false }));
 const perms = vi.hoisted(() => ({
@@ -98,6 +98,29 @@ describe('DashboardLayout', () => {
     perms.platform = new Set();
     caps.allowed = new Set(['noticias.crear', 'eventos.gestionar']);
     setViewport(false);
+  });
+
+  it('mantiene Configuración en el menú sin duplicar el acceso al equipo', () => {
+    perms.allowed.add('membership:read');
+    renderLayout();
+    expect(screen.getByRole('link', { name: 'Configuración' }).getAttribute('href'))
+      .toBe('/panel/configuracion');
+    expect(screen.queryByRole('link', { name: /Equipo|Administrar usuarios/ })).toBeNull();
+  });
+
+  it('ofrece acceso directo al equipo si el dueño no puede editar la sede', () => {
+    perms.allowed.delete('establishment:update');
+    perms.allowed.add('membership:read');
+    renderLayout();
+    expect(screen.queryByRole('link', { name: 'Configuración' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Administrar usuarios' }).getAttribute('href'))
+      .toBe('/panel/equipo');
+  });
+
+  it('no ofrece el acceso alternativo sin permiso de lectura del equipo', () => {
+    perms.allowed.delete('establishment:update');
+    renderLayout();
+    expect(screen.queryByRole('link', { name: 'Administrar usuarios' })).toBeNull();
   });
 
   it('no expone Recaudo en la navegación principal', () => {
