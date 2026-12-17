@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Shift, ShiftClose } from '../../api/shifts';
 import { ApiError } from '../../api/client';
@@ -87,10 +87,11 @@ vi.mock('../../dashboard/useVenueData', () => ({
 }));
 
 vi.mock('../../dashboard/useVenueContext', () => ({
-  useVenueContext: () => ({ venues: [], establishmentId: venue.establishmentId }),
+  useVenueContext: () => ({ ...venue, venues: [] }),
 }));
 
 import { ShiftsPage } from './ShiftsPage';
+import { ShiftOverviewPage } from './ShiftOverviewPage';
 
 afterEach(() => {
   cleanup();
@@ -262,6 +263,67 @@ function shiftRow(text: string): HTMLElement {
   if (!row) throw new Error(`Sin fila para ${text}`);
   return row;
 }
+
+describe('Consultas de turnos', () => {
+  function renderOverview(path = '/panel/turnos/historial') {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/panel/turnos/historial" element={<ShiftOverviewPage view="history" />} />
+            <Route path="/panel/turnos/reportes" element={<ShiftOverviewPage view="reports" />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('abre el reporte del turno elegido y separa el cierre de un turno abierto', async () => {
+    renderOverview();
+    const closed = await screen.findByText('Cerrado');
+    expect(api.fetchShifts).toHaveBeenCalledWith('est-1', '2026-11-06', '2026-12-05');
+    expect(api.fetchAgenda).not.toHaveBeenCalled();
+    fireEvent.click(within(closed.closest('tr')!).getByRole('link', { name: /Ver reporte/ }));
+    expect(await screen.findByRole('heading', { name: 'Reportes de turnos' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Turno' })).toHaveProperty('value', 'shift-2');
+    expect(screen.getByText('Inasistencias').previousSibling?.textContent).toBe('1');
+    expect(screen.getByText('$ 70.000')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Turno'), { target: { value: 'shift-1' } });
+    expect(screen.getByText(/cuando se cierre el turno/)).toBeTruthy();
+    expect(screen.queryByText('Total del cierre')).toBeNull();
+  });
+
+  it('no presenta un cierre reabierto como el resumen vigente', async () => {
+    api.fetchShifts.mockResolvedValue([openShift({ closes: [closeSnapshot({ reopenedAt: '2026-12-05T23:10:00Z' })] })]);
+    renderOverview('/panel/turnos/reportes');
+    expect(await screen.findByText(/cuando se cierre el turno/)).toBeTruthy();
+    expect(screen.queryByText('Total del cierre')).toBeNull();
+  });
+
+  it('no sustituye un enlace de otra sede por un cierre de la sede actual', async () => {
+    renderOverview('/panel/turnos/reportes?sede=est-2&turno=shift-2');
+    expect(await screen.findByText(/turno solicitado no está disponible/)).toBeTruthy();
+    expect(screen.queryByText('Total del cierre')).toBeNull();
+  });
+
+  it('no consulta la caja sin permiso de lectura de turnos', () => {
+    perms.read = false;
+    renderOverview('/panel/turnos/reportes');
+    expect(screen.getByRole('alert').textContent).toContain('No tienes permiso');
+    expect(api.fetchShifts).not.toHaveBeenCalled();
+  });
+
+  it('distingue la falta de turnos de un error de la API', async () => {
+    api.fetchShifts.mockResolvedValue([]);
+    renderOverview();
+    expect(await screen.findByText(/No hay turnos en los últimos/)).toBeTruthy();
+    cleanup();
+    api.fetchShifts.mockRejectedValue(new ApiError(403, { status: 403, code: 'FORBIDDEN', message: 'Acceso denegado.' }));
+    renderOverview();
+    expect((await screen.findByRole('alert')).textContent).toContain('Tu membresía no tiene permiso');
+  });
+});
 
 describe('ShiftsPage', () => {
   it('lista los turnos del día con estado y responsable', async () => {

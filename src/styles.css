@@ -2007,6 +2007,49 @@ h3 {
   color: #082b55;
 }
 
+.dash-shifts > button {
+  width: 100%;
+}
+
+.dash-shifts > button svg:last-child {
+  margin-left: auto;
+}
+
+.dash-shifts > button[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+
+.dash-shifts a {
+  margin: 3px 0 0 15px;
+  min-height: 42px;
+  font-size: 13px;
+  white-space: normal;
+}
+
+.shift-overview {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.shift-overview .dash-page-head {
+  flex-wrap: wrap;
+}
+
+.shift-overview .dash-venue-switch,
+.shift-overview select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.shift-overview .dash-report-stats {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.shift-overview .dash-report-stats article {
+  background: var(--paper);
+}
+
 .dash-logout {
   margin-top: 12px;
   color: rgba(255, 255, 255, 0.82);

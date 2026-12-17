@@ -62,12 +62,14 @@ function setViewport(matches: boolean) {
   })) as unknown as typeof window.matchMedia;
 }
 
-function renderLayout() {
+function renderLayout(path = '/panel') {
   return render(
-    <MemoryRouter initialEntries={['/panel']}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/panel" element={<DashboardLayout />}>
           <Route index element={<p>contenido del panel</p>} />
+          <Route path="turnos/historial" element={<p>vista de historial</p>} />
+          <Route path="turnos/reportes" element={<p>vista de reportes</p>} />
         </Route>
         <Route path="/login" element={<p>página de login</p>} />
       </Routes>
@@ -121,6 +123,33 @@ describe('DashboardLayout', () => {
     perms.allowed.delete('establishment:update');
     renderLayout();
     expect(screen.queryByRole('link', { name: 'Administrar usuarios' })).toBeNull();
+  });
+
+  it('oculta Turnos sin permiso de lectura de turnos aunque pueda leer reportes', () => {
+    renderLayout();
+    expect(screen.queryByRole('button', { name: 'Turnos' })).toBeNull();
+  });
+
+  it('abre las dos vistas desde Turnos y permite volver a plegar el menú', () => {
+    perms.allowed = new Set(['shift:read']);
+    renderLayout();
+    const toggle = screen.getByRole('button', { name: 'Turnos' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(screen.getByRole('link', { name: 'Operación del día' }).getAttribute('href')).toBe('/panel/operacion');
+    fireEvent.click(screen.getByRole('link', { name: 'Historial de turnos' }));
+    expect(screen.getByText('vista de historial')).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Reportes de turnos' }));
+    expect(screen.getByText('vista de reportes')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('link', { name: 'Historial de turnos' })).toBeNull();
+  });
+
+  it('expande Turnos al abrir un reporte por enlace directo', () => {
+    perms.allowed.add('shift:read');
+    renderLayout('/panel/turnos/reportes');
+    expect(screen.getByRole('button', { name: 'Turnos' }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('link', { name: 'Reportes de turnos' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('no expone Recaudo en la navegación principal', () => {
