@@ -5,7 +5,7 @@ import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { useActiveEstablishmentId, resolveActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
-import { PANEL_SECTIONS, sectionVisible } from '../../auth/panelAccess';
+import { PANEL_ACCESS, PANEL_SECTIONS, sectionVisible } from '../../auth/panelAccess';
 import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
 import { routesPreviewOpen } from '../../auth/routePreview';
@@ -25,15 +25,20 @@ export function DashboardLayout() {
   const establishmentId = resolveActiveEstablishmentId(pickedVenueId, venues);
   const permissions = usePermissions(establishmentId ?? undefined);
   const capabilities = useCapabilities(establishmentId ?? undefined);
-  const accessReady = !permissions.isLoading && !capabilities.isLoading;
+  const accessReady = !permissions.isLoading && !permissions.error && !capabilities.isLoading;
+  const access = {
+    requirePermission: permissions.requirePermission,
+    hasCapability: capabilities.hasCapability,
+  };
+  const canOpenSettings = accessReady && sectionVisible(PANEL_ACCESS['/panel/configuracion'], access);
+  const activeVenue = venues.find(venue => venue.id === establishmentId);
+  // Un dueño puede consultar el equipo sin permiso para editar la sede.
+  const showSettingsFallback = !canOpenSettings && activeVenue?.groups.includes('owner');
   const visibleNav = PANEL_SECTIONS.filter(
     (item) =>
-      !item.inSettings &&
       accessReady &&
-      sectionVisible(item, {
-        requirePermission: permissions.requirePermission,
-        hasCapability: capabilities.hasCapability,
-      }),
+      (!item.inSettings || showSettingsFallback) &&
+      sectionVisible(item, access),
   );
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -185,9 +190,11 @@ export function DashboardLayout() {
                   <NavLink to="/panel/notificaciones" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Notificaciones
                   </NavLink>
-                  <NavLink to="/panel/configuracion" role="menuitem" onClick={() => setMenuOpen(false)}>
-                    Configuración
-                  </NavLink>
+                  {canOpenSettings && (
+                    <NavLink to="/panel/configuracion" role="menuitem" onClick={() => setMenuOpen(false)}>
+                      Configuración
+                    </NavLink>
+                  )}
                   <NavLink to="/cuenta" role="menuitem" onClick={() => setMenuOpen(false)}>
                     Mi cuenta
                   </NavLink>

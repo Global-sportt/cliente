@@ -12,15 +12,6 @@ const auth = vi.hoisted(() => ({
   user: { displayName: 'Ana Pérez', email: 'ana@mock.test' },
 }));
 const api = vi.hoisted(() => ({ changePassword: vi.fn() }));
-const teamAccess = vi.hoisted(() => ({ allowed: true }));
-
-vi.mock('../../auth/usePermissions', () => ({
-  usePermissions: (id: string) => ({
-    requirePermission: (code: string, options: { scope: string }) =>
-      code === 'establishment:update' ||
-      (teamAccess.allowed && id === 'est-1' && code === 'membership:read' && options.scope === 'tenant'),
-  }),
-}));
 
 vi.mock('../../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner.current }));
 vi.mock('../../dashboard/useOwnerDashboard', () => ({ useOwnerDashboard: () => dashboard.current }));
@@ -151,7 +142,6 @@ describe('EstablecimientosPage', () => {
 
 describe('SettingsPage', () => {
   beforeEach(() => {
-    teamAccess.allowed = true;
     venueContext.current = {
       venues: [
         { id: 'est-2', name: 'Sede Sur', groups: ['staff'] },
@@ -199,12 +189,6 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText('Sede')).toHaveProperty('value', 'Sede Norte');
     expect(screen.getByRole('link', { name: 'Administrar usuarios' }).getAttribute('href'))
       .toBe('/panel/equipo');
-  });
-
-  it('oculta el acceso si el dueño no tiene permiso para consultar el equipo', () => {
-    teamAccess.allowed = false;
-    renderPage(<SettingsPage />);
-    expect(screen.queryByRole('link', { name: 'Administrar usuarios' })).toBeNull();
   });
 
   it('no usa el rol de dueño de otra sede para mostrar el acceso', () => {

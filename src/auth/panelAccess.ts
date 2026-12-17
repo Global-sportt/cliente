@@ -12,7 +12,7 @@ export interface PanelSection {
   path: string;
   label: string;
   icon: string;
-  /** Las secciones anidadas se enlazan desde Configuración. */
+  /** Se enlaza desde Configuración cuando el dueño puede abrirla. */
   inSettings?: boolean;
   end?: boolean;
   permission: string;
