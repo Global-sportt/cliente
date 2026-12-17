@@ -100,6 +100,14 @@ describe('DashboardLayout', () => {
     setViewport(false);
   });
 
+  it('mantiene Configuración en el menú sin duplicar el acceso al equipo', () => {
+    perms.allowed.add('membership:read');
+    renderLayout();
+    expect(screen.getByRole('link', { name: 'Configuración' }).getAttribute('href'))
+      .toBe('/panel/configuracion');
+    expect(screen.queryByRole('link', { name: /Equipo|Administrar usuarios/ })).toBeNull();
+  });
+
   it('no expone Recaudo en la navegación principal', () => {
     renderLayout();
 

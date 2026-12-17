@@ -28,6 +28,7 @@ export function DashboardLayout() {
   const accessReady = !permissions.isLoading && !capabilities.isLoading;
   const visibleNav = PANEL_SECTIONS.filter(
     (item) =>
+      !item.inSettings &&
       accessReady &&
       sectionVisible(item, {
         requirePermission: permissions.requirePermission,

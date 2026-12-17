@@ -12,6 +12,15 @@ const auth = vi.hoisted(() => ({
   user: { displayName: 'Ana Pérez', email: 'ana@mock.test' },
 }));
 const api = vi.hoisted(() => ({ changePassword: vi.fn() }));
+const teamAccess = vi.hoisted(() => ({ allowed: true }));
+
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: (id: string) => ({
+    requirePermission: (code: string, options: { scope: string }) =>
+      code === 'establishment:update' ||
+      (teamAccess.allowed && id === 'est-1' && code === 'membership:read' && options.scope === 'tenant'),
+  }),
+}));
 
 vi.mock('../../dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner.current }));
 vi.mock('../../dashboard/useOwnerDashboard', () => ({ useOwnerDashboard: () => dashboard.current }));
@@ -120,6 +129,8 @@ describe('EstablecimientosPage', () => {
     renderPage(<EstablecimientosPage />);
 
     expect(screen.getByText('Sede Norte')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Agregar establecimiento/ }).getAttribute('href'))
+      .toBe('/crear-establecimiento');
     // La sede se edita desde el checklist: la tarjeta ya no es de demostración.
     expect(screen.getByRole('button', { name: 'Editar datos de la sede' })).toBeTruthy();
   });
@@ -140,12 +151,12 @@ describe('EstablecimientosPage', () => {
 
 describe('SettingsPage', () => {
   beforeEach(() => {
-    owner.current = {
-      venue: { id: 'est-1', name: 'Sede Norte' },
-      owner: true,
-      staff: false,
-    };
+    teamAccess.allowed = true;
     venueContext.current = {
+      venues: [
+        { id: 'est-2', name: 'Sede Sur', groups: ['staff'] },
+        { id: 'est-1', name: 'Sede Norte', groups: ['owner'] },
+      ],
       establishmentId: 'est-1',
       detailPending: false,
       detailError: null,
@@ -186,6 +197,24 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText('Correo')).toHaveProperty('value', 'ana@mock.test');
     expect(screen.getByLabelText('Rol')).toHaveProperty('value', 'Propietario');
     expect(screen.getByLabelText('Sede')).toHaveProperty('value', 'Sede Norte');
+    expect(screen.getByRole('link', { name: 'Administrar usuarios' }).getAttribute('href'))
+      .toBe('/panel/equipo');
+  });
+
+  it('oculta el acceso si el dueño no tiene permiso para consultar el equipo', () => {
+    teamAccess.allowed = false;
+    renderPage(<SettingsPage />);
+    expect(screen.queryByRole('link', { name: 'Administrar usuarios' })).toBeNull();
+  });
+
+  it('no usa el rol de dueño de otra sede para mostrar el acceso', () => {
+    venueContext.current.venues = [
+      { id: 'est-2', name: 'Sede Sur', groups: ['owner'] },
+      { id: 'est-1', name: 'Sede Norte', groups: ['staff'] },
+    ];
+    renderPage(<SettingsPage />);
+    expect(screen.getByLabelText('Rol')).toHaveProperty('value', 'Staff');
+    expect(screen.queryByRole('link', { name: 'Administrar usuarios' })).toBeNull();
   });
 
   it('muestra la identidad visual de la sede activa', () => {
@@ -203,6 +232,7 @@ describe('SettingsPage', () => {
 
   it('muestra carga, error y ausencia de sede para la identidad visual', () => {
     venueContext.current = {
+      venues: [],
       establishmentId: null,
       detail: undefined,
       detailPending: true,
@@ -215,6 +245,7 @@ describe('SettingsPage', () => {
 
     cleanup();
     venueContext.current = {
+      venues: [],
       establishmentId: 'est-1',
       detail: undefined,
       detailPending: false,
@@ -227,6 +258,7 @@ describe('SettingsPage', () => {
 
     cleanup();
     venueContext.current = {
+      venues: [],
       establishmentId: null,
       detail: undefined,
       detailPending: false,

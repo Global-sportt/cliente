@@ -5,7 +5,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Link } from 'react-router-dom';
-import { AddVenueCard, OwnerVenueCard } from '../../components/dashboard/OwnerVenueCard';
+import { OwnerVenueCard } from '../../components/dashboard/OwnerVenueCard';
 import { formatRelativeTime, type ActivityItem } from '../../dashboard/activityFeed';
 import { formatCount, formatMinor } from '../../dashboard/model';
 import { trendLabel } from '../../dashboard/ownerMetrics';
@@ -200,7 +200,6 @@ export function DashboardPage() {
               {dashboard.venues.map((venue) => (
                 <OwnerVenueCard key={venue.id} venue={venue} />
               ))}
-              <AddVenueCard />
             </div>
           ) : null}
         </section>

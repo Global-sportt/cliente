@@ -12,6 +12,8 @@ export interface PanelSection {
   path: string;
   label: string;
   icon: string;
+  /** Las secciones anidadas se enlazan desde Configuración. */
+  inSettings?: boolean;
   end?: boolean;
   permission: string;
   scope?: PermissionScopeRequirement;
@@ -59,7 +61,8 @@ const PANEL_SECTION_DEFS = [
   },
   {
     path: '/panel/equipo',
-    label: 'Equipo',
+    label: 'Administrar usuarios',
+    inSettings: true,
     icon: 'team',
     permission: 'membership:read',
   },

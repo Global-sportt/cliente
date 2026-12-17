@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { CREATE_ESTABLISHMENT_PATH } from '../../auth/managedEstablishments';
 import { formatCount } from '../../dashboard/model';
 import type { DashboardVenue } from '../../dashboard/useOwnerDashboard';
 
@@ -52,7 +53,7 @@ export function AddVenueCard() {
   return (
     <Link
       className="odash-venue odash-venue-add"
-      to="/crear-establecimiento"
+      to={CREATE_ESTABLISHMENT_PATH}
       state={{ fromAddVenue: true }}
     >
       <span className="odash-add-circle" aria-hidden="true">
