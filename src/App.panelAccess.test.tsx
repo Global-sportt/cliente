@@ -35,6 +35,9 @@ vi.mock('./pages/dashboard/NoticiasPage', () => ({
 vi.mock('./pages/dashboard/PasswordsPage', () => ({
   PasswordsPage: () => <p>pantalla de contraseñas</p>,
 }));
+vi.mock('./pages/dashboard/MasterPlansPage', () => ({
+  MasterPlansPage: () => <p>pantalla de planes del maestro</p>,
+}));
 
 import App from './App';
 import { AuthProvider } from './auth/AuthProvider';
@@ -346,5 +349,13 @@ describe('rutas de sesión', () => {
     renderAt('/panel/contrasenas');
 
     expect(await screen.findByText('pantalla de contraseñas')).toBeTruthy();
+  });
+
+  it('monta /panel/admin/planes solo con sesión, sin clave ni capacidad de sede', async () => {
+    state.permissions = {};
+
+    renderAt('/panel/admin/planes');
+
+    expect(await screen.findByText('pantalla de planes del maestro')).toBeTruthy();
   });
 });

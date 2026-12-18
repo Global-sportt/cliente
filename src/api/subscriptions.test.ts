@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   confirmPlanUpgrade,
   fetchPlanCatalog,
+  fetchPlanDetail,
   fetchPublicPlanCatalog,
   fetchVenueCapabilities,
   fetchVenueSubscription,
@@ -155,6 +156,28 @@ describe('fetchPlanCatalog', () => {
     const free = catalog.plans.find((plan) => plan.id === 'free');
     expect(free?.prices).toBeNull();
     expect(free?.limits).toEqual({ spaces: 1, monthlyBookings: 50 });
+    expect(free?.benefits).toEqual([]);
+  });
+
+  it('conserva los beneficios cuando el catálogo los publica', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        ...catalogPayload,
+        plans: [
+          {
+            ...catalogPayload.plans[1],
+            benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+          },
+        ],
+      },
+    }));
+
+    const catalog = await fetchPlanCatalog();
+
+    expect(catalog.plans[0].benefits).toEqual([
+      { capability: 'eventos.gestionar', label: 'Competencias' },
+    ]);
   });
 
   it('acepta precios como número o string y descarta el plan sin límites', async () => {
@@ -223,6 +246,41 @@ describe('fetchPlanCatalog', () => {
     }));
 
     await expect(fetchPlanCatalog()).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+describe('fetchPlanDetail', () => {
+  it('carga nombre, precio, límites y beneficios del plan', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        id: 'basic',
+        name: 'Básico',
+        tier: 1,
+        prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
+        limits: { spaces: 3, monthlyBookings: 500 },
+        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+      },
+    }));
+
+    const plan = await fetchPlanDetail('basic');
+
+    expect(transport.requests[0].url).toBe('/subscriptions/plans/basic');
+    expect(plan).toMatchObject({
+      id: 'basic',
+      name: 'Básico',
+      limits: { spaces: 3, monthlyBookings: 500 },
+      benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+    });
+  });
+
+  it('falla con 502 si el detalle no trae límites', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: { id: 'basic', name: 'Básico', tier: 1, prices: null },
+    }));
+
+    await expect(fetchPlanDetail('basic')).rejects.toMatchObject({ status: 502 });
   });
 });
 

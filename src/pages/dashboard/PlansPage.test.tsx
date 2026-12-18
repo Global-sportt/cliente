@@ -8,6 +8,7 @@ import type { PlanCatalog, VenueSubscription } from '../../api/subscriptions';
 
 const api = vi.hoisted(() => ({
   fetchPlanCatalog: vi.fn(),
+  fetchPlanDetail: vi.fn(),
   fetchVenueSubscription: vi.fn(),
   quotePlanUpgrade: vi.fn(),
   confirmPlanUpgrade: vi.fn(),
@@ -19,6 +20,7 @@ const api = vi.hoisted(() => ({
 const davipay = vi.hoisted(() => ({ openDavipayCheckout: vi.fn() }));
 const owner = vi.hoisted(() => ({ useOwnerPlan: vi.fn() }));
 const sessionClock = vi.hoisted(() => ({ version: 0 }));
+const perms = vi.hoisted(() => ({ update: true }));
 
 vi.mock('../../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/client')>();
@@ -33,6 +35,12 @@ vi.mock('../../lib/davipayCheckout', async (importOriginal) => {
   return { ...actual, openDavipayCheckout: davipay.openDavipayCheckout };
 });
 vi.mock('../../dashboard/useOwnerPlan', () => owner);
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({
+    requirePermission: (code: string) =>
+      code === 'establishment:update' ? perms.update : true,
+  }),
+}));
 
 import { PlansPage } from './PlansPage';
 
@@ -40,13 +48,14 @@ const catalog: PlanCatalog = {
   currency: 'COP',
   periodicities: ['monthly', 'quarterly', 'yearly'],
   plans: [
-    { id: 'free', name: 'Gratuito', tier: 0, prices: null, limits: { spaces: 1, monthlyBookings: 50 } },
+    { id: 'free', name: 'Gratuito', tier: 0, prices: null, limits: { spaces: 1, monthlyBookings: 50 }, benefits: [] },
     {
       id: 'basic',
       name: 'Básico',
       tier: 1,
       prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
       limits: { spaces: 3, monthlyBookings: 500 },
+      benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
     },
     {
       id: 'premium',
@@ -54,6 +63,7 @@ const catalog: PlanCatalog = {
       tier: 2,
       prices: { monthly: '99900', quarterly: '269730', yearly: '959040' },
       limits: { spaces: 10, monthlyBookings: 5000 },
+      benefits: [{ capability: 'convocatorias.lanzar', label: 'Convocatorias' }],
     },
   ],
 };
@@ -184,8 +194,14 @@ describe('PlansPage', () => {
     Object.values(davipay).forEach((mock) => mock.mockReset());
     owner.useOwnerPlan.mockReset();
     owner.useOwnerPlan.mockReturnValue(ownerPlanFor('est-1'));
+    perms.update = true;
     sessionClock.version = 0;
     api.fetchPlanCatalog.mockResolvedValue(catalog);
+    api.fetchPlanDetail.mockImplementation(async (planId: string) => {
+      const plan = catalog.plans.find((item) => item.id === planId);
+      if (!plan) throw new ApiError(404, { status: 404, code: 'PLAN_NOT_FOUND', message: 'El plan no existe.' });
+      return plan;
+    });
     api.fetchVenueSubscription.mockResolvedValue(subscription);
     davipay.openDavipayCheckout.mockResolvedValue(undefined);
   });
@@ -204,6 +220,9 @@ describe('PlansPage', () => {
     expect(screen.getByText(/Aprobado/)).toBeTruthy();
     expect(screen.getByText(/Datos de tarjeta:/)).toBeTruthy();
     expect(screen.getByText('revocado')).toBeTruthy();
+    expect(api.fetchPlanDetail).toHaveBeenCalledWith('basic');
+    expect((await screen.findAllByText('Competencias')).length).toBeGreaterThan(0);
+    expect(screen.getByText('3 canchas · 500 reservas al mes')).toBeTruthy();
   });
 
   it('no muestra el estado de pausa ni reactivación: la API no los expone', async () => {
@@ -785,5 +804,27 @@ describe('PlansPage', () => {
 
     settleOpen();
     await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
+  });
+
+  it('no ofrece contratar ni pagar el plan sin establishment:update', async () => {
+    perms.update = false;
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...subscription,
+      status: 'none',
+      planId: 'free',
+      effectivePlanId: 'free',
+      effectivePlanName: 'Gratuito',
+    });
+    renderPage();
+
+    expect(
+      await screen.findByText(/Contratar, ascender o pagar es del dueño/),
+    ).toBeTruthy();
+    expect(
+      (await screen.findAllByText('Contratar o cambiar el plan es del dueño de la sede.'))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Contratar este plan' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ascender de plan' })).toBeNull();
   });
 });

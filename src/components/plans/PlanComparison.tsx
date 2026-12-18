@@ -79,6 +79,22 @@ export function PlanComparison({
                 ))}
               </ul>
 
+              <h4>Prestaciones</h4>
+              {(plan.benefits ?? []).length === 0 ? (
+                <p className="plan-benefits-empty">Sin prestaciones adicionales.</p>
+              ) : (
+                <ul className="plan-benefits">
+                  {(plan.benefits ?? []).map((benefit) => (
+                    <li key={benefit.capability}>
+                      <span className="plan-benefit-mark" aria-hidden="true">
+                        ✓
+                      </span>
+                      {benefit.label}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
               {renderAction ? <div className="plan-card-action">{renderAction(plan)}</div> : null}
             </article>
           </li>

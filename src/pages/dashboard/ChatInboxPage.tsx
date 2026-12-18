@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiMessage } from '../../api/establishments';
 import { usePermissions } from '../../auth/usePermissions';
 import { Alert } from '../../components/Alert';
 import { ChatComposer } from '../../components/chat/ChatComposer';
@@ -151,7 +150,6 @@ export function ChatInboxPage() {
       {listQuery.isError ? (
         <div className="dash-empty">
           <Alert error={listQuery.error} />
-          <p>{apiMessage(listQuery.error)}</p>
           <button
             className="button button-ghost button-compact"
             type="button"
@@ -244,7 +242,6 @@ export function ChatInboxPage() {
             {selectedId && threadQuery.isError ? (
               <div className="dash-empty">
                 <Alert error={threadQuery.error} />
-                <p>{apiMessage(threadQuery.error)}</p>
               </div>
             ) : null}
 

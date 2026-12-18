@@ -33,6 +33,11 @@ export interface PlanPrices {
   yearly: string;
 }
 
+export interface PlanBenefit {
+  capability: string;
+  label: string;
+}
+
 export interface PlanOffer {
   id: string;
   name: string;
@@ -41,6 +46,8 @@ export interface PlanOffer {
   /** `null` en Free: no se contrata ni se cobra. */
   prices: PlanPrices | null;
   limits: PlanLimits;
+  /** Prestaciones del plan. Vacío si la API todavía no las publica. */
+  benefits: PlanBenefit[];
 }
 
 export interface PlanCatalog {
@@ -245,6 +252,16 @@ function normalizePrices(raw: unknown): PlanPrices | null {
   return { monthly, quarterly, yearly };
 }
 
+function normalizeBenefits(raw: unknown): PlanBenefit[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    if (!isRecord(item)) return [];
+    const capability = readString(item.capability);
+    const label = readString(item.label);
+    return capability && label ? [{ capability, label }] : [];
+  });
+}
+
 function normalizePlan(raw: unknown): PlanOffer | null {
   if (!isRecord(raw)) return null;
   const id = readString(raw.id);
@@ -260,6 +277,7 @@ function normalizePlan(raw: unknown): PlanOffer | null {
     // Free llega con `prices: null`: no se contrata ni se cobra.
     prices: raw.prices === null ? null : normalizePrices(raw.prices),
     limits,
+    benefits: normalizeBenefits(raw.benefits),
   };
 }
 
@@ -300,6 +318,26 @@ export async function fetchPlanCatalog(): Promise<PlanCatalog> {
   };
 }
 
+/**
+ * Detalle comercial de un plan (`GET /subscriptions/plans/:planId`).
+ *
+ * Trae nombre, precio, límites y beneficios. Un 404 significa que el plan no
+ * está en el catálogo; el portal no inventa el detalle.
+ */
+export async function fetchPlanDetail(planId: string): Promise<PlanOffer> {
+  const data = await requestForCurrentSession<unknown>(
+    `/subscriptions/plans/${encodeURIComponent(planId)}`,
+  );
+  const plan = normalizePlan(data);
+  if (!plan) {
+    throw contractError(
+      'PLAN_DETAIL_CONTRACT_INVALID',
+      'La API devolvió un detalle de plan inválido.',
+    );
+  }
+  return plan;
+}
+
 /** Oferta del catálogo público `GET /public/plans`. */
 export interface PublicPlanBenefit {
   capability: string;
@@ -326,14 +364,7 @@ function normalizePublicPlan(raw: unknown): PublicPlanOffer | null {
   const name = readString(raw.name);
   if (!id || !name) return null;
 
-  const benefits = Array.isArray(raw.benefits)
-    ? raw.benefits.flatMap((item) => {
-        if (!isRecord(item)) return [];
-        const capability = readString(item.capability);
-        const label = readString(item.label);
-        return capability && label ? [{ capability, label }] : [];
-      })
-    : [];
+  const benefits = normalizeBenefits(raw.benefits);
 
   return {
     id,
@@ -760,4 +791,5 @@ export const subscriptionKeys = {
     ['establishment', establishmentId ?? null, 'subscription'] as const,
   catalog: () => ['plans', 'catalog'] as const,
   publicCatalog: () => ['plans', 'public-catalog'] as const,
+  detail: (planId?: string | null) => ['plans', 'detail', planId ?? null] as const,
 };

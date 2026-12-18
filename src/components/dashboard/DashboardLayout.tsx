@@ -5,10 +5,11 @@ import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { useActiveEstablishmentId, resolveActiveEstablishmentId } from '../../dashboard/activeVenue';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
-import { PANEL_ACCESS, PANEL_SECTIONS, SHIFT_VIEWS, sectionVisible } from '../../auth/panelAccess';
+import { LEGACY_SHIFT_PATHS, PANEL_ACCESS, PANEL_SECTIONS, SHIFT_VIEWS, sectionVisible } from '../../auth/panelAccess';
 import { useCapabilities } from '../../auth/useCapabilities';
 import { usePermissions } from '../../auth/usePermissions';
 import { routesPreviewOpen } from '../../auth/routePreview';
+import { ExpiredPlanBanner } from './ExpiredPlanBanner';
 
 function initials(name: string, email: string): string {
   const source = name.trim() || email;
@@ -17,11 +18,12 @@ function initials(name: string, email: string): string {
   return source.slice(0, 2).toUpperCase();
 }
 
-const shiftLinks = [PANEL_ACCESS['/panel/operacion'], SHIFT_VIEWS.history, SHIFT_VIEWS.reports];
+const shiftLinks = [PANEL_ACCESS['/panel/operacion'], SHIFT_VIEWS.history];
 
 function ShiftMenu({ onNavigate }: { onNavigate: () => void }) {
   const { pathname } = useLocation();
-  const inside = shiftLinks.some(link => link.path === pathname);
+  const inside = shiftLinks.some(link => link.path === pathname)
+    || LEGACY_SHIFT_PATHS.some(path => path === pathname);
   const [expanded, setExpanded] = useState(inside);
   useEffect(() => {
     if (inside) setExpanded(true);
@@ -59,7 +61,7 @@ function ShiftMenu({ onNavigate }: { onNavigate: () => void }) {
 export function DashboardLayout() {
   const { user, logout } = useAuth();
   const { isMaster } = useMasterAccess();
-  const { owner, staff, venues } = useOwnerCourts();
+  const { venues } = useOwnerCourts();
   const pickedVenueId = useActiveEstablishmentId();
   const establishmentId = resolveActiveEstablishmentId(pickedVenueId, venues);
   const permissions = usePermissions(establishmentId ?? undefined);
@@ -112,7 +114,6 @@ export function DashboardLayout() {
   };
 
   const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Propietario';
-  const roleLabel = owner ? 'Propietario' : staff ? 'Equipo' : 'Propietario';
   const mark = initials(displayName, user?.email ?? '');
 
   useEffect(() => {
@@ -163,14 +164,24 @@ export function DashboardLayout() {
             </NavLink>
           ))}
           {isMaster && (
-            <NavLink
-              to="/panel/contrasenas"
-              className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
-              onClick={() => setNavOpen(false)}
-            >
-              <NavIcon name="key" />
-              Contraseñas
-            </NavLink>
+            <>
+              <NavLink
+                to="/panel/admin/planes"
+                className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
+                onClick={() => setNavOpen(false)}
+              >
+                <NavIcon name="plan" />
+                Planes
+              </NavLink>
+              <NavLink
+                to="/panel/contrasenas"
+                className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
+                onClick={() => setNavOpen(false)}
+              >
+                <NavIcon name="key" />
+                Contraseñas
+              </NavLink>
+            </>
           )}
         </nav>
         <button className="dash-link dash-logout" type="button" onClick={() => void signOut()} disabled={leaving}>
@@ -198,7 +209,7 @@ export function DashboardLayout() {
             <NavIcon name="menu" />
           </button>
           <div className="dash-welcome">
-            <h1>Bienvenido, {roleLabel}</h1>
+            <h1>Bienvenido, {displayName}</h1>
             <p>
               Gestiona tus establecimientos, crea promociones y mantén
               informados a tus clientes.
@@ -248,6 +259,7 @@ export function DashboardLayout() {
           </div>
         </header>
         <main className="dash-main">
+          <ExpiredPlanBanner establishmentId={establishmentId} />
           <Outlet />
         </main>
       </div>

@@ -123,6 +123,64 @@ export function closeTotals(close: ShiftClose): CloseTotals {
   };
 }
 
+export interface ShiftCashDisplay {
+  openingCashMinor: string;
+  cashSalesMinor: string;
+  withdrawalsTotalMinor: string;
+  shiftTotalMinor: string;
+  profitMinor: string;
+  expectedCashMinor: string;
+  countedCashMinor: string | null;
+  cashDifferenceMinor: string | null;
+}
+
+function cashField(value: string | undefined, fallback = '0'): string {
+  return value != null && value !== '' ? value : fallback;
+}
+
+/**
+ * Totales de caja congelados por la API. No recalcula ganancia ni diferencia:
+ * si la foto es anterior a estos campos, cae a 0.
+ */
+export function closeCashDisplay(close: ShiftClose): ShiftCashDisplay {
+  return {
+    openingCashMinor: cashField(close.openingCashMinor),
+    cashSalesMinor: cashField(close.cashSalesMinor),
+    withdrawalsTotalMinor: cashField(close.withdrawalsTotalMinor),
+    shiftTotalMinor: cashField(close.shiftTotalMinor, close.totalMinor),
+    profitMinor: cashField(close.profitMinor, close.totalMinor),
+    expectedCashMinor: cashField(close.expectedCashMinor),
+    countedCashMinor: close.countedCashMinor ?? null,
+    cashDifferenceMinor: close.cashDifferenceMinor ?? null,
+  };
+}
+
+/** Caja en vivo de un turno abierto, tal como la publica la API. */
+export function liveCashDisplay(shift: Shift): ShiftCashDisplay {
+  return {
+    openingCashMinor: cashField(shift.openingCashMinor),
+    cashSalesMinor: cashField(shift.cashSalesMinor),
+    withdrawalsTotalMinor: cashField(shift.withdrawalsTotalMinor),
+    shiftTotalMinor: cashField(shift.shiftTotalMinor, shift.salesTotalMinor),
+    profitMinor: cashField(shift.profitMinor, shift.salesTotalMinor),
+    expectedCashMinor: cashField(shift.expectedCashMinor),
+    countedCashMinor: null,
+    cashDifferenceMinor: null,
+  };
+}
+
+export function withdrawalTaker(withdrawal: {
+  withdrawnByName: string | null;
+  withdrawnByUserId: string | null;
+}): string {
+  const name = withdrawal.withdrawnByName?.trim();
+  if (name) return name;
+  if (withdrawal.withdrawnByUserId) {
+    return `Usuario ${withdrawal.withdrawnByUserId.slice(0, 8)}`;
+  }
+  return 'Sin nombre';
+}
+
 export interface CloseHistoryRow {
   shift: Shift;
   close: ShiftClose;
@@ -190,6 +248,21 @@ export function parseShiftTime(
   const match = SHIFT_TIME_PATTERN.exec(trimmed);
   if (!match) return null;
   return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/**
+ * Pesos enteros a unidades menores. Vacío vale 0. Acepta puntos de miles
+ * (`50.000`) y rechaza centavos, signos y texto.
+ */
+export function pesosToMinor(value: string): number | null {
+  const trimmed = value.trim().replace(/\./g, '').replace(/\s/g, '');
+  if (trimmed === '') return 0;
+  if (!/^\d+$/.test(trimmed)) return null;
+  const pesos = Number(trimmed);
+  if (!Number.isSafeInteger(pesos)) return null;
+  const minor = pesos * 100;
+  if (!Number.isSafeInteger(minor)) return null;
+  return minor;
 }
 
 /** Mensaje de validación del alta de turno, o `null` si el rango es válido. */

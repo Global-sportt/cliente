@@ -5,6 +5,7 @@ import { apiMessage } from '../../api/establishments';
 import {
   confirmPlanUpgrade,
   fetchPlanCatalog,
+  fetchPlanDetail,
   fetchVenueSubscription,
   quotePlanUpgrade,
   schedulePlanDowngrade,
@@ -17,6 +18,7 @@ import {
 import { openDavipayCheckout } from '../../lib/davipayCheckout';
 import { PlanComparison } from '../../components/plans/PlanComparison';
 import { SubscriptionCheckoutDialog } from '../../components/plans/SubscriptionCheckoutDialog';
+import { usePermissions } from '../../auth/usePermissions';
 import { useOwnerPlan } from '../../dashboard/useOwnerPlan';
 import {
   chargeOutcomeUncertain,
@@ -31,6 +33,9 @@ import {
   formatPlanAmount,
   periodLines,
   planEndpointFailure,
+  planLimitLines,
+  planPeriodicities,
+  planPriceLabel,
   planTransition,
   subscriptionAmountLabel,
   subscriptionCanPayPending,
@@ -59,6 +64,10 @@ export function PlansPage() {
   const queryClient = useQueryClient();
   const ownerPlan = useOwnerPlan();
   const { establishmentId } = ownerPlan;
+  const permissions = usePermissions(establishmentId ?? undefined);
+  const canPurchase = permissions.requirePermission('establishment:update', {
+    scope: 'tenant',
+  });
   const [checkoutPlan, setCheckoutPlan] = useState<PlanOffer | null>(null);
   const [quote, setQuote] = useState<UpgradeQuote | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -122,6 +131,17 @@ export function PlansPage() {
   const effectivePlanId =
     subscription.data?.effectivePlanId ?? ownerPlan.plan?.id ?? null;
   const currentTier = planById(effectivePlanId)?.tier ?? null;
+
+  const planDetail = useQuery({
+    queryKey: subscriptionKeys.detail(effectivePlanId),
+    queryFn: () => fetchPlanDetail(effectivePlanId!),
+    enabled: Boolean(effectivePlanId),
+    retry: (failureCount, error) =>
+      planEndpointFailure(error) ? false : shouldRetry(failureCount, error),
+    staleTime: 5 * 60_000,
+  });
+
+  const currentPlanDetail = planDetail.data ?? planById(effectivePlanId);
   /**
    * Solo hay estado de suscripción cuando la API lo devolvió: mientras carga o
    * si falló, el estado es desconocido y no se ofrece ningún alta ni checkout
@@ -383,6 +403,12 @@ export function PlansPage() {
         </p>
       )}
 
+      {establishmentId && !canPurchase && (
+        <p className="dash-empty" role="status">
+          Puedes consultar el plan de la sede. Contratar, ascender o pagar es del dueño.
+        </p>
+      )}
+
       {establishmentId && (
         <section className="dash-card plan-summary" aria-labelledby="plan-summary-title">
           <h3 id="plan-summary-title">Plan actual</h3>
@@ -411,6 +437,46 @@ export function PlansPage() {
                 </span>
               )}
             </p>
+          )}
+
+          {planDetail.isPending && effectivePlanId && !currentPlanDetail && (
+            <p className="dash-empty">Cargando el detalle del plan…</p>
+          )}
+
+          {currentPlanDetail && (
+            <div className="plan-current-detail">
+              <dl className="plan-facts">
+                <div>
+                  <dt>Precio</dt>
+                  <dd>
+                    {planPeriodicities(currentPlanDetail).length === 0
+                      ? 'Gratis'
+                      : planPeriodicities(currentPlanDetail)
+                          .map((periodicity) => planPriceLabel(currentPlanDetail, periodicity))
+                          .join(' · ')}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Límites</dt>
+                  <dd>{planLimitLines(currentPlanDetail).join(' · ')}</dd>
+                </div>
+              </dl>
+              <h4>Prestaciones</h4>
+              {(currentPlanDetail.benefits ?? []).length === 0 ? (
+                <p className="plan-benefits-empty">Sin prestaciones adicionales.</p>
+              ) : (
+                <ul className="plan-benefits">
+                  {(currentPlanDetail.benefits ?? []).map((benefit) => (
+                    <li key={benefit.capability}>
+                      <span className="plan-benefit-mark" aria-hidden="true">
+                        ✓
+                      </span>
+                      {benefit.label}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
 
           {subscription.isPending && !subscription.data && (
@@ -508,7 +574,8 @@ export function PlansPage() {
               )}
 
               <div className="plan-summary-actions">
-                {subscriptionCanPayPending(subscription.data) &&
+                {canPurchase &&
+                  subscriptionCanPayPending(subscription.data) &&
                   subscriptionKnown &&
                   !visiblePendingSession && (
                     <button
@@ -593,7 +660,7 @@ export function PlansPage() {
             <strong>{formatPlanAmount(quote.amountMinor)}</strong> (vence{' '}
             {formatBillingDate(quote.expiresAt)}).
           </p>
-          {subscriptionKnown && !subscriptionCanPayPending(subscription.data) ? (
+          {canPurchase && subscriptionKnown && !subscriptionCanPayPending(subscription.data) ? (
             <div className="plan-summary-actions">
               <button
                 type="button"
@@ -640,7 +707,7 @@ export function PlansPage() {
         </section>
       )}
 
-      {visiblePendingSession && (
+      {canPurchase && visiblePendingSession && (
         <section className="dash-card plan-quote" aria-labelledby="plan-pending-title">
           <h3 id="plan-pending-title">Pagar período pendiente</h3>
           <p>
@@ -693,7 +760,7 @@ export function PlansPage() {
 
       <section className="dash-card plan-compare" aria-labelledby="plan-compare-title">
         <h3 id="plan-compare-title">Comparador de planes</h3>
-        <p>Precio por periodicidad y límites tal como los publica la API.</p>
+        <p>Precio por periodicidad, límites y prestaciones tal como los publica la API.</p>
 
         {catalog.isPending && <p className="dash-empty">Cargando planes…</p>}
 
@@ -730,6 +797,14 @@ export function PlansPage() {
               });
               if (availability.reason === 'current') {
                 return <p className="plan-action-note">Es tu plan actual.</p>;
+              }
+
+              if (!canPurchase) {
+                return (
+                  <p className="plan-action-note">
+                    Contratar o cambiar el plan es del dueño de la sede.
+                  </p>
+                );
               }
 
               // Sin estado de la suscripción no se cotiza ni se cobra: el
@@ -804,7 +879,7 @@ export function PlansPage() {
         </p>
       )}
 
-      {checkoutPlan && establishmentId && (
+      {canPurchase && checkoutPlan && establishmentId && (
         <SubscriptionCheckoutDialog
           establishmentId={establishmentId}
           plan={checkoutPlan}

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { OwnerRoute } from './auth/OwnerRoute';
 import { CREATE_ESTABLISHMENT_PATH } from './auth/managedEstablishments';
-import { PANEL_ACCESS, SHIFT_VIEWS, type PanelSectionPath } from './auth/panelAccess';
+import { LEGACY_CREDITS_PATH, LEGACY_SHIFT_PATHS, PANEL_ACCESS, SHIFT_VIEWS, type PanelSectionPath } from './auth/panelAccess';
 import { PermissionRoute, ProtectedRoute } from './auth/ProtectedRoute';
 import { useActiveEstablishmentId, resolveActiveEstablishmentId } from './dashboard/activeVenue';
 import { useOwnerCourts } from './dashboard/useOwnerCourts';
@@ -44,10 +44,10 @@ import { NotificationsPage } from './pages/dashboard/NotificationsPage';
 import { ShiftsPage } from './pages/dashboard/ShiftsPage';
 import { ShiftOverviewPage } from './pages/dashboard/ShiftOverviewPage';
 import { TeamPage } from './pages/dashboard/TeamPage';
+import { MasterPlansPage } from './pages/dashboard/MasterPlansPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
-import { CreditsPage } from './pages/dashboard/CreditsPage';
 import { CreditLedgerPage } from './pages/dashboard/CreditLedgerPage';
 import { EventosPage } from './pages/dashboard/EventosPage';
 import { EventoDetallePage } from './pages/dashboard/EventoDetallePage';
@@ -166,15 +166,21 @@ export default function App() {
             <Route path={PANEL_ACCESS['/panel/canchas'].path} element={<PanelGuard section="/panel/canchas"><CourtsPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/reservas'].path} element={<PanelGuard section="/panel/reservas"><ReservationsPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/operacion'].path} element={<PanelGuard section="/panel/operacion"><ShiftsPage /></PanelGuard>} />
-            <Route path={SHIFT_VIEWS.history.path} element={<PanelGuard section="/panel/operacion"><ShiftOverviewPage view="history" /></PanelGuard>} />
-            <Route path={SHIFT_VIEWS.reports.path} element={<PanelGuard section="/panel/operacion"><ShiftOverviewPage view="reports" /></PanelGuard>} />
+            <Route path={SHIFT_VIEWS.history.path} element={<PanelGuard section="/panel/operacion"><ShiftOverviewPage /></PanelGuard>} />
+            {LEGACY_SHIFT_PATHS.map((path) => (
+              <Route
+                key={path}
+                path={path}
+                element={<LegacyTurnosRedirect />}
+              />
+            ))}
             <Route path={PANEL_ACCESS['/panel/equipo'].path} element={<PanelGuard section="/panel/equipo"><TeamPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/chat'].path} element={<PanelGuard section="/panel/chat"><ChatInboxPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/notificaciones'].path} element={<PanelGuard section="/panel/notificaciones"><NotificationsPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/noticias'].path} element={<PanelGuard section="/panel/noticias"><NoticiasPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/promociones'].path} element={<PanelGuard section="/panel/promociones"><PromocionesPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/codigos'].path} element={<PanelGuard section="/panel/codigos"><CodigosPage /></PanelGuard>} />
-            <Route path={PANEL_ACCESS['/panel/creditos'].path} element={<PanelGuard section="/panel/creditos"><CreditsPage /></PanelGuard>} />
+            <Route path={LEGACY_CREDITS_PATH} element={<Navigate to={PANEL_ACCESS['/panel/cartera'].path} replace />} />
             <Route path={PANEL_ACCESS['/panel/cartera'].path} element={<PanelGuard section="/panel/cartera"><CreditLedgerPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/calendario'].path} element={<PanelGuard section="/panel/calendario"><CalendarPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/eventos'].path} element={<PanelGuard section="/panel/eventos"><EventosPage /></PanelGuard>} />
@@ -183,6 +189,7 @@ export default function App() {
             <Route path={PANEL_ACCESS['/panel/planes'].path} element={<PanelGuard section="/panel/planes"><PlansPage /></PanelGuard>} />
             <Route path={PANEL_ACCESS['/panel/configuracion'].path} element={<PanelGuard section="/panel/configuracion"><SettingsPage /></PanelGuard>} />
             <Route path="/panel/contrasenas" element={<PasswordsPage />} />
+            <Route path="/panel/admin/planes" element={<MasterPlansPage />} />
           </Route>
         </Route>
       </Route>
@@ -221,6 +228,17 @@ function PanelGuard({
     >
       {children}
     </PermissionRoute>
+  );
+}
+
+/** Rutas anteriores de historial y reportes: conservan sede y turno. */
+function LegacyTurnosRedirect() {
+  const location = useLocation();
+  return (
+    <Navigate
+      to={{ pathname: SHIFT_VIEWS.history.path, search: location.search }}
+      replace
+    />
   );
 }
 

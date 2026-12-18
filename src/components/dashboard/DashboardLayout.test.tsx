@@ -44,6 +44,7 @@ vi.mock('../../auth/useCapabilities', () => ({
   }),
 }));
 vi.mock('../../auth/routePreview', () => ({ routesPreviewOpen: () => false }));
+vi.mock('./ExpiredPlanBanner', () => ({ ExpiredPlanBanner: () => null }));
 
 import { DashboardLayout } from './DashboardLayout';
 
@@ -68,8 +69,7 @@ function renderLayout(path = '/panel') {
       <Routes>
         <Route path="/panel" element={<DashboardLayout />}>
           <Route index element={<p>contenido del panel</p>} />
-          <Route path="turnos/historial" element={<p>vista de historial</p>} />
-          <Route path="turnos/reportes" element={<p>vista de reportes</p>} />
+          <Route path="turnos" element={<p>vista de turnos</p>} />
         </Route>
         <Route path="/login" element={<p>página de login</p>} />
       </Routes>
@@ -130,26 +130,25 @@ describe('DashboardLayout', () => {
     expect(screen.queryByRole('button', { name: 'Turnos' })).toBeNull();
   });
 
-  it('abre las dos vistas desde Turnos y permite volver a plegar el menú', () => {
+  it('abre el historial desde Turnos y permite volver a plegar el menú', () => {
     perms.allowed = new Set(['shift:read']);
     renderLayout();
     const toggle = screen.getByRole('button', { name: 'Turnos' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
     expect(screen.getByRole('link', { name: 'Operación del día' }).getAttribute('href')).toBe('/panel/operacion');
-    fireEvent.click(screen.getByRole('link', { name: 'Historial de turnos' }));
-    expect(screen.getByText('vista de historial')).toBeTruthy();
-    fireEvent.click(screen.getByRole('link', { name: 'Reportes de turnos' }));
-    expect(screen.getByText('vista de reportes')).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Historial' }));
+    expect(screen.getByText('vista de turnos')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Reportes de turnos' })).toBeNull();
     fireEvent.click(toggle);
-    expect(screen.queryByRole('link', { name: 'Historial de turnos' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Historial' })).toBeNull();
   });
 
-  it('expande Turnos al abrir un reporte por enlace directo', () => {
+  it('expande Turnos al abrir el historial por enlace directo', () => {
     perms.allowed.add('shift:read');
-    renderLayout('/panel/turnos/reportes');
+    renderLayout('/panel/turnos');
     expect(screen.getByRole('button', { name: 'Turnos' }).getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('link', { name: 'Reportes de turnos' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('link', { name: 'Historial' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('no expone Recaudo en la navegación principal', () => {
@@ -218,13 +217,14 @@ describe('DashboardLayout', () => {
     renderLayout();
 
     expect(screen.getByText('contenido del panel')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Bienvenido, Propietario' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Bienvenido, Ana Pérez' })).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Panel del propietario' })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Reservas/ })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Calendario/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Ana Pérez/ })).toBeTruthy();
     expect(screen.getByText('AP')).toBeTruthy();
     expect(screen.queryByRole('link', { name: /Contraseñas/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /^Planes$/ })).toBeNull();
   });
 
   it('abre el menú de usuario y lo cierra al hacer clic fuera', () => {
@@ -244,14 +244,17 @@ describe('DashboardLayout', () => {
     renderLayout();
 
     expect(screen.getByRole('link', { name: /Contraseñas/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /^Planes$/ }).getAttribute('href')).toBe(
+      '/panel/admin/planes',
+    );
   });
 
-  it('etiqueta al equipo cuando no es propietario', () => {
+  it('saluda al equipo con el nombre del usuario', () => {
     owner.owner = false;
     owner.staff = true;
     renderLayout();
 
-    expect(screen.getByRole('heading', { name: 'Bienvenido, Equipo' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Bienvenido, Ana Pérez' })).toBeTruthy();
   });
 
   it('cierra la sesión y navega al login', async () => {

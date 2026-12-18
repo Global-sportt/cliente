@@ -35,6 +35,24 @@ describe('Alert', () => {
     expect(screen.getByText('trace-123')).toBeTruthy();
   });
 
+  it('muestra el mensaje del 403 y conserva el código', () => {
+    render(
+      <Alert
+        error={
+          new ApiError(403, {
+            status: 403,
+            code: 'FORBIDDEN',
+            message: 'No tienes permisos para realizar esta acción.',
+            trace_id: 'trace-403',
+          })
+        }
+      />,
+    );
+
+    expect(screen.getByText('No tienes permisos para realizar esta acción.')).toBeTruthy();
+    expect(screen.getByText('trace-403')).toBeTruthy();
+  });
+
   it('acepta Error, string y valores inesperados sin arrastrar el mensaje anterior', () => {
     const { rerender } = render(<Alert error={new Error('Fallo de red')} />);
     expect(screen.getByText('Fallo de red')).toBeTruthy();
