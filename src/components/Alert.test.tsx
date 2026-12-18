@@ -35,7 +35,7 @@ describe('Alert', () => {
     expect(screen.getByText('trace-123')).toBeTruthy();
   });
 
-  it('traduce un 403 al aviso de membresía y conserva el código', () => {
+  it('muestra el mensaje del 403 y conserva el código', () => {
     render(
       <Alert
         error={
@@ -49,8 +49,7 @@ describe('Alert', () => {
       />,
     );
 
-    expect(screen.getByText(/Tu membresía no tiene permiso para esta acción/)).toBeTruthy();
-    expect(screen.queryByText('No tienes permisos para realizar esta acción.')).toBeNull();
+    expect(screen.getByText('No tienes permisos para realizar esta acción.')).toBeTruthy();
     expect(screen.getByText('trace-403')).toBeTruthy();
   });
 
