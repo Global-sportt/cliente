@@ -7,7 +7,6 @@ import {
   type Booking,
 } from '../api/bookings';
 import { shouldRetry } from '../api/client';
-import { apiMessage } from '../api/establishments';
 import { Alert } from '../components/Alert';
 import { STATUS_LABEL } from '../dashboard/bookingView';
 import { isActiveBookingStatus } from '../dashboard/chatView';
@@ -94,7 +93,6 @@ export function ClientBookingsPage() {
         {bookingsQuery.isError ? (
           <div className="dash-empty">
             <Alert error={bookingsQuery.error} />
-            <p>{apiMessage(bookingsQuery.error)}</p>
           </div>
         ) : null}
 

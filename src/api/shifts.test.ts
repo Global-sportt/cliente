@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   closeShift,
+  createShiftWithdrawal,
+  fetchShiftWithdrawals,
   fetchShifts,
   openShift,
   reassignShiftResponsible,
@@ -72,25 +74,56 @@ describe('turnos', () => {
     expect(bodyOf(transport.requests[0].data)).toMatchObject({ responsibleUserId: 'u1' });
   });
 
-  it('cierra un turno sin ajustes por defecto', async () => {
+  it('cierra un turno con el efectivo contado', async () => {
     transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
 
-    await closeShift('e1', 's 1');
+    await closeShift('e1', 's 1', { countedCashMinor: 0 });
 
     expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s%201/close');
     expect(transport.requests[0].method).toBe('post');
-    expect(bodyOf(transport.requests[0].data)).toEqual({});
+    expect(bodyOf(transport.requests[0].data)).toEqual({ countedCashMinor: 0 });
   });
 
   it('envía los ajustes del cierre', async () => {
     transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
 
     await closeShift('e1', 's1', {
+      countedCashMinor: 4_500_000,
       adjustments: [{ paymentMethod: 'cash', amountMinor: 5000, reason: 'Propina' }],
     });
 
     expect(bodyOf(transport.requests[0].data)).toMatchObject({
+      countedCashMinor: 4_500_000,
       adjustments: [{ paymentMethod: 'cash', amountMinor: 5000, reason: 'Propina' }],
+    });
+  });
+
+  it('lista y registra retiros de caja del turno', async () => {
+    transport.setHandler(() => ({ status: 200, data: [] }));
+
+    await fetchShiftWithdrawals('e1', 's1');
+    expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s1/withdrawals');
+    expect(transport.requests[0].method).toBe('get');
+
+    transport.setHandler(() => ({
+      status: 201,
+      data: {
+        id: 'w1',
+        amountMinor: '1000000',
+        withdrawnAt: '2026-12-13T16:00:00.000Z',
+        recordedByUserId: 'u1',
+        withdrawnByUserId: null,
+        withdrawnByName: 'Caja',
+      },
+    }));
+    await createShiftWithdrawal('e1', 's1', {
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja',
+    });
+    expect(transport.requests[1].method).toBe('post');
+    expect(bodyOf(transport.requests[1].data)).toMatchObject({
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja',
     });
   });
 
@@ -125,7 +158,7 @@ describe('turnos', () => {
   it('no reenvía el cierre del turno bajo otra sesión tras un 401 tardío', async () => {
     const { error, urls } = await runLateSessionSwitch(
       transport,
-      () => closeShift('e1', 's1', {}),
+      () => closeShift('e1', 's1', { countedCashMinor: 0 }),
       { url: '/establishments/e1/shifts/s1/close', method: 'post' },
     );
 

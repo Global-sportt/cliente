@@ -5,6 +5,7 @@ import { shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import {
   closeShift,
+  createShiftWithdrawal,
   fetchShifts,
   openShift,
   reassignShiftResponsible,
@@ -39,12 +40,15 @@ import {
   closeHistory,
   closeTotals,
   latestClose,
+  liveCashDisplay,
   responsibleName,
   shiftPhase,
   shiftSchedule,
+  pesosToMinor,
   shiftTimeError,
   shiftsForDate,
   sortShifts,
+  withdrawalTaker,
 } from '../../operacion/shifts';
 
 /**
@@ -79,11 +83,17 @@ export function ShiftsPage() {
   const [openStart, setOpenStart] = useState('08:00');
   const [openEnd, setOpenEnd] = useState('12:00');
   const [openResponsible, setOpenResponsible] = useState('');
+  const [openCash, setOpenCash] = useState('');
   const [openError, setOpenError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     kind: 'close' | 'reopen';
     shiftId: string;
   } | null>(null);
+  const [countedCash, setCountedCash] = useState('');
+  const [closeCashError, setCloseCashError] = useState<string | null>(null);
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [withdrawName, setWithdrawName] = useState('');
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
 
   const [searchParams] = useSearchParams();
@@ -94,8 +104,14 @@ export function ShiftsPage() {
 
   useEffect(() => {
     setOpenResponsible('');
+    setOpenCash('');
     setOpenError(null);
     setSelectedShiftId('');
+    setCountedCash('');
+    setCloseCashError(null);
+    setWithdrawAmount('');
+    setWithdrawName('');
+    setWithdrawError(null);
   }, [establishmentId, today]);
 
   const shiftsQuery = useQuery({
@@ -166,9 +182,28 @@ export function ShiftsPage() {
   });
 
   const closeMutation = useMutation({
-    mutationFn: (shiftId: string) => closeShift(establishmentId!, shiftId),
+    mutationFn: (input: { shiftId: string; countedCashMinor: number }) =>
+      closeShift(establishmentId!, input.shiftId, {
+        countedCashMinor: input.countedCashMinor,
+      }),
     onSuccess: async () => {
       setConfirmAction(null);
+      setCountedCash('');
+      setCloseCashError(null);
+      await invalidate();
+    },
+  });
+
+  const withdrawMutation = useMutation({
+    mutationFn: (input: { shiftId: string; amountMinor: number; withdrawnByName: string }) =>
+      createShiftWithdrawal(establishmentId!, input.shiftId, {
+        amountMinor: input.amountMinor,
+        withdrawnByName: input.withdrawnByName,
+      }),
+    onSuccess: async () => {
+      setWithdrawAmount('');
+      setWithdrawName('');
+      setWithdrawError(null);
       await invalidate();
     },
   });
@@ -211,12 +246,18 @@ export function ShiftsPage() {
       setOpenError('Elige un responsable activo de la sede.');
       return;
     }
+    const openingCashMinor = pesosToMinor(openCash);
+    if (openingCashMinor == null) {
+      setOpenError('La caja inicial debe ser un entero en pesos, sin centavos.');
+      return;
+    }
     setOpenError(null);
     openMutation.mutate({
       date: today,
       startTime: openStart,
       endTime: openEnd,
       responsibleUserId: openResponsible,
+      openingCashMinor,
     });
   }
 
@@ -314,6 +355,7 @@ export function ShiftsPage() {
                       <th scope="col">Horario</th>
                       <th scope="col">Estado</th>
                       <th scope="col">Responsable</th>
+                      <th scope="col">Caja inicial</th>
                       <th scope="col">Último cierre</th>
                       <th scope="col">Acciones</th>
                     </tr>
@@ -379,6 +421,7 @@ export function ShiftsPage() {
                               responsibleName(shift.responsibleUserId, memberships)
                             )}
                           </td>
+                          <td>{formatMinor(shift.openingCashMinor ?? '0')}</td>
                           <td>
                             {close && totals
                               ? `${formatMinor(totals.totalMinor.toString())} · ${
@@ -394,6 +437,8 @@ export function ShiftsPage() {
                                   className="button button-primary"
                                   onClick={() => {
                                     closeMutation.reset();
+                                    setCountedCash('');
+                                    setCloseCashError(null);
                                     setConfirmAction({ kind: 'close', shiftId: shift.id });
                                   }}
                                   disabled={closeMutation.isPending}
@@ -464,6 +509,15 @@ export function ShiftsPage() {
                       type="time"
                       value={openEnd}
                       onChange={(event) => setOpenEnd(event.target.value)}
+                    />
+                  </label>
+                  <label className="filter-field">
+                    <span>Caja inicial (pesos)</span>
+                    <input
+                      inputMode="numeric"
+                      value={openCash}
+                      onChange={(event) => setOpenCash(event.target.value)}
+                      placeholder="0"
                     />
                   </label>
                   <label className="filter-field">
@@ -540,11 +594,99 @@ export function ShiftsPage() {
               </div>
             )}
 
-            {selectedShift && !selectedClose && (
+            {selectedShift && (
               <p className="dash-empty">
-                Este turno sigue abierto: los ingresos por medio de pago aparecen
-                cuando se cierre.
+                Caja inicial: {formatMinor(selectedShift.openingCashMinor ?? '0')}
               </p>
+            )}
+            {selectedShift && !selectedClose && (
+              <>
+                <p className="dash-empty">
+                  Este turno sigue abierto: los ingresos por medio de pago aparecen
+                  cuando se cierre.
+                </p>
+                <div className="dash-report-stats">
+                  <article>
+                    <strong>{formatMinor(liveCashDisplay(selectedShift).expectedCashMinor)}</strong>
+                    <span>Efectivo esperado</span>
+                  </article>
+                  <article>
+                    <strong>{formatMinor(liveCashDisplay(selectedShift).profitMinor)}</strong>
+                    <span>Ganancia</span>
+                  </article>
+                  <article>
+                    <strong>{formatMinor(liveCashDisplay(selectedShift).withdrawalsTotalMinor)}</strong>
+                    <span>Retiros</span>
+                  </article>
+                </div>
+                {(selectedShift.withdrawals ?? []).length > 0 && (
+                  <ul className="dash-close-list">
+                    {(selectedShift.withdrawals ?? []).map((withdrawal) => (
+                      <li key={withdrawal.id}>
+                        <span>{formatMinor(withdrawal.amountMinor)}</span>
+                        <span>{withdrawalTaker(withdrawal)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {canClose && selectedShift.status === 'open' && (
+                  <form
+                    className="movements-filters"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const amountMinor = pesosToMinor(withdrawAmount);
+                      if (amountMinor == null || amountMinor < 1) {
+                        setWithdrawError('El retiro debe ser un entero en pesos mayor que 0.');
+                        return;
+                      }
+                      const name = withdrawName.trim();
+                      if (name.length < 2) {
+                        setWithdrawError('Indica quién retiró el dinero.');
+                        return;
+                      }
+                      setWithdrawError(null);
+                      withdrawMutation.mutate({
+                        shiftId: selectedShift.id,
+                        amountMinor,
+                        withdrawnByName: name,
+                      });
+                    }}
+                  >
+                    <label className="filter-field">
+                      <span>Retiro (pesos)</span>
+                      <input
+                        inputMode="numeric"
+                        value={withdrawAmount}
+                        onChange={(event) => setWithdrawAmount(event.target.value)}
+                      />
+                    </label>
+                    <label className="filter-field">
+                      <span>Quién retira</span>
+                      <input
+                        value={withdrawName}
+                        onChange={(event) => setWithdrawName(event.target.value)}
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      className="button button-ghost"
+                      disabled={withdrawMutation.isPending}
+                    >
+                      {withdrawMutation.isPending ? 'Registrando…' : 'Registrar retiro'}
+                    </button>
+                    {withdrawError && (
+                      <p className="dash-form-error" role="alert">
+                        {withdrawError}
+                      </p>
+                    )}
+                    {withdrawMutation.isError && (
+                      <p className="dash-form-error" role="alert">
+                        {apiMessage(withdrawMutation.error)}
+                      </p>
+                    )}
+                  </form>
+                )}
+              </>
             )}
             {selectedClose && <ShiftCloseSummary close={selectedClose} timeZone={timeZone} />}
           </section>
@@ -783,16 +925,52 @@ export function ShiftsPage() {
         tone={confirmAction?.kind === 'reopen' ? 'primary' : 'danger'}
         busy={confirmMutation.isPending}
         error={
-          confirmMutation.isError ? apiMessage(confirmMutation.error) : null
+          closeCashError ??
+          (confirmMutation.isError ? apiMessage(confirmMutation.error) : null)
         }
         onConfirm={() => {
           if (!confirmAction) return;
-          confirmMutation.mutate(confirmAction.shiftId);
+          if (confirmAction.kind === 'close') {
+            const countedCashMinor = pesosToMinor(countedCash);
+            if (countedCashMinor == null) {
+              setCloseCashError('El efectivo contado debe ser un entero en pesos, sin centavos.');
+              return;
+            }
+            setCloseCashError(null);
+            closeMutation.mutate({
+              shiftId: confirmAction.shiftId,
+              countedCashMinor,
+            });
+            return;
+          }
+          reopenMutation.mutate(confirmAction.shiftId);
         }}
         onClose={() => {
-          if (!confirmMutation.isPending) setConfirmAction(null);
+          if (!confirmMutation.isPending) {
+            setConfirmAction(null);
+            setCloseCashError(null);
+          }
         }}
-      />
+      >
+        {confirmAction?.kind === 'close' && confirmShift && (
+          <>
+            <p className="dash-empty">
+              Efectivo esperado:{' '}
+              {formatMinor(liveCashDisplay(confirmShift).expectedCashMinor)}
+              {' · '}
+              Ganancia: {formatMinor(liveCashDisplay(confirmShift).profitMinor)}
+            </p>
+            <label className="filter-field">
+              <span>Efectivo contado (pesos)</span>
+              <input
+                inputMode="numeric"
+                value={countedCash}
+                onChange={(event) => setCountedCash(event.target.value)}
+              />
+            </label>
+          </>
+        )}
+      </ConfirmDialog>
     </section>
   );
 }

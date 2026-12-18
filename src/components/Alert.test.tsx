@@ -35,6 +35,25 @@ describe('Alert', () => {
     expect(screen.getByText('trace-123')).toBeTruthy();
   });
 
+  it('traduce un 403 al aviso de membresía y conserva el código', () => {
+    render(
+      <Alert
+        error={
+          new ApiError(403, {
+            status: 403,
+            code: 'FORBIDDEN',
+            message: 'No tienes permisos para realizar esta acción.',
+            trace_id: 'trace-403',
+          })
+        }
+      />,
+    );
+
+    expect(screen.getByText(/Tu membresía no tiene permiso para esta acción/)).toBeTruthy();
+    expect(screen.queryByText('No tienes permisos para realizar esta acción.')).toBeNull();
+    expect(screen.getByText('trace-403')).toBeTruthy();
+  });
+
   it('acepta Error, string y valores inesperados sin arrastrar el mensaje anterior', () => {
     const { rerender } = render(<Alert error={new Error('Fallo de red')} />);
     expect(screen.getByText('Fallo de red')).toBeTruthy();

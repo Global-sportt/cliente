@@ -23,6 +23,15 @@ export interface ShiftAdjustment {
   reason: string;
 }
 
+export interface ShiftWithdrawal {
+  id: string;
+  amountMinor: string;
+  withdrawnAt: string;
+  recordedByUserId: string;
+  withdrawnByUserId: string | null;
+  withdrawnByName: string | null;
+}
+
 export interface ShiftClose {
   id: string;
   closedAt: string;
@@ -36,6 +45,15 @@ export interface ShiftClose {
   totalMinor: string;
   adjustmentsTotalMinor: string;
   currency: string;
+  openingCashMinor?: string;
+  cashSalesMinor?: string;
+  withdrawalsTotalMinor?: string;
+  refundsTotalMinor?: string;
+  shiftTotalMinor?: string;
+  profitMinor?: string;
+  expectedCashMinor?: string;
+  countedCashMinor?: string;
+  cashDifferenceMinor?: string;
   paymentTotals: ShiftClosePaymentTotal[];
   adjustments: ShiftAdjustment[];
 }
@@ -52,6 +70,16 @@ export interface Shift {
   openedByUserId: string;
   closedAt: string | null;
   closedByUserId: string | null;
+  /** Efectivo con el que abrió la caja, en unidades menores. Ausente en respuestas viejas. */
+  openingCashMinor?: string;
+  withdrawals?: ShiftWithdrawal[];
+  withdrawalsTotalMinor?: string;
+  cashSalesMinor?: string;
+  refundsTotalMinor?: string;
+  salesTotalMinor?: string;
+  shiftTotalMinor?: string;
+  profitMinor?: string;
+  expectedCashMinor?: string;
   closes: ShiftClose[];
 }
 
@@ -60,6 +88,7 @@ export interface CreateShiftInput {
   startTime: string;
   endTime: string;
   responsibleUserId: string;
+  openingCashMinor?: number;
 }
 
 export interface ShiftAdjustmentInput {
@@ -69,7 +98,14 @@ export interface ShiftAdjustmentInput {
 }
 
 export interface CloseShiftInput {
+  countedCashMinor: number;
   adjustments?: ShiftAdjustmentInput[];
+}
+
+export interface CreateShiftWithdrawalInput {
+  amountMinor: number;
+  withdrawnByUserId?: string;
+  withdrawnByName?: string;
 }
 
 export const shiftKeys = {
@@ -103,10 +139,30 @@ export function openShift(
 export function closeShift(
   establishmentId: string,
   shiftId: string,
-  input: CloseShiftInput = {},
+  input: CloseShiftInput,
 ): Promise<Shift> {
   return requestForCurrentSession<Shift>(
     `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/close`,
+    { method: 'POST', data: input },
+  );
+}
+
+export function fetchShiftWithdrawals(
+  establishmentId: string,
+  shiftId: string,
+): Promise<ShiftWithdrawal[]> {
+  return requestForCurrentSession<ShiftWithdrawal[]>(
+    `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/withdrawals`,
+  );
+}
+
+export function createShiftWithdrawal(
+  establishmentId: string,
+  shiftId: string,
+  input: CreateShiftWithdrawalInput,
+): Promise<ShiftWithdrawal> {
+  return requestForCurrentSession<ShiftWithdrawal>(
+    `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/withdrawals`,
     { method: 'POST', data: input },
   );
 }

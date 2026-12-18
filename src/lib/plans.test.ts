@@ -32,6 +32,7 @@ const paidPlan = (overrides: Partial<PlanOffer> = {}): PlanOffer => ({
   tier: 1,
   prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
   limits: { spaces: 3, monthlyBookings: 500 },
+  benefits: [],
   ...overrides,
 });
 
@@ -41,6 +42,7 @@ const freePlan = (): PlanOffer => ({
   tier: 0,
   prices: null,
   limits: { spaces: 1, monthlyBookings: 50 },
+  benefits: [],
 });
 
 const subscription = (overrides: Partial<VenueSubscription> = {}): VenueSubscription => ({

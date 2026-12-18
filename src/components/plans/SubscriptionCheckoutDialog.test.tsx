@@ -31,6 +31,7 @@ const plan: PlanOffer = {
   tier: 1,
   prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
   limits: { spaces: 3, monthlyBookings: 500 },
+  benefits: [],
 };
 
 const session: SubscriptionCheckout = {

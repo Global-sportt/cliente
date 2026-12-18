@@ -27,11 +27,16 @@ export interface PanelSection {
   platformPermission?: string;
 }
 
-// Los tres destinos comparten el permiso de lectura de turnos de la sede.
+// Historial y caja del turno viven en la misma pantalla. Las rutas viejas
+// redirigen aquí para no romper un enlace guardado.
 export const SHIFT_VIEWS = {
-  history: { path: '/panel/turnos/historial', label: 'Historial de turnos' },
-  reports: { path: '/panel/turnos/reportes', label: 'Reportes de turnos' },
+  history: { path: '/panel/turnos', label: 'Historial' },
 } as const;
+
+export const LEGACY_SHIFT_PATHS = ['/panel/turnos/historial', '/panel/turnos/reportes'] as const;
+
+// La sección Créditos salió del menú: los créditos de clientes viven en Cartera.
+export const LEGACY_CREDITS_PATH = '/panel/creditos';
 
 const PANEL_SECTION_DEFS = [
   {
@@ -104,12 +109,6 @@ const PANEL_SECTION_DEFS = [
     label: 'Códigos Promocionales',
     icon: 'ticket',
     permission: 'price:manage',
-  },
-  {
-    path: '/panel/creditos',
-    label: 'Créditos',
-    icon: 'credits',
-    permission: 'payment:read',
   },
   {
     path: '/panel/eventos',

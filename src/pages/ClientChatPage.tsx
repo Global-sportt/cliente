@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { apiMessage } from '../api/establishments';
 import { usePermissions } from '../auth/usePermissions';
 import { Alert } from '../components/Alert';
 import { ChatComposer } from '../components/chat/ChatComposer';
@@ -84,7 +83,6 @@ export function ClientChatPage() {
         {threadQuery.isError ? (
           <div className="dash-empty">
             <Alert error={threadQuery.error} />
-            <p>{apiMessage(threadQuery.error)}</p>
             <button
               className="button button-ghost button-compact"
               type="button"

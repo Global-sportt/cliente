@@ -2,17 +2,21 @@ import { describe, expect, it } from 'vitest';
 import type { Shift, ShiftClose } from '../api/shifts';
 import type { EstablishmentMembership } from '../api/venue';
 import {
+  closeCashDisplay,
   closeHistory,
   closeTotals,
   filterShiftsByInterval,
   latestClose,
+  liveCashDisplay,
   parseShiftTime,
+  pesosToMinor,
   responsibleName,
   shiftPaymentRows,
   shiftPhase,
   shiftTimeError,
   shiftsForDate,
   sortShifts,
+  withdrawalTaker,
 } from './shifts';
 
 const TZ = 'America/Bogota';
@@ -166,6 +170,37 @@ describe('foto de cierre', () => {
     });
   });
 
+  it('lee ganancia, efectivo esperado y diferencia sin recalcular', () => {
+    expect(
+      closeCashDisplay(
+        close({
+          openingCashMinor: '0',
+          cashSalesMinor: '5000000',
+          withdrawalsTotalMinor: '1000000',
+          shiftTotalMinor: '7500000',
+          profitMinor: '7500000',
+          expectedCashMinor: '3500000',
+          countedCashMinor: '3000000',
+          cashDifferenceMinor: '-500000',
+        }),
+      ),
+    ).toEqual({
+      openingCashMinor: '0',
+      cashSalesMinor: '5000000',
+      withdrawalsTotalMinor: '1000000',
+      shiftTotalMinor: '7500000',
+      profitMinor: '7500000',
+      expectedCashMinor: '3500000',
+      countedCashMinor: '3000000',
+      cashDifferenceMinor: '-500000',
+    });
+    expect(liveCashDisplay(shift({ expectedCashMinor: '200000', profitMinor: '0' }))).toMatchObject({
+      expectedCashMinor: '200000',
+      countedCashMinor: null,
+    });
+    expect(withdrawalTaker({ withdrawnByName: 'Caja', withdrawnByUserId: null })).toBe('Caja');
+  });
+
   it('aplana el histórico de todas las fotos, la más reciente primero', () => {
     const shifts = [
       shift({
@@ -229,5 +264,19 @@ describe('horas del alta', () => {
     expect(shiftTimeError('08:00', '08:00')).toContain('posterior');
     expect(shiftTimeError('', '08:00')).toContain('inicio');
     expect(shiftTimeError('08:00', '')).toContain('fin');
+  });
+});
+
+describe('caja inicial', () => {
+  it('convierte pesos enteros a unidades menores', () => {
+    expect(pesosToMinor('')).toBe(0);
+    expect(pesosToMinor('50.000')).toBe(5_000_000);
+    expect(pesosToMinor('0')).toBe(0);
+  });
+
+  it('rechaza centavos, signos y texto', () => {
+    expect(pesosToMinor('10,5')).toBeNull();
+    expect(pesosToMinor('-1')).toBeNull();
+    expect(pesosToMinor('diez')).toBeNull();
   });
 });

@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   closeShift: vi.fn(),
   reopenShift: vi.fn(),
   reassign: vi.fn(),
+  createWithdrawal: vi.fn(),
   fetchAgenda: vi.fn(),
 }));
 
@@ -32,6 +33,7 @@ vi.mock('../../api/shifts', async (importOriginal) => {
     closeShift: api.closeShift,
     reopenShift: api.reopenShift,
     reassignShiftResponsible: api.reassign,
+    createShiftWithdrawal: api.createWithdrawal,
   };
 });
 
@@ -125,6 +127,14 @@ beforeEach(() => {
   });
   api.reopenShift.mockResolvedValue({ ...openShift(), id: 'shift-2' });
   api.reassign.mockResolvedValue(openShift());
+  api.createWithdrawal.mockResolvedValue({
+    id: 'w-1',
+    amountMinor: '1000000',
+    withdrawnAt: '2026-12-05T16:00:00.000Z',
+    recordedByUserId: 'user-ana',
+    withdrawnByUserId: null,
+    withdrawnByName: 'Caja',
+  });
 });
 
 function membership(userId: string, name: string): EstablishmentMembership {
@@ -152,6 +162,15 @@ function closeSnapshot(overrides: Partial<ShiftClose> = {}): ShiftClose {
     totalMinor: '7500000',
     adjustmentsTotalMinor: '-500000',
     currency: 'COP',
+    openingCashMinor: '0',
+    cashSalesMinor: '5000000',
+    withdrawalsTotalMinor: '0',
+    refundsTotalMinor: '0',
+    shiftTotalMinor: '7500000',
+    profitMinor: '7500000',
+    expectedCashMinor: '4500000',
+    countedCashMinor: '4500000',
+    cashDifferenceMinor: '0',
     paymentTotals: [
       { paymentMethod: 'cash', bookingsCount: 2, totalMinor: '5000000' },
       { paymentMethod: 'transfer', bookingsCount: 1, totalMinor: '2500000' },
@@ -176,6 +195,7 @@ function openShift(overrides: Partial<Shift> = {}): Shift {
     openedByUserId: 'user-dora',
     closedAt: null,
     closedByUserId: null,
+    openingCashMinor: '0',
     closes: [],
     ...overrides,
   };
@@ -267,14 +287,13 @@ function shiftRow(text: string): HTMLElement {
 }
 
 describe('Consultas de turnos', () => {
-  function renderOverview(path = '/panel/turnos/historial') {
+  function renderOverview(path = '/panel/turnos') {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[path]}>
           <Routes>
-            <Route path="/panel/turnos/historial" element={<ShiftOverviewPage view="history" />} />
-            <Route path="/panel/turnos/reportes" element={<ShiftOverviewPage view="reports" />} />
+            <Route path="/panel/turnos" element={<ShiftOverviewPage />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
@@ -286,27 +305,30 @@ describe('Consultas de turnos', () => {
     const closed = await screen.findByText('Cerrado');
     expect(api.fetchShifts).toHaveBeenCalledWith('est-1', '2026-11-06', '2026-12-05');
     expect(api.fetchAgenda).not.toHaveBeenCalled();
-    fireEvent.click(within(closed.closest('tr')!).getByRole('link', { name: /Ver reporte/ }));
-    expect(await screen.findByRole('heading', { name: 'Reportes de turnos' })).toBeTruthy();
-    expect(await screen.findByRole('combobox', { name: 'Turno' })).toHaveProperty('value', 'shift-2');
+    fireEvent.click(within(closed.closest('tr')!).getByRole('button', { name: /Ver caja/ }));
+    expect(await screen.findByRole('heading', { name: 'Historial de turnos' })).toBeTruthy();
     expect(screen.getByText('Inasistencias').previousSibling?.textContent).toBe('1');
     expect(screen.getByText('Subtotal de reservas')).toBeTruthy();
-    expect(screen.getByText('$ 75.000')).toBeTruthy();
+    expect(screen.getAllByText('$ 75.000').length).toBeGreaterThan(0);
     expect(screen.getByText('$ 70.000')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Turno'), { target: { value: 'shift-1' } });
+    expect(screen.getByText('Ganancia')).toBeTruthy();
+    expect(screen.getByText('Efectivo esperado')).toBeTruthy();
+    expect(screen.getByText('Diferencia')).toBeTruthy();
+    const openRow = screen.getByText('Abierto').closest('tr');
+    fireEvent.click(within(openRow!).getByRole('button', { name: /Ver caja/ }));
     expect(screen.getByText(/cuando se cierre el turno/)).toBeTruthy();
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
   });
 
   it('no presenta un cierre reabierto como el resumen vigente', async () => {
     api.fetchShifts.mockResolvedValue([openShift({ closes: [closeSnapshot({ reopenedAt: '2026-12-05T23:10:00Z' })] })]);
-    renderOverview('/panel/turnos/reportes');
+    renderOverview('/panel/turnos');
     expect(await screen.findByText(/cuando se cierre el turno/)).toBeTruthy();
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
   });
 
   it('no sustituye un enlace de otra sede por un cierre de la sede actual', async () => {
-    renderOverview('/panel/turnos/reportes?sede=est-2&turno=shift-2');
+    renderOverview('/panel/turnos?sede=est-2&turno=shift-2');
     expect(await screen.findByText(/turno solicitado no está disponible/)).toBeTruthy();
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
   });
@@ -326,7 +348,7 @@ describe('Consultas de turnos', () => {
       <QueryClientProvider client={client}>
         <MemoryRouter>
           <ShiftsPage />
-          <ShiftOverviewPage view="history" />
+          <ShiftOverviewPage />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -367,7 +389,7 @@ describe('Consultas de turnos', () => {
   });
 
   it('revalida el reporte al recuperar el foco y oculta un cierre ya reabierto', async () => {
-    renderOverview('/panel/turnos/reportes?sede=est-1&turno=shift-2');
+    renderOverview('/panel/turnos?sede=est-1&turno=shift-2');
     expect(await screen.findByText(/Total del cierre/)).toBeTruthy();
 
     let release: (shifts: Shift[]) => void = () => undefined;
@@ -382,7 +404,7 @@ describe('Consultas de turnos', () => {
     focusManager.setFocused(true);
 
     expect(await screen.findByText('Revalidando el cierre del turno…')).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Turno' })).toBeTruthy();
+    expect(screen.getByRole('table', { name: /Turnos del más reciente al más antiguo/ })).toBeTruthy();
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
 
     release([
@@ -401,7 +423,7 @@ describe('Consultas de turnos', () => {
   });
 
   it('oculta el cierre en caché mientras la revalidación está sin conexión', async () => {
-    renderOverview('/panel/turnos/reportes?sede=est-1&turno=shift-2');
+    renderOverview('/panel/turnos?sede=est-1&turno=shift-2');
     expect(await screen.findByText(/Total del cierre/)).toBeTruthy();
 
     onlineManager.setOnline(false);
@@ -409,13 +431,13 @@ describe('Consultas de turnos', () => {
     focusManager.setFocused(true);
 
     expect(await screen.findByText(/Sin conexión/)).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Turno' })).toBeTruthy();
+    expect(screen.getByRole('table', { name: /Turnos del más reciente al más antiguo/ })).toBeTruthy();
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
   });
 
   it('no consulta la caja sin permiso de lectura de turnos', () => {
     perms.read = false;
-    renderOverview('/panel/turnos/reportes');
+    renderOverview('/panel/turnos');
     expect(screen.getByRole('alert').textContent).toContain('No tienes permiso');
     expect(api.fetchShifts).not.toHaveBeenCalled();
   });
@@ -450,10 +472,15 @@ describe('ShiftsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
     const dialog = screen.getByRole('alertdialog');
+    fireEvent.change(within(dialog).getByLabelText('Efectivo contado (pesos)'), {
+      target: { value: '45.000' },
+    });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
 
     await waitFor(() =>
-      expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1'),
+      expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
+        countedCashMinor: 4_500_000,
+      }),
     );
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
@@ -490,6 +517,36 @@ describe('ShiftsPage', () => {
         startTime: '20:00',
         endTime: '23:00',
         responsibleUserId: 'user-leo',
+        openingCashMinor: 0,
+      }),
+    );
+  });
+
+  it('abre el turno con la caja inicial en pesos', async () => {
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Inicio (hora de la sede)'), {
+      target: { value: '20:00' },
+    });
+    fireEvent.change(screen.getByLabelText('Fin (hora de la sede)'), {
+      target: { value: '23:00' },
+    });
+    fireEvent.change(screen.getByLabelText('Responsable'), {
+      target: { value: 'user-leo' },
+    });
+    fireEvent.change(screen.getByLabelText('Caja inicial (pesos)'), {
+      target: { value: '50.000' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir turno' }));
+
+    await waitFor(() =>
+      expect(api.openShift).toHaveBeenCalledWith('est-1', {
+        date: '2026-12-05',
+        startTime: '20:00',
+        endTime: '23:00',
+        responsibleUserId: 'user-leo',
+        openingCashMinor: 5_000_000,
       }),
     );
   });
@@ -561,10 +618,35 @@ describe('ShiftsPage', () => {
     expect(within(caja).getByText('Subtotal de reservas')).toBeTruthy();
     expect(within(caja).getByText('$ 50.000')).toBeTruthy();
     expect(within(caja).getByText('$ 25.000')).toBeTruthy();
-    expect(within(caja).getByText('$ 75.000')).toBeTruthy();
+    expect(within(caja).getAllByText('$ 75.000').length).toBeGreaterThan(0);
     expect(within(caja).getByText(/Total del cierre:/)).toBeTruthy();
     expect(within(caja).getAllByText('$ 70.000').length).toBeGreaterThan(0);
     expect(within(caja).getByText(/canceladas: 2/)).toBeTruthy();
+    expect(within(caja).getByText('Ganancia')).toBeTruthy();
+    expect(within(caja).getByText('Efectivo esperado')).toBeTruthy();
+    expect(within(caja).getAllByText('$ 45.000').length).toBeGreaterThan(0);
+    expect(within(caja).getByText('Diferencia')).toBeTruthy();
+  });
+
+  it('registra un retiro de caja en el turno abierto', async () => {
+    api.fetchShifts.mockResolvedValue([openShift()]);
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Retiro (pesos)'), {
+      target: { value: '10.000' },
+    });
+    fireEvent.change(screen.getByLabelText('Quién retira'), {
+      target: { value: 'Caja' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar retiro' }));
+
+    await waitFor(() =>
+      expect(api.createWithdrawal).toHaveBeenCalledWith('est-1', 'shift-1', {
+        amountMinor: 1_000_000,
+        withdrawnByName: 'Caja',
+      }),
+    );
   });
 
   it('lista el histórico de cierres con su estado', async () => {

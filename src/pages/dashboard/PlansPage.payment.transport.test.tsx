@@ -18,8 +18,15 @@ import { installTransport, type TransportReply } from '../../api/testTransport';
 
 const owner = vi.hoisted(() => ({ useOwnerPlan: vi.fn() }));
 const davipay = vi.hoisted(() => ({ openDavipayCheckout: vi.fn() }));
+const perms = vi.hoisted(() => ({ update: true }));
 
 vi.mock('../../dashboard/useOwnerPlan', () => owner);
+vi.mock('../../auth/usePermissions', () => ({
+  usePermissions: () => ({
+    requirePermission: (code: string) =>
+      code === 'establishment:update' ? perms.update : true,
+  }),
+}));
 vi.mock('../../lib/davipayCheckout', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/davipayCheckout')>();
   return { ...actual, openDavipayCheckout: davipay.openDavipayCheckout };
@@ -67,6 +74,7 @@ const catalogPayload = {
       tier: 0,
       prices: null,
       limits: { spaces: 1, monthlyBookings: 50 },
+      benefits: [],
     },
     {
       id: 'basic',
@@ -74,6 +82,7 @@ const catalogPayload = {
       tier: 1,
       prices: { monthly: '49900', quarterly: '134730', yearly: '479040' },
       limits: { spaces: 3, monthlyBookings: 500 },
+      benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
     },
   ],
 };
@@ -116,6 +125,7 @@ function renderPage() {
 
 describe('PlansPage · cobro del período pendiente por HTTP real', () => {
   beforeEach(() => {
+    perms.update = true;
     owner.useOwnerPlan.mockReset();
     owner.useOwnerPlan.mockReturnValue({
       establishmentId: 'est-1',
@@ -135,6 +145,13 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
       const method = (request.method ?? 'get').toLowerCase();
       if (url === '/subscriptions/plans') {
         return { status: 200, data: catalogPayload };
+      }
+      if (url.startsWith('/subscriptions/plans/')) {
+        const planId = url.slice('/subscriptions/plans/'.length);
+        const plan = catalogPayload.plans.find((item) => item.id === planId);
+        return plan
+          ? { status: 200, data: plan }
+          : { status: 404, data: { code: 'PLAN_NOT_FOUND' } };
       }
       if (url === '/establishments/est-1/subscription' && method === 'get') {
         return { status: 200, data: subscriptionPayload('est-1') };
@@ -228,6 +245,13 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
       const url = request.url ?? '';
       const method = (request.method ?? 'get').toLowerCase();
       if (url === '/subscriptions/plans') return { status: 200, data: catalogPayload };
+      if (url.startsWith('/subscriptions/plans/')) {
+        const planId = url.slice('/subscriptions/plans/'.length);
+        const plan = catalogPayload.plans.find((item) => item.id === planId);
+        return plan
+          ? { status: 200, data: plan }
+          : { status: 404, data: { code: 'PLAN_NOT_FOUND' } };
+      }
       if (url === '/establishments/est-1/subscription' && method === 'get') {
         return { status: 200, data: subscriptionPayload('est-1') };
       }
@@ -263,6 +287,13 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
       const url = request.url ?? '';
       const method = (request.method ?? 'get').toLowerCase();
       if (url === '/subscriptions/plans') return { status: 200, data: catalogPayload };
+      if (url.startsWith('/subscriptions/plans/')) {
+        const planId = url.slice('/subscriptions/plans/'.length);
+        const plan = catalogPayload.plans.find((item) => item.id === planId);
+        return plan
+          ? { status: 200, data: plan }
+          : { status: 404, data: { code: 'PLAN_NOT_FOUND' } };
+      }
       if (url === '/establishments/est-1/subscription' && method === 'get') {
         return { status: 200, data: subscriptionPayload('est-1') };
       }
@@ -284,6 +315,13 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
       const url = request.url ?? '';
       const method = (request.method ?? 'get').toLowerCase();
       if (url === '/subscriptions/plans') return { status: 200, data: catalogPayload };
+      if (url.startsWith('/subscriptions/plans/')) {
+        const planId = url.slice('/subscriptions/plans/'.length);
+        const plan = catalogPayload.plans.find((item) => item.id === planId);
+        return plan
+          ? { status: 200, data: plan }
+          : { status: 404, data: { code: 'PLAN_NOT_FOUND' } };
+      }
       if (url === '/establishments/est-1/subscription' && method === 'get') {
         return { status: 200, data: subscriptionPayload('est-1') };
       }
@@ -314,6 +352,13 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
       const url = request.url ?? '';
       const method = (request.method ?? 'get').toLowerCase();
       if (url === '/subscriptions/plans') return { status: 200, data: catalogPayload };
+      if (url.startsWith('/subscriptions/plans/')) {
+        const planId = url.slice('/subscriptions/plans/'.length);
+        const plan = catalogPayload.plans.find((item) => item.id === planId);
+        return plan
+          ? { status: 200, data: plan }
+          : { status: 404, data: { code: 'PLAN_NOT_FOUND' } };
+      }
       if (url === '/establishments/est-1/subscription' && method === 'get') {
         return {
           status: 500,
@@ -336,6 +381,13 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
       const url = request.url ?? '';
       const method = (request.method ?? 'get').toLowerCase();
       if (url === '/subscriptions/plans') return { status: 200, data: catalogPayload };
+      if (url.startsWith('/subscriptions/plans/')) {
+        const planId = url.slice('/subscriptions/plans/'.length);
+        const plan = catalogPayload.plans.find((item) => item.id === planId);
+        return plan
+          ? { status: 200, data: plan }
+          : { status: 404, data: { code: 'PLAN_NOT_FOUND' } };
+      }
       if (url === '/establishments/est-1/subscription' && method === 'get') {
         return { status: 200, data: subscriptionPayload('est-1') };
       }
@@ -372,6 +424,13 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
       const url = request.url ?? '';
       const method = (request.method ?? 'get').toLowerCase();
       if (url === '/subscriptions/plans') return { status: 200, data: catalogPayload };
+      if (url.startsWith('/subscriptions/plans/')) {
+        const planId = url.slice('/subscriptions/plans/'.length);
+        const plan = catalogPayload.plans.find((item) => item.id === planId);
+        return plan
+          ? { status: 200, data: plan }
+          : { status: 404, data: { code: 'PLAN_NOT_FOUND' } };
+      }
       if (url === '/establishments/est-1/subscription' && method === 'get') {
         return { status: 200, data: subscriptionPayload('est-1') };
       }
@@ -410,6 +469,13 @@ describe('PlansPage · cobro del período pendiente por HTTP real', () => {
       const url = request.url ?? '';
       const method = (request.method ?? 'get').toLowerCase();
       if (url === '/subscriptions/plans') return { status: 200, data: catalogPayload };
+      if (url.startsWith('/subscriptions/plans/')) {
+        const planId = url.slice('/subscriptions/plans/'.length);
+        const plan = catalogPayload.plans.find((item) => item.id === planId);
+        return plan
+          ? { status: 200, data: plan }
+          : { status: 404, data: { code: 'PLAN_NOT_FOUND' } };
+      }
       if (url === '/establishments/est-1/subscription' && method === 'get') {
         return { status: 200, data: subscriptionPayload('est-1') };
       }

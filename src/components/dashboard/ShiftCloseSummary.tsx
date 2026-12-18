@@ -1,6 +1,10 @@
 import type { ShiftClose } from '../../api/shifts';
 import { formatMinor } from '../../dashboard/model';
-import { closeTotals, shiftPaymentRows } from '../../operacion/shifts';
+import {
+  closeCashDisplay,
+  closeTotals,
+  shiftPaymentRows,
+} from '../../operacion/shifts';
 
 export function ShiftCloseSummary({
   close, timeZone,
@@ -10,6 +14,7 @@ export function ShiftCloseSummary({
 }) {
   const paymentRows = shiftPaymentRows(close);
   const totals = closeTotals(close);
+  const cash = closeCashDisplay(close);
   return (
     <>
       <p className="dash-empty">
@@ -26,6 +31,36 @@ export function ShiftCloseSummary({
         · canceladas: {close.cancelledCount} · ajustes:{' '}
         {formatMinor(totals.adjustmentsMinor.toString())}
       </p>
+      <div className="dash-report-stats">
+        <article>
+          <strong>{formatMinor(cash.openingCashMinor)}</strong>
+          <span>Caja inicial</span>
+        </article>
+        <article>
+          <strong>{formatMinor(cash.profitMinor)}</strong>
+          <span>Ganancia</span>
+        </article>
+        <article>
+          <strong>{formatMinor(cash.expectedCashMinor)}</strong>
+          <span>Efectivo esperado</span>
+        </article>
+        <article>
+          <strong>
+            {cash.countedCashMinor != null
+              ? formatMinor(cash.countedCashMinor)
+              : '—'}
+          </strong>
+          <span>Efectivo contado</span>
+        </article>
+        <article>
+          <strong>
+            {cash.cashDifferenceMinor != null
+              ? formatMinor(cash.cashDifferenceMinor)
+              : '—'}
+          </strong>
+          <span>Diferencia</span>
+        </article>
+      </div>
       <div className="report-table-wrap">
         <table className="report-table">
           <caption className="visually-hidden">
@@ -72,6 +107,8 @@ export function ShiftCloseSummary({
       <p className="dash-empty">
         Total del cierre:{' '}
         <strong>{formatMinor(totals.totalMinor.toString())}</strong>
+        {' · '}
+        Retiros: {formatMinor(cash.withdrawalsTotalMinor)}
       </p>
     </>
   );

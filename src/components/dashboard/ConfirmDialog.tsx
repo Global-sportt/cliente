@@ -10,6 +10,7 @@ export interface ConfirmDialogProps {
   tone?: 'danger' | 'primary';
   busy?: boolean;
   error?: string | null;
+  children?: ReactNode;
   onConfirm: () => void;
   onClose: () => void;
 }
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   tone = 'danger',
   busy = false,
   error,
+  children,
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
@@ -58,6 +60,7 @@ export function ConfirmDialog({
         </header>
         <div className="dash-modal-body">
           <p id="confirm-description">{description}</p>
+          {children}
           {error && (
             <p className="dash-form-error" role="alert">
               {error}

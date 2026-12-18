@@ -1,4 +1,5 @@
 import { ApiError } from '../api/client';
+import { accessErrorMessage } from '../api/establishments';
 
 function reasonsFrom(details: unknown): string[] {
   if (
@@ -18,13 +19,14 @@ export function Alert({ error }: { error: unknown }) {
   if (!error) return null;
 
   const message =
-    error instanceof ApiError
+    accessErrorMessage(error) ??
+    (error instanceof ApiError
       ? error.message
       : error instanceof Error
         ? error.message
         : typeof error === 'string'
           ? error
-          : 'Ocurrió un error inesperado. Intenta de nuevo.';
+          : 'Ocurrió un error inesperado. Intenta de nuevo.');
 
   const reasons =
     error instanceof ApiError ? reasonsFrom(error.problem.details) : [];

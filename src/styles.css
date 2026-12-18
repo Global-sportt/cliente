@@ -11645,6 +11645,31 @@ a.odash-action:hover {
   font-size: 13px;
 }
 
+.plan-current-detail {
+  margin-top: 16px;
+}
+
+.plan-benefit-fields {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.plan-benefit-fields legend {
+  font-weight: 600;
+}
+
+.plan-benefit-row {
+  display: grid;
+  gap: 8px;
+}
+
+.plan-benefit-row select {
+  width: 100%;
+}
+
 .plan-card-action {
   margin-top: auto;
   padding-top: 14px;

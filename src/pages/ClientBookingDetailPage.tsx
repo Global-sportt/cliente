@@ -6,7 +6,6 @@ import {
   type BookingStatus,
 } from '../api/bookings';
 import { shouldRetry } from '../api/client';
-import { apiMessage } from '../api/establishments';
 import { Alert } from '../components/Alert';
 import {
   PAYMENT_METHOD_LABEL,
@@ -83,7 +82,6 @@ export function ClientBookingDetailPage() {
         {bookingQuery.isError ? (
           <div className="dash-empty">
             <Alert error={bookingQuery.error} />
-            <p>{apiMessage(bookingQuery.error)}</p>
           </div>
         ) : null}
 
