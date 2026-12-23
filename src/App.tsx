@@ -111,6 +111,8 @@ export default function App() {
         />
         <Route path="/pagos" element={<LegalPage slug="pagos" />} />
         <Route path="/cancelaciones" element={<LegalPage slug="cancelaciones" />} />
+        {/* Ruta desconocida dentro del sitio: conserva cabecera y pie. */}
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
 
       <Route element={<ProtectedRoute />}>
@@ -140,7 +142,7 @@ export default function App() {
         </Route>
 
         <Route
-          path="/panel/:establishmentId"
+          path="/panel/:establishmentId/espacios"
           element={
             <PermissionRoute permission="establishment:read" scope="tenant" />
           }
@@ -148,13 +150,20 @@ export default function App() {
           <Route
             element={<PermissionRoute permission="space:read" scope="tenant" />}
           >
-            <Route path="espacios" element={<SpacesPage />} />
+            <Route index element={<SpacesPage />} />
           </Route>
+        </Route>
 
+        <Route
+          path="/panel/:establishmentId/recaudo"
+          element={
+            <PermissionRoute permission="establishment:read" scope="tenant" />
+          }
+        >
           <Route
             element={<PermissionRoute permission="report:read" scope="tenant" />}
           >
-            <Route path="recaudo" element={<CollectionsPage />} />
+            <Route index element={<CollectionsPage />} />
           </Route>
         </Route>
 
@@ -190,6 +199,8 @@ export default function App() {
             <Route path={PANEL_ACCESS['/panel/configuracion'].path} element={<PanelGuard section="/panel/configuracion"><SettingsPage /></PanelGuard>} />
             <Route path="/panel/contrasenas" element={<PasswordsPage />} />
             <Route path="/panel/admin/planes" element={<MasterPlansPage />} />
+            {/* Ruta desconocida del panel: conserva el layout y la sesión. */}
+            <Route path="/panel/*" element={<NotFoundPage />} />
           </Route>
         </Route>
       </Route>

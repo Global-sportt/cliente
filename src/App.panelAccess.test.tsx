@@ -358,4 +358,30 @@ describe('rutas de sesión', () => {
 
     expect(await screen.findByText('pantalla de planes del maestro')).toBeTruthy();
   });
+
+  it('una ruta desconocida del panel muestra el 404 dentro del layout', async () => {
+    renderAt('/panel/seccion-inexistente');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Esta página no existe' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('navigation', { name: 'Panel del propietario' }),
+    ).toBeTruthy();
+    expect(
+      document.head
+        .querySelector('meta[name="robots"]')
+        ?.getAttribute('content'),
+    ).toBe('noindex,follow');
+    expect(screen.queryByText('pantalla de eventos')).toBeNull();
+  });
+
+  it('manda al login si la ruta desconocida del panel es anónima', async () => {
+    state.auth = 'anonymous';
+
+    renderAt('/panel/seccion-inexistente');
+
+    expect(await screen.findByText('pantalla de login')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Esta página no existe' })).toBeNull();
+  });
 });
