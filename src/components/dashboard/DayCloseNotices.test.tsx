@@ -184,7 +184,7 @@ describe('DayCloseNotices', () => {
 
     expect(
       await screen.findByText(
-        'Tu membresía no tiene permiso para esta acción. Pide a un dueño que revise tu acceso.',
+        'Tu rol no tiene permiso para esta acción. Si crees que es un error, pide que revisen tus permisos en la sede.',
       ),
     ).toBeTruthy();
 
