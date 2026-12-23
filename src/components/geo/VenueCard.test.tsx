@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PublicVenueSummary } from '../../api/geo';
@@ -87,5 +87,14 @@ describe('VenueCard', () => {
 
     expect(document.querySelector('.geo-venue-photo')).toBeNull();
     expect(document.querySelector('.geo-venue-initials')).toBeTruthy();
+  });
+
+  it('si la foto no carga cae a las iniciales en vez de dejar el hueco', () => {
+    renderCard(venue({ photoUrl: 'https://cdn.example/rota.jpg' }));
+
+    fireEvent.error(document.querySelector('.geo-venue-photo')!);
+
+    expect(document.querySelector('.geo-venue-photo')).toBeNull();
+    expect(document.querySelector('.geo-venue-initials')?.textContent).toBe('SN');
   });
 });

@@ -40,8 +40,10 @@ function reasonsFrom(details: unknown): string[] {
 }
 
 /**
- * Copy para los dos fallos de autorización que puede vivir un operador de
- * sede. Cualquier otro error conserva el mensaje del servidor.
+ * Copy para las fallas de autorización que puede vivir un operador de sede.
+ * `CAPABILITY_DENIED` es un límite del plan contratado, no de la persona:
+ * confundirlo con un permiso hacía que un dueño pidiera acceso a sí mismo.
+ * Cualquier otro error conserva el mensaje del servidor.
  */
 export function accessErrorMessage(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
@@ -49,9 +51,17 @@ export function accessErrorMessage(error: unknown): string | null {
     return SESSION_EXPIRED_MESSAGE;
   }
   if (error.status === 403) {
-    return error.code === 'TENANT_FORBIDDEN'
-      ? 'No tienes una membresía activa en esta sede.'
-      : 'Tu membresía no tiene permiso para esta acción. Pide a un dueño que revise tu acceso.';
+    switch (error.code) {
+      case 'CAPABILITY_DENIED':
+        return 'El plan de esta sede no incluye esta función. Mejora el plan para usarla.';
+      case 'TENANT_FORBIDDEN':
+        return 'No tienes una membresía activa en esta sede.';
+      case 'PERMISSION_DENIED':
+      case 'FORBIDDEN':
+        return 'Tu rol no tiene permiso para esta acción. Si crees que es un error, pide que revisen tus permisos en la sede.';
+      default:
+        return null;
+    }
   }
   return null;
 }

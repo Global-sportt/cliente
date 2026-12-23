@@ -66,7 +66,10 @@ describe('errorPresentation', () => {
       /membresía activa/,
     );
     expect(accessErrorMessage(apiError(403, 'PERMISSION_DENIED', 'raw'))).toMatch(
-      /no tiene permiso/i,
+      /tu rol no tiene permiso/i,
+    );
+    expect(accessErrorMessage(apiError(403, 'CAPABILITY_DENIED', 'raw'))).toMatch(
+      /plan de esta sede no incluye/i,
     );
     expect(accessErrorMessage(new Error('x'))).toBeNull();
     expect(accessErrorMessage(apiError(500, 'X', 'm'))).toBeNull();

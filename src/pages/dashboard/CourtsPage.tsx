@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { SpaceImage } from '../../components/SpaceImage';
 import { CourtForm } from '../../components/dashboard/CourtForm';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
+import { sportCoverPath } from '../../lib/spaceCovers';
 
 export function CourtsPage() {
   const { courts, courtsStatus, venue, venues } = useOwnerCourts();
@@ -56,7 +58,11 @@ export function CourtsPage() {
         {courtsStatus === 'ready' && courts.map((court) => {
           const body = (
             <>
-              <img src={court.image} alt="" />
+              <SpaceImage
+                src={court.image}
+                fallback={sportCoverPath(court.sport)}
+                alt=""
+              />
               <div>
                 <h3>{court.name}</h3>
                 <span className={court.status === 'active' ? 'dash-pill dash-pill-ok' : 'dash-pill'}>

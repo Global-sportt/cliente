@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
+import { Info } from 'lucide-react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   ApiError,
@@ -29,6 +30,8 @@ import { CREATE_ESTABLISHMENT_PATH } from '../auth/managedEstablishments';
 import { SessionRestoreError } from '../auth/SessionRestoreError';
 import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
+import { PlanLimitNotice } from '../components/PlanLimitNotice';
+import { planLimitProblem } from '../lib/planLimit';
 import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { RegisterUserLayout } from '../components/RegisterUserLayout';
@@ -454,7 +457,11 @@ function VenueForSession({ user }: { user: PublicUser }) {
         onRetry={() => void refetch()}
       />
 
-      <Alert error={problem} />
+      {planLimitProblem(problem) ? (
+        <PlanLimitNotice error={problem} to="/panel/planes" />
+      ) : (
+        <Alert error={problem} />
+      )}
 
       {confirmation ? (
         <section
@@ -810,7 +817,11 @@ function NewOwnerWizard() {
         </li>
       </ol>
 
-      <Alert error={problem} />
+      {planLimitProblem(problem) ? (
+        <PlanLimitNotice error={problem} to="/planes" />
+      ) : (
+        <Alert error={problem} />
+      )}
 
       {duplicate && (
         <div className="register-user-callout onboarding-duplicate" role="note">
@@ -1246,10 +1257,5 @@ function RequiredMark(): ReactNode {
 }
 
 function InfoIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M12 10v6M12 8h.01" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
+  return <Info size={18} strokeWidth={1.7} aria-hidden="true" />;
 }

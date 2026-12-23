@@ -14,6 +14,7 @@ import {
   routesPreviewOpen,
 } from '../auth/routePreview';
 import { courtPhotoSrc, type CourtItem, type SportKind } from './model';
+import { sportCoverPath } from '../lib/spaceCovers';
 
 const MANAGER_GROUPS = ['owner', 'staff'] as const;
 
@@ -37,7 +38,7 @@ function toCourt(space: SpaceSummary, establishmentId: string): CourtItem {
     establishmentId,
     name: space.name,
     status: space.status === 'active' ? 'active' : 'inactive',
-    image: space.presentationImageUrl ?? courtPhotoSrc(),
+    image: space.presentationImageUrl ?? sportCoverPath(space.sport),
     href: `/panel/${establishmentId}/espacios`,
     sport: sportKind(space.sport),
   };
