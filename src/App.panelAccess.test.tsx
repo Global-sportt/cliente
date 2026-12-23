@@ -169,7 +169,11 @@ describe('rutas del panel con permiso y capacidad de la sede', () => {
     expect(
       await screen.findByRole('heading', { name: 'Tu plan no incluye esta función' }),
     ).toBeTruthy();
-    expect(screen.getByText('eventos.gestionar')).toBeTruthy();
+    expect(screen.getByText('Eventos deportivos')).toBeTruthy();
+    expect(screen.queryByText('eventos.gestionar')).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Ver planes y mejorar' }).getAttribute('href'),
+    ).toBe('/panel/planes');
     expect(screen.queryByText('pantalla de eventos')).toBeNull();
     expect(screen.queryByRole('link', { name: /^Eventos$/ })).toBeNull();
     // El resto del panel sigue disponible: la denegación es solo de esa función.
@@ -206,7 +210,8 @@ describe('rutas del panel con permiso y capacidad de la sede', () => {
     expect(
       await screen.findByRole('heading', { name: 'Tu plan no incluye esta función' }),
     ).toBeTruthy();
-    expect(screen.getByText('noticias.crear')).toBeTruthy();
+    expect(screen.getByText('Noticias de la sede')).toBeTruthy();
+    expect(screen.queryByText('noticias.crear')).toBeNull();
     expect(screen.queryByText('pantalla de noticias')).toBeNull();
     expect(screen.queryByRole('link', { name: /^Noticias$/ })).toBeNull();
   });
