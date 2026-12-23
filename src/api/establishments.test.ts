@@ -38,12 +38,30 @@ describe('accessErrorMessage', () => {
           message: 'm',
         }),
       ),
-    ).toMatch(/no tiene permiso/i);
+    ).toMatch(/tu rol no tiene permiso/i);
+    expect(
+      accessErrorMessage(
+        new ApiError(403, {
+          status: 403,
+          code: 'CAPABILITY_DENIED',
+          message: 'm',
+        }),
+      ),
+    ).toMatch(/plan de esta sede no incluye/i);
   });
 
-  it('devuelve null para otros errores', () => {
+  it('devuelve null para otros errores y conserva el 403 específico del dominio', () => {
     expect(accessErrorMessage(new Error('x'))).toBeNull();
     expect(accessErrorMessage(new ApiError(500, { status: 500, code: 'X', message: 'm' }))).toBeNull();
+    expect(
+      accessErrorMessage(
+        new ApiError(403, {
+          status: 403,
+          code: 'SHIFT_OVERRIDE_FORBIDDEN',
+          message: 'No puedes anular este cierre.',
+        }),
+      ),
+    ).toBeNull();
   });
 });
 

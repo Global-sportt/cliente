@@ -449,7 +449,7 @@ describe('Consultas de turnos', () => {
     cleanup();
     api.fetchShifts.mockRejectedValue(new ApiError(403, { status: 403, code: 'FORBIDDEN', message: 'Acceso denegado.' }));
     renderOverview();
-    expect((await screen.findByRole('alert')).textContent).toContain('Tu membresía no tiene permiso');
+    expect((await screen.findByRole('alert')).textContent).toContain('Tu rol no tiene permiso');
   });
 });
 
