@@ -1,5 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  BarChart3,
+  Bell,
+  CalendarDays,
+  ChevronDown,
+  Clock,
+  CreditCard,
+  ExternalLink,
+  Home,
+  KeyRound,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Newspaper,
+  Settings,
+  Store,
+  Tag,
+  Ticket,
+  Trophy,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../auth/AuthProvider';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
@@ -268,195 +292,38 @@ export function DashboardLayout() {
   );
 }
 
+const NAV_ICONS: Record<string, LucideIcon> = {
+  home: Home,
+  courts: LayoutGrid,
+  trophy: Trophy,
+  calendar: CalendarDays,
+  shift: Clock,
+  team: Users,
+  credits: CreditCard,
+  wallet: Wallet,
+  chart: BarChart3,
+  plan: CreditCard,
+  settings: Settings,
+  key: KeyRound,
+  chat: MessageSquare,
+  bell: Bell,
+  chevron: ChevronDown,
+  store: Store,
+  news: Newspaper,
+  tag: Tag,
+  ticket: Ticket,
+  logout: LogOut,
+  menu: Menu,
+};
+
 function NavIcon({ name }: { name: string }) {
-  const common = {
-    viewBox: '0 0 24 24',
-    width: 18,
-    height: 18,
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.8,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true,
-  };
-  if (name === 'home') {
-    return (
-      <svg {...common}>
-        <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5Z" />
-      </svg>
-    );
-  }
-  if (name === 'courts') {
-    return (
-      <svg {...common}>
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <path d="M12 4v16M3 12h18" />
-      </svg>
-    );
-  }
-  if (name === 'trophy') {
-    return (
-      <svg {...common}>
-        <path d="M8 4h8v5a4 4 0 0 1-8 0V4Z" />
-        <path d="M8 5H5.5v1.5A3.5 3.5 0 0 0 9 10M16 5h2.5v1.5A3.5 3.5 0 0 1 15 10" />
-        <path d="M12 13v4M8.5 20h7M10 17h4" />
-      </svg>
-    );
-  }
-  if (name === 'calendar') {
-    return (
-      <svg {...common}>
-        <rect x="3.5" y="5" width="17" height="15" rx="2" />
-        <path d="M8 3.5v3M16 3.5v3M3.5 9.5h17" />
-      </svg>
-    );
-  }
-  if (name === 'shift') {
-    return (
-      <svg {...common}>
-        <circle cx="12" cy="12" r="8.5" />
-        <path d="M12 7.5V12l3 2" />
-      </svg>
-    );
-  }
-  if (name === 'team') {
-    return (
-      <svg {...common}>
-        <circle cx="9" cy="8.5" r="3" />
-        <path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" />
-        <path d="M16 6.5a2.8 2.8 0 0 1 0 5.4M17.5 14.5c1.8.5 3 2.1 3 4.5" />
-      </svg>
-    );
-  }
-  if (name === 'credits') {
-    return (
-      <svg {...common}>
-        <rect x="3" y="6" width="18" height="14" rx="2" />
-        <path d="M3 10h18" />
-        <path d="M7 15h4" />
-      </svg>
-    );
-  }
-  if (name === 'wallet') {
-    return (
-      <svg {...common}>
-        <rect x="3" y="6.5" width="18" height="12.5" rx="2.5" />
-        <path d="M3 10.5h18" />
-        <circle cx="16.5" cy="14.5" r="1.2" />
-      </svg>
-    );
-  }
-  if (name === 'chart') {
-    return (
-      <svg {...common}>
-        <path d="M4 19V5M4 19h16" />
-        <path d="m7 14 4-4 3 2 5-6" />
-      </svg>
-    );
-  }
-  if (name === 'plan') {
-    return (
-      <svg {...common}>
-        <rect x="3" y="5.5" width="18" height="13" rx="2.5" />
-        <path d="M3 10h18" />
-        <path d="M7 15h4" />
-        <circle cx="16.5" cy="15" r="1.4" />
-      </svg>
-    );
-  }
-  if (name === 'settings') {
-    return (
-      <svg {...common}>
-        <circle cx="12" cy="12" r="3" />
-        <path d="M12 3.5v2.2M12 18.3v2.2M4.8 6.2l1.6 1.6M17.6 16.2l1.6 1.6M3.5 12h2.2M18.3 12h2.2M4.8 17.8l1.6-1.6M17.6 7.8l1.6-1.6" />
-      </svg>
-    );
-  }
-  if (name === 'key') {
-    return (
-      <svg {...common}>
-        <circle cx="8" cy="14" r="3.2" />
-        <path d="M11 14h9l-2 2M16 14l2-2" />
-      </svg>
-    );
-  }
-  if (name === 'chat') {
-    return (
-      <svg {...common}>
-        <path d="M4 5.5h16v10H9l-4 3v-3H4Z" />
-        <path d="M8 9h8M8 12.5h5" />
-      </svg>
-    );
-  }
-  if (name === 'bell') {
-    return (
-      <svg {...common}>
-        <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2H4.5L6 16Z" />
-        <path d="M10 19a2 2 0 0 0 4 0" />
-      </svg>
-    );
-  }
-  if (name === 'chevron') {
-    return (
-      <svg {...common} width="14" height="14">
-        <path d="m5 8 5 5 5-5" />
-      </svg>
-    );
-  }
-  if (name === 'store') {
-    return (
-      <svg {...common}>
-        <path d="M4 10h16v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" />
-        <path d="M3.5 10 5 5h14l1.5 5" />
-        <path d="M9.5 20v-5h5v5" />
-      </svg>
-    );
-  }
-  if (name === 'news') {
-    return (
-      <svg {...common}>
-        <path d="M4 10v4a1 1 0 0 0 1 1h3l7 4V5L8 9H5a1 1 0 0 0-1 1Z" />
-        <path d="M18 9a4 4 0 0 1 0 6" />
-        <path d="M7 15v4a1 1 0 0 0 1 1h1" />
-      </svg>
-    );
-  }
-  if (name === 'tag') {
-    return (
-      <svg {...common}>
-        <path d="M4 11.6V5a1 1 0 0 1 1-1h6.6a1 1 0 0 1 .7.3l7 7a1 1 0 0 1 0 1.4l-5.6 5.6a1 1 0 0 1-1.4 0l-7-7a1 1 0 0 1-.3-.7Z" />
-        <circle cx="8.5" cy="8.5" r="1.2" />
-      </svg>
-    );
-  }
-  if (name === 'ticket') {
-    return (
-      <svg {...common}>
-        <path d="M3.5 9.5V6.8a1 1 0 0 1 1-1h15a1 1 0 0 1 1 1v2.7a2.5 2.5 0 0 0 0 5v2.7a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-2.7a2.5 2.5 0 0 0 0-5Z" />
-        <path d="M14 6.5v11" strokeDasharray="2.5 2.5" />
-      </svg>
-    );
-  }
-  if (name === 'logout') {
-    return (
-      <svg {...common}>
-        <path d="M9 6H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" />
-        <path d="m14 16 4-4-4-4M9 12h9" />
-      </svg>
-    );
-  }
-  if (name === 'menu') {
-    return (
-      <svg {...common}>
-        <path d="M4 7h16M4 12h16M4 17h16" />
-      </svg>
-    );
-  }
+  const Icon = NAV_ICONS[name] ?? ExternalLink;
   return (
-    <svg {...common}>
-      <path d="M10 7H5v12h12v-5" />
-      <path d="M14 5h5v5M10 14 19 5" />
-    </svg>
+    <Icon
+      size={name === 'chevron' ? 14 : 18}
+      strokeWidth={1.8}
+      aria-hidden="true"
+      focusable="false"
+    />
   );
 }
