@@ -6,7 +6,7 @@ import { resetPassword } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
 import { AuthLayout } from '../components/AuthLayout';
-import { Field } from '../components/Field';
+import { PasswordField } from '../components/PasswordField';
 import {
   resetPasswordSchema,
   type ResetPasswordValues,
@@ -80,17 +80,15 @@ export function ResetPasswordPage() {
       <Alert error={problem} />
 
       <form onSubmit={onSubmit} noValidate>
-        <Field
+        <PasswordField
           label="Contraseña nueva"
-          type="password"
           autoComplete="new-password"
           placeholder="Mínimo 12 caracteres"
           error={errors.password?.message}
           {...register('password')}
         />
-        <Field
+        <PasswordField
           label="Repite la contraseña"
-          type="password"
           autoComplete="new-password"
           placeholder="Repite la contraseña"
           error={errors.confirmPassword?.message}

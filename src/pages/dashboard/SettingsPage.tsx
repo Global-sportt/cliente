@@ -5,6 +5,7 @@ import { apiMessage } from '../../api/establishments';
 import { changePassword } from '../../api/client';
 import { useAuth } from '../../auth/AuthProvider';
 import { usePermissions } from '../../auth/usePermissions';
+import { PasswordField } from '../../components/PasswordField';
 import { VenueBrandingForm } from '../../components/dashboard/VenueBrandingForm';
 import { PANEL_ACCESS } from '../../auth/panelAccess';
 import { useVenueContext } from '../../dashboard/useVenueContext';
@@ -108,38 +109,32 @@ export function SettingsPage() {
       <form className="dash-card dash-settings" onSubmit={submitPassword}>
         <h2>Contraseña</h2>
         <p>Se envía la contraseña actual y la nueva. Esta sesión sigue abierta; las demás se cierran.</p>
-        <label>
-          Contraseña actual
-          <input
-            type="password"
-            value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </label>
-        <label>
-          Contraseña nueva
-          <input
-            type="password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-            autoComplete="new-password"
-            minLength={12}
-            required
-          />
-        </label>
-        <label>
-          Confirmar contraseña
-          <input
-            type="password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            autoComplete="new-password"
-            minLength={12}
-            required
-          />
-        </label>
+        <PasswordField
+          label="Contraseña actual"
+          name="currentPassword"
+          value={currentPassword}
+          onChange={(event) => setCurrentPassword(event.target.value)}
+          autoComplete="current-password"
+          required
+        />
+        <PasswordField
+          label="Contraseña nueva"
+          name="newPassword"
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+          autoComplete="new-password"
+          minLength={12}
+          required
+        />
+        <PasswordField
+          label="Confirmar contraseña"
+          name="confirmPassword"
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+          autoComplete="new-password"
+          minLength={12}
+          required
+        />
         {formError && <p className="dash-form-error">{formError}</p>}
         {password.isError && <p className="dash-form-error">{apiMessage(password.error)}</p>}
         {password.isSuccess && <p className="dash-form-ok">{password.data.message}</p>}

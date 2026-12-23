@@ -5,7 +5,7 @@ import { useForm } from 'react-hook-form';
 import { setUserPassword } from '../../api/adminUsers';
 import { useAuth } from '../../auth/AuthProvider';
 import { Alert } from '../../components/Alert';
-import { Field } from '../../components/Field';
+import { PasswordField } from '../../components/PasswordField';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { resetPasswordSchema, type ResetPasswordValues } from '../../lib/schemas';
 import type { PublicUser } from '../../api/types';
@@ -128,18 +128,16 @@ export function PasswordsPage() {
                 : selected.email
               : 'Selecciona un usuario de la lista.'}
           </p>
-          <Field
+          <PasswordField
             label="Nueva contraseña"
-            type="password"
             autoComplete="new-password"
             placeholder="Mínimo 12 caracteres"
             disabled={!selected || mutation.isPending}
             error={errors.password?.message}
             {...register('password')}
           />
-          <Field
+          <PasswordField
             label="Repite la contraseña"
-            type="password"
             autoComplete="new-password"
             placeholder="Repite la contraseña"
             disabled={!selected || mutation.isPending}

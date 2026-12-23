@@ -11,6 +11,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
 import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
+import { PasswordField } from '../components/PasswordField';
 import { RegisterUserLayout } from '../components/RegisterUserLayout';
 import { RegistrationSuccess } from '../components/OnboardingSuccess';
 import { requiredMark, SelectField } from '../components/SelectField';
@@ -245,14 +246,13 @@ export function RegisterPage() {
         </div>
 
         <div className="form-grid register-user-grid">
-          <Field
+          <PasswordField
             label={
               <>
                 Contraseña
                 {requiredMark()}
               </>
             }
-            type="password"
             autoComplete="new-password"
             placeholder="Mínimo 12 caracteres"
             leading={<LockIcon />}
@@ -261,14 +261,13 @@ export function RegisterPage() {
             aria-required={true}
             {...register('password')}
           />
-          <Field
+          <PasswordField
             label={
               <>
                 Confirmar contraseña
                 {requiredMark()}
               </>
             }
-            type="password"
             autoComplete="new-password"
             placeholder="Confirma tu contraseña"
             leading={<LockIcon />}
