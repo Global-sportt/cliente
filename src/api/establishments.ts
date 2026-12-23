@@ -1,4 +1,7 @@
-import { ApiError, request, requestForCurrentSession } from './client';
+import { request, requestForCurrentSession } from './client';
+import { accessErrorMessage, apiMessage } from '../lib/errorPresentation';
+
+export { accessErrorMessage, apiMessage };
 
 export type MembershipStatus = 'invited' | 'active' | 'suspended' | 'removed';
 export type EstablishmentStatus = 'pending' | 'active' | 'suspended';
@@ -301,30 +304,4 @@ export function replaceOperatingHours(
     `/establishments/${encodeURIComponent(establishmentId)}/spaces/${encodeURIComponent(spaceId)}/operating-hours`,
     { method: 'PUT', data: { hours } },
   ).then((response) => response.hours ?? []);
-}
-
-/**
- * Panel copy for the two authorization failures a venue operator can hit.
- * Anything else keeps the server message through `Alert`.
- */
-export function accessErrorMessage(error: unknown): string | null {
-  if (!(error instanceof ApiError)) return null;
-  if (error.status === 401) {
-    return 'Tu sesión expiró. Vuelve a iniciar sesión para continuar.';
-  }
-  if (error.status === 403) {
-    return error.code === 'TENANT_FORBIDDEN'
-      ? 'No tienes una membresía activa en esta sede.'
-      : 'Tu membresía no tiene permiso para esta acción. Pide a un dueño que revise tu acceso.';
-  }
-  return null;
-}
-
-export function apiMessage(error: unknown): string {
-  return (
-    accessErrorMessage(error) ??
-    (error instanceof ApiError
-      ? error.message
-      : 'No pudimos completar la solicitud.')
-  );
 }

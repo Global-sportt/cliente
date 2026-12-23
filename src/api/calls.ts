@@ -1,4 +1,5 @@
 import { ApiError, requestForCurrentSession } from './client';
+import { transientErrorMessage } from '../lib/errorPresentation';
 
 /**
  * Convocatorias de `api-cu-planes`.
@@ -226,14 +227,7 @@ function toCall(data: unknown): Call {
   return call;
 }
 
-/**
- * Copy de los errores del API de convocatorias.
- *
- * Un 5xx no muestra el mensaje del servidor: el cliente HTTP cae a
- * `statusText` cuando el cuerpo no es JSON y el usuario acabaría leyendo
- * "Internal Server Error". Cada código conocido tiene su frase; el resto usa
- * una genérica según la acción.
- */
+/** Copy común para fallos transitorios del API (ver `errorPresentation`). */
 export function callErrorMessage(
   error: unknown,
   action: 'list' | 'create' | 'join',
@@ -244,17 +238,8 @@ export function callErrorMessage(
       : 'No pudimos completar la solicitud. Intenta de nuevo.';
   }
 
-  if (error.status === 0) {
-    return 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.';
-  }
-
-  if (error.status === 401) {
-    return 'Tu sesión expiró. Vuelve a iniciar sesión.';
-  }
-
-  if (error.status >= 500) {
-    return 'El servidor no respondió correctamente. Intenta de nuevo en unos minutos.';
-  }
+  const transient = transientErrorMessage(error);
+  if (transient) return transient;
 
   switch (error.code) {
     case 'CAPABILITY_DENIED':

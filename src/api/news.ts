@@ -1,4 +1,5 @@
 import { ApiError, request, requestForCurrentSession } from './client';
+import { transientErrorMessage } from '../lib/errorPresentation';
 
 /**
  * Noticias de `api-cu-planes`.
@@ -221,13 +222,7 @@ function toCreated(data: unknown): NewsItem {
   return item;
 }
 
-/**
- * Copy de los errores del API de noticias.
- *
- * Nunca se muestra el mensaje crudo de un 5xx: el cliente HTTP cae a
- * `statusText` cuando el cuerpo no es JSON y el usuario leería
- * "Internal Server Error".
- */
+/** Copy común para fallos transitorios del API (ver `errorPresentation`). */
 export function newsErrorMessage(
   error: unknown,
   action: 'list' | 'publish',
@@ -238,17 +233,8 @@ export function newsErrorMessage(
       : 'No pudimos publicar la noticia. Intenta de nuevo.';
   }
 
-  if (error.status === 0) {
-    return 'No pudimos conectar con el servidor. Revisa tu conexión e intenta de nuevo.';
-  }
-
-  if (error.status === 401) {
-    return 'Tu sesión expiró. Vuelve a iniciar sesión.';
-  }
-
-  if (error.status >= 500) {
-    return 'El servidor no respondió correctamente. Intenta de nuevo en unos minutos.';
-  }
+  const transient = transientErrorMessage(error);
+  if (transient) return transient;
 
   if (error.code === 'CAPABILITY_DENIED') {
     return 'El plan de esta sede no incluye noticias.';

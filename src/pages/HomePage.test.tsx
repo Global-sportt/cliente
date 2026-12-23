@@ -262,6 +262,34 @@ describe('HomePage', () => {
     expect(profileApi.updateMyProfile).not.toHaveBeenCalled();
   });
 
+  it('presenta los motivos y el trace id cuando el API rechaza el perfil', async () => {
+    auth.user = { ...auth.user, birthDate: '1990-01-01' };
+    api.fetchMe.mockResolvedValue(auth.user);
+    profileApi.updateMyProfile.mockRejectedValue(
+      new ApiError(400, {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'birthDate no es válida.',
+        trace_id: 'trace-perfil-1',
+        details: { reasons: ['La fecha debe tener formato YYYY-MM-DD.'] },
+      }),
+    );
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText('Tu fecha de nacimiento'), {
+      target: { value: '1995-04-23' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar fecha' }));
+
+    expect(await screen.findByText('birthDate no es válida.')).toBeTruthy();
+    expect(
+      screen.getByText('La fecha debe tener formato YYYY-MM-DD.'),
+    ).toBeTruthy();
+    expect(screen.getByText('trace-perfil-1')).toBeTruthy();
+    expect(screen.getByText('1 ene 1990')).toBeTruthy();
+    expect(screen.queryByText('23 abr 1995')).toBeNull();
+  });
+
   it('conserva la fecha anterior si la API rechaza el cambio', async () => {
     auth.user = { ...auth.user, birthDate: '1990-01-01' };
     api.fetchMe.mockResolvedValue(auth.user);
