@@ -140,7 +140,8 @@ describe('PermissionRoute', () => {
     renderGuard(<PermissionRoute permission="report:read" />);
 
     expect(screen.getByRole('heading', { name: 'No tienes permiso para esta pantalla' })).toBeTruthy();
-    expect(screen.getByText('report:read')).toBeTruthy();
+    expect(screen.queryByText('report:read')).toBeNull();
+    expect(screen.getByText(/tu rol no tiene el permiso necesario/i)).toBeTruthy();
     expect(screen.queryByText('contenido permitido')).toBeNull();
   });
 
@@ -205,7 +206,11 @@ describe('PermissionRoute', () => {
     expect(
       screen.getByRole('heading', { name: 'Tu plan no incluye esta función' }),
     ).toBeTruthy();
-    expect(screen.getByText('noticias.crear')).toBeTruthy();
+    expect(screen.getByText('Noticias de la sede')).toBeTruthy();
+    expect(screen.queryByText('noticias.crear')).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Ver planes y mejorar' }).getAttribute('href'),
+    ).toBe('/panel/planes');
     expect(screen.queryByText('contenido permitido')).toBeNull();
   });
 

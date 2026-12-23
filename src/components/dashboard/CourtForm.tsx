@@ -31,6 +31,8 @@ import {
 import { courtPhotoSrc } from '../../dashboard/model';
 import { usePermissions } from '../../auth/usePermissions';
 import { Alert } from '../Alert';
+import { PlanLimitNotice } from '../PlanLimitNotice';
+import { planLimitProblem } from '../../lib/planLimit';
 import { Field } from '../Field';
 
 const SPACE_STATUS_LABELS: Record<SpaceStatus, string> = {
@@ -591,8 +593,12 @@ export function CourtForm({
         </button>
       </div>
 
-      <Alert error={mutation.error} />
-      {mutation.isError && (
+      {planLimitProblem(mutation.error) ? (
+        <PlanLimitNotice error={mutation.error} to="/panel/planes" />
+      ) : (
+        <Alert error={mutation.error} />
+      )}
+      {mutation.isError && !planLimitProblem(mutation.error) && (
         <div className="inline-actions">
           <button
             className="button button-ghost button-compact"

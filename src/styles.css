@@ -2248,7 +2248,10 @@ h3 {
 .dash {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
-  min-height: 100dvh;
+  /* El panel ocupa el viewport: el menú queda fijo y solo el cuerpo scrollea. */
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
   background: var(--paper);
   color: var(--ink);
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
@@ -2256,9 +2259,15 @@ h3 {
 
 .dash-side {
   display: flex;
+  height: 100dvh;
+  min-height: 0;
   flex-direction: column;
   gap: 8px;
   padding: 22px 16px 18px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
   background:
     radial-gradient(120% 40% at 0% 100%, rgba(183, 242, 58, 0.28), transparent 42%),
     linear-gradient(180deg, #0a3568 0%, #082b55 42%, #061e3d 100%);
@@ -2367,8 +2376,13 @@ h3 {
 
 .dash-body {
   display: flex;
+  height: 100dvh;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
 }
 
 .dash-top {

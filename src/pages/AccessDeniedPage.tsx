@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom';
 import type { CapabilityCode } from '../api/capabilities';
 import type { MembershipStatus } from '../api/establishments';
 import type { PermissionScopeRequirement } from '../auth/permissionScope';
+import { PremiumFeature } from '../components/PremiumFeature';
+import { premiumFeatureFor } from '../lib/premiumFeatures';
 
 type InactiveMembership = Exclude<MembershipStatus, 'active'>;
 
@@ -28,20 +30,12 @@ const NO_MEMBERSHIP = {
   body: 'Tu cuenta no está vinculada a este establecimiento. Pide una invitación a un dueño para operarlo.',
 };
 
-const SCOPE_LABELS: Record<PermissionScopeRequirement, string> = {
-  tenant: 'sede',
-  platform: 'plataforma',
-  own: 'propio',
-  any: 'cualquiera',
-};
-
 export function AccessDeniedPage({
-  permission,
+  permission: _permission,
   capability,
   capabilityUnverified = false,
   capabilityUnverifiedReason = 'not-published',
   onRetry,
-  scope = 'tenant',
   membershipStatus,
 }: {
   permission: string;
@@ -66,6 +60,8 @@ export function AccessDeniedPage({
       : membershipStatus && membershipStatus !== 'active'
         ? MEMBERSHIP_COPY[membershipStatus]
         : null;
+  const feature = capability ? premiumFeatureFor(capability) : null;
+  const showUpgrade = Boolean(feature) && !capabilityUnverified && !membership;
 
   return (
     <main className="app-main access-denied">
@@ -86,33 +82,32 @@ export function AccessDeniedPage({
         ) : capabilityUnverified && capabilityUnverifiedReason === 'unavailable' ? (
           <p>
             La API respondió con un error al leer las capacidades de este
-            establecimiento, así que no podemos confirmar que la capacidad{' '}
-            <code>{capability ?? 'requerida'}</code> esté contratada. Sin esa
-            confirmación no abrimos la pantalla ni sus controles: reintenta en
-            unos segundos.
+            establecimiento, así que no podemos confirmar que esta función esté
+            contratada. Sin esa confirmación no abrimos la pantalla ni sus
+            controles: reintenta en unos segundos.
           </p>
         ) : capabilityUnverified ? (
           <p>
             La API no publicó las capacidades de este establecimiento, así que
-            no podemos confirmar que la capacidad{' '}
-            <code>{capability ?? 'requerida'}</code> esté contratada. Sin esa
+            no podemos confirmar que esta función esté contratada. Sin esa
             confirmación no abrimos la pantalla: pide a un dueño que revise el
             plan de la sede.
           </p>
-        ) : capability ? (
+        ) : capability && feature ? (
           <p>
-            Tu sesión está activa, pero el plan de este establecimiento no
-            incluye la capacidad <code>{capability}</code>. Si crees que es un
-            error, pide a un dueño que revise el plan contratado.
+            El plan actual de este establecimiento no incluye esta función.
+            Mejora el plan de la sede para desbloquearla y acceder a sus
+            beneficios.
           </p>
         ) : (
           <p>
-            Tu sesión está activa, pero no incluye la clave{' '}
-            <code>{permission}</code> con alcance <code>{SCOPE_LABELS[scope]}</code>{' '}
-            en este establecimiento. Si crees que es un error, pide a un dueño
-            que revise tu membresía.
+            Tu sesión está activa, pero tu rol no tiene el permiso necesario
+            para esta pantalla en esta sede. Si crees que es un error, pide a un
+            dueño que revise tu membresía.
           </p>
         )}
+
+        {showUpgrade && feature && <PremiumFeature feature={feature} />}
 
         <p className="access-denied-hint">
           {capabilityUnverified && capabilityUnverifiedReason === 'unavailable'
@@ -130,9 +125,11 @@ export function AccessDeniedPage({
               Reintentar
             </button>
           ) : null}
-          <Link className="button button-primary button-compact" to="/">
-            Volver a mi cuenta
-          </Link>
+          {!showUpgrade && (
+            <Link className="button button-primary button-compact" to="/">
+              Volver a mi cuenta
+            </Link>
+          )}
           <Link className="button button-ghost button-compact" to="/panel">
             Ir al panel
           </Link>
