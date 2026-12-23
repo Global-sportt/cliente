@@ -29,6 +29,8 @@ import { CREATE_ESTABLISHMENT_PATH } from '../auth/managedEstablishments';
 import { SessionRestoreError } from '../auth/SessionRestoreError';
 import { useMemberships } from '../auth/useMemberships';
 import { Alert } from '../components/Alert';
+import { PlanLimitNotice } from '../components/PlanLimitNotice';
+import { planLimitProblem } from '../lib/planLimit';
 import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { RegisterUserLayout } from '../components/RegisterUserLayout';
@@ -454,7 +456,11 @@ function VenueForSession({ user }: { user: PublicUser }) {
         onRetry={() => void refetch()}
       />
 
-      <Alert error={problem} />
+      {planLimitProblem(problem) ? (
+        <PlanLimitNotice error={problem} to="/panel/planes" />
+      ) : (
+        <Alert error={problem} />
+      )}
 
       {confirmation ? (
         <section
@@ -810,7 +816,11 @@ function NewOwnerWizard() {
         </li>
       </ol>
 
-      <Alert error={problem} />
+      {planLimitProblem(problem) ? (
+        <PlanLimitNotice error={problem} to="/planes" />
+      ) : (
+        <Alert error={problem} />
+      )}
 
       {duplicate && (
         <div className="register-user-callout onboarding-duplicate" role="note">
