@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
+import { Info } from 'lucide-react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   ApiError,
@@ -1246,10 +1247,5 @@ function RequiredMark(): ReactNode {
 }
 
 function InfoIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M12 10v6M12 8h.01" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
+  return <Info size={18} strokeWidth={1.7} aria-hidden="true" />;
 }
