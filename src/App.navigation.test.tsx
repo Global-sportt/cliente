@@ -82,10 +82,11 @@ describe('rutas integradas', () => {
     expect(screen.queryByRole('list', { name: 'Pasos del alta' })).toBeNull();
   });
 
-  it('una ruta desconocida no cae en el asistente', () => {
+  it('una ruta desconocida no cae en el asistente y conserva el sitio público', () => {
     renderAt('/no-existe');
 
     expect(screen.getByRole('heading', { name: 'Esta página no existe' })).toBeTruthy();
+    expect(siteNav()).not.toBeNull();
     expect(screen.queryByRole('list', { name: 'Pasos del alta' })).toBeNull();
   });
 });

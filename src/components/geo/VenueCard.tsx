@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { PublicVenueSummary } from '../../api/geo';
 import {
@@ -20,8 +21,9 @@ function initials(name: string): string {
 }
 
 export function VenueCard({ venue }: { venue: PublicVenueSummary }) {
+  const [imageFailed, setImageFailed] = useState(false);
   const brand = venueBranding(venue);
-  const image = safeImageUrl(venue.photoUrl) ?? brand.bannerUrl;
+  const image = imageFailed ? null : safeImageUrl(venue.photoUrl) ?? brand.bannerUrl;
   const logoUrl = safeImageUrl(venue.logoUrl);
   const distance = venueDistanceLabel(venue.distanceKm);
   const sports = venueSports(venue.sports);
@@ -43,6 +45,7 @@ export function VenueCard({ venue }: { venue: PublicVenueSummary }) {
               src={image}
               alt=""
               loading="lazy"
+              onError={() => setImageFailed(true)}
             />
           ) : (
             <span className="geo-venue-initials" aria-hidden="true">

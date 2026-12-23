@@ -3,6 +3,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { Controller, useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
+import { Building2, IdCard, Info, Lock, Mail, MapPin, UserPlus } from 'lucide-react';
 import { ResidenceCityField } from '../components/ResidenceCityField';
 import { fetchResidenceCities, register as apiRegister } from '../api/client';
 import type { RegisterResult } from '../api/types';
@@ -307,65 +308,29 @@ export function RegisterPage() {
 }
 
 function MailIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect x="3.5" y="6" width="17" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <path d="m4 7 8 6 8-6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
+  return <Mail size={18} strokeWidth={1.7} aria-hidden="true" />;
 }
 
 function LockIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect x="5.5" y="10.5" width="13" height="9" rx="2" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M8.5 10.5V8.2a3.5 3.5 0 0 1 7 0v2.3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  );
+  return <Lock size={18} strokeWidth={1.7} aria-hidden="true" />;
 }
 
 function IdIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="10" cy="11" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M6.5 16c.8-1.8 2-2.6 3.5-2.6s2.7.8 3.5 2.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
+  return <IdCard size={18} strokeWidth={1.7} aria-hidden="true" />;
 }
 
 function PinIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <path d="M12 21s6.5-4.7 6.5-10a6.5 6.5 0 1 0-13 0c0 5.3 6.5 10 6.5 10Z" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="12" cy="11" r="2" fill="currentColor" />
-    </svg>
-  );
+  return <MapPin size={18} strokeWidth={1.7} aria-hidden="true" />;
 }
 
 function CityIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <path d="M4 20V9l8-4 8 4v11" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-      <path d="M9 20v-5h6v5M9 11h1M14 11h1M9 14h1M14 14h1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
+  return <Building2 size={18} strokeWidth={1.7} aria-hidden="true" />;
 }
 
 function InfoIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M12 10v6M12 8h.01" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
+  return <Info size={18} strokeWidth={1.7} aria-hidden="true" />;
 }
 
 function UserPlusIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="9" cy="8" r="3" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M4.5 18c.8-2.3 2.5-3.5 4.5-3.5M16 11v6M13 14h6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
+  return <UserPlus size={18} strokeWidth={1.7} aria-hidden="true" />;
 }

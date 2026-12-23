@@ -99,7 +99,11 @@ describe('PasswordField', () => {
     expect(screen.getByText('candado')).toBeTruthy();
     expect(screen.getByText('Mínimo 12 caracteres')).toBeTruthy();
     expect(input.required).toBe(true);
-    expect(input.getAttribute('aria-describedby')).toBe('password-hint');
+    const describedBy = input.getAttribute('aria-describedby');
+    expect(describedBy).toBe('password-hint');
+    const hint = document.getElementById(describedBy!);
+    expect(hint).not.toBeNull();
+    expect(hint?.textContent).toContain('Mínimo 12 caracteres');
 
     fireEvent.change(input, { target: { value: 'nueva-clave-123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Mostrar contraseña' }));

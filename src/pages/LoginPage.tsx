@@ -13,6 +13,7 @@ import { FullPageLoader } from '../components/FullPageLoader';
 import { GoogleButton } from '../components/GoogleButton';
 import { PasswordField } from '../components/PasswordField';
 import { ProviderDivider } from '../components/ProviderDivider';
+import { ArrowRight, Lock, User } from 'lucide-react';
 import { loginSchema, type LoginValues } from '../lib/schemas';
 
 const REMEMBERED_EMAIL_KEY = 'globalsport.email';
@@ -128,55 +129,13 @@ export function LoginPage() {
 }
 
 function UserIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="12" cy="8" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      <path
-        d="M5.5 19.2c1.2-3 3.4-4.4 6.5-4.4s5.3 1.4 6.5 4.4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <User size={18} strokeWidth={1.8} aria-hidden="true" />;
 }
 
 function LockIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect
-        x="5.5"
-        y="10.5"
-        width="13"
-        height="9"
-        rx="2"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      />
-      <path
-        d="M8.5 10.5V8.2a3.5 3.5 0 0 1 7 0v2.3"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <Lock size={18} strokeWidth={1.8} aria-hidden="true" />;
 }
 
 function ArrowIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <path
-        d="M5 12h14M13 6l6 6-6 6"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+  return <ArrowRight size={18} strokeWidth={1.8} aria-hidden="true" />;
 }

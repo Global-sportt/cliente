@@ -16,6 +16,7 @@ export function PasswordsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [done, setDone] = useState<string | null>(null);
+  const [visibilityKey, setVisibilityKey] = useState(0);
   const queryClient = useQueryClient();
 
   const selected = users.find((item) => item.id === selectedId) ?? null;
@@ -43,6 +44,8 @@ export function PasswordsPage() {
     onSuccess: async (result) => {
       setDone(result.message);
       reset();
+      // Al guardar, los campos vuelven a empezar ocultos.
+      setVisibilityKey((key) => key + 1);
       await queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
     },
   });
@@ -112,6 +115,8 @@ export function PasswordsPage() {
                       setDone(null);
                       mutation.reset();
                       reset();
+                      // Cambiar de cuenta no hereda la contraseña visible.
+                      setVisibilityKey((key) => key + 1);
                     }}
                   />
                 </li>
@@ -129,6 +134,7 @@ export function PasswordsPage() {
               : 'Selecciona un usuario de la lista.'}
           </p>
           <PasswordField
+            key={`${selectedId ?? 'none'}-${visibilityKey}-password`}
             label="Nueva contraseña"
             autoComplete="new-password"
             placeholder="Mínimo 12 caracteres"
@@ -137,6 +143,7 @@ export function PasswordsPage() {
             {...register('password')}
           />
           <PasswordField
+            key={`${selectedId ?? 'none'}-${visibilityKey}-confirm`}
             label="Repite la contraseña"
             autoComplete="new-password"
             placeholder="Repite la contraseña"
