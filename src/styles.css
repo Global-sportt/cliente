@@ -3509,6 +3509,18 @@ h3 {
   font-weight: 700;
 }
 
+.dash-settings .field {
+  margin-bottom: 0;
+}
+
+.dash-settings .field label {
+  margin-bottom: 6px;
+}
+
+.dash-settings .field-has-trailing input {
+  padding-right: 46px;
+}
+
 .dash-settings input,
 .dash-password-search input {
   min-height: 46px;

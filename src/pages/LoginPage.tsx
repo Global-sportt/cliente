@@ -11,8 +11,9 @@ import { AuthLayout } from '../components/AuthLayout';
 import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
 import { GoogleButton } from '../components/GoogleButton';
+import { PasswordField } from '../components/PasswordField';
 import { ProviderDivider } from '../components/ProviderDivider';
-import { ArrowRight, Eye, EyeOff, Lock, User } from 'lucide-react';
+import { ArrowRight, Lock, User } from 'lucide-react';
 import { loginSchema, type LoginValues } from '../lib/schemas';
 
 const REMEMBERED_EMAIL_KEY = 'globalsport.email';
@@ -32,7 +33,6 @@ export function LoginPage() {
     (location.state as { from?: string } | null)?.from,
   );
   const [problem, setProblem] = useState<unknown>(null);
-  const [showPassword, setShowPassword] = useState(false);
   const storedEmail = rememberedEmail();
   const [remember, setRemember] = useState(storedEmail.length > 0);
 
@@ -87,23 +87,12 @@ export function LoginPage() {
           error={errors.email?.message}
           {...register('email')}
         />
-        <Field
+        <PasswordField
           label="Contraseña"
-          type={showPassword ? 'text' : 'password'}
           autoComplete="current-password"
           placeholder="Contraseña"
           hideLabel
           leading={<LockIcon />}
-          trailing={
-            <button
-              type="button"
-              aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-              aria-pressed={showPassword}
-              onClick={() => setShowPassword((value) => !value)}
-            >
-              {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-            </button>
-          }
           error={errors.password?.message}
           {...register('password')}
         />
@@ -145,14 +134,6 @@ function UserIcon() {
 
 function LockIcon() {
   return <Lock size={18} strokeWidth={1.8} aria-hidden="true" />;
-}
-
-function EyeIcon() {
-  return <Eye size={18} strokeWidth={1.8} aria-hidden="true" />;
-}
-
-function EyeOffIcon() {
-  return <EyeOff size={18} strokeWidth={1.8} aria-hidden="true" />;
 }
 
 function ArrowIcon() {

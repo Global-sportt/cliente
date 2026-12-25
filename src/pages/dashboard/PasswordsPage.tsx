@@ -5,7 +5,7 @@ import { useForm } from 'react-hook-form';
 import { setUserPassword } from '../../api/adminUsers';
 import { useAuth } from '../../auth/AuthProvider';
 import { Alert } from '../../components/Alert';
-import { Field } from '../../components/Field';
+import { PasswordField } from '../../components/PasswordField';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 import { resetPasswordSchema, type ResetPasswordValues } from '../../lib/schemas';
 import type { PublicUser } from '../../api/types';
@@ -16,6 +16,7 @@ export function PasswordsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [done, setDone] = useState<string | null>(null);
+  const [visibilityKey, setVisibilityKey] = useState(0);
   const queryClient = useQueryClient();
 
   const selected = users.find((item) => item.id === selectedId) ?? null;
@@ -43,6 +44,8 @@ export function PasswordsPage() {
     onSuccess: async (result) => {
       setDone(result.message);
       reset();
+      // Al guardar, los campos vuelven a empezar ocultos.
+      setVisibilityKey((key) => key + 1);
       await queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
     },
   });
@@ -112,6 +115,8 @@ export function PasswordsPage() {
                       setDone(null);
                       mutation.reset();
                       reset();
+                      // Cambiar de cuenta no hereda la contraseña visible.
+                      setVisibilityKey((key) => key + 1);
                     }}
                   />
                 </li>
@@ -128,18 +133,18 @@ export function PasswordsPage() {
                 : selected.email
               : 'Selecciona un usuario de la lista.'}
           </p>
-          <Field
+          <PasswordField
+            key={`${selectedId ?? 'none'}-${visibilityKey}-password`}
             label="Nueva contraseña"
-            type="password"
             autoComplete="new-password"
             placeholder="Mínimo 12 caracteres"
             disabled={!selected || mutation.isPending}
             error={errors.password?.message}
             {...register('password')}
           />
-          <Field
+          <PasswordField
+            key={`${selectedId ?? 'none'}-${visibilityKey}-confirm`}
             label="Repite la contraseña"
-            type="password"
             autoComplete="new-password"
             placeholder="Repite la contraseña"
             disabled={!selected || mutation.isPending}

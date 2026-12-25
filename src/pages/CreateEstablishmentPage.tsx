@@ -34,6 +34,7 @@ import { PlanLimitNotice } from '../components/PlanLimitNotice';
 import { planLimitProblem } from '../lib/planLimit';
 import { Field } from '../components/Field';
 import { FullPageLoader } from '../components/FullPageLoader';
+import { PasswordField } from '../components/PasswordField';
 import { RegisterUserLayout } from '../components/RegisterUserLayout';
 import { selectEstablishment } from '../dashboard/activeVenue';
 import {
@@ -931,28 +932,26 @@ function NewOwnerWizard() {
             />
 
             <div className="form-grid register-user-grid">
-              <Field
+              <PasswordField
                 label={
                   <>
                     Contraseña
                     <RequiredMark />
                   </>
                 }
-                type="password"
                 autoComplete="new-password"
                 placeholder="Mínimo 12 caracteres"
                 required
                 error={accountForm.formState.errors.password?.message}
                 {...accountForm.register('password')}
               />
-              <Field
+              <PasswordField
                 label={
                   <>
                     Confirmar contraseña
                     <RequiredMark />
                   </>
                 }
-                type="password"
                 autoComplete="new-password"
                 placeholder="Repite la contraseña"
                 required
