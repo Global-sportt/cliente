@@ -90,7 +90,7 @@ export function SubscriptionCheckoutDialog({
   onVerify?: () => void;
   /** Inyectable en pruebas; en producción abre el checkout de DaviPay. */
   openCheckout?: (
-    session: DavipaySession,
+    session: SubscriptionCheckout,
     options: DavipayOpenOptions,
   ) => Promise<boolean | void>;
 }) {
@@ -444,7 +444,8 @@ export function SubscriptionCheckoutDialog({
           ) : (
             <>
               <p className="plan-checkout-note">
-                El cobro se completa en el checkout seguro de DaviPay. El portal
+                En el checkout seguro de DaviPay puedes elegir tarjeta o transferencia
+                bancaria por PSE si está habilitada. El portal
                 no recibe el número de la tarjeta y no aplica el plan hasta que
                 el proveedor confirma el pago.
               </p>

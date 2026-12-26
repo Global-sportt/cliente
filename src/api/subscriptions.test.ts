@@ -10,6 +10,7 @@ import {
   quotePlanUpgrade,
   safeCheckoutUrl,
   schedulePlanDowngrade,
+  setRenewalConsent,
   startPendingPayment,
   startSubscription,
 } from './subscriptions';
@@ -58,6 +59,7 @@ const subscriptionPayload = {
     endsAt: '2027-01-01T12:00:00.000Z',
   },
   nextChargeAt: '2027-01-01T12:00:00.000Z',
+  graceEndsAt: '2027-01-08T12:00:00.000Z',
   autoRenew: true,
   cancelAtPeriodEnd: false,
   autoChargeConsent: {
@@ -405,6 +407,13 @@ describe('fetchPublicPlanCatalog', () => {
 });
 
 describe('fetchVenueSubscription', () => {
+  it.each([[true, 'post'], [false, 'delete']] as const)('gestiona el consentimiento del dueño (%s)', async (grant, method) => {
+    transport.setHandler(() => ({ status: 200, data: subscriptionPayload }));
+    await setRenewalConsent('est-1', grant);
+    expect(transport.requests[0]).toMatchObject({
+      method, url: '/establishments/est-1/subscription/auto-charge-consent',
+    });
+  });
   it('normaliza plan efectivo, período, consentimientos y último cargo', async () => {
     transport.setHandler(() => ({ status: 200, data: subscriptionPayload }));
 
@@ -414,6 +423,7 @@ describe('fetchVenueSubscription', () => {
     expect(subscription.status).toBe('active');
     expect(subscription.effectivePlanId).toBe('basic');
     expect(subscription.currentPeriod?.endsAt).toBe('2027-01-01T12:00:00.000Z');
+    expect(subscription.graceEndsAt).toBe('2027-01-08T12:00:00.000Z');
     expect(subscription.consents.maskedCardData.revokedAt).toBe(
       '2026-12-05T12:00:00.000Z',
     );

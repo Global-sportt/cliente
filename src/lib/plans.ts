@@ -228,6 +228,8 @@ export const PERIOD_STATUS_LABEL: Record<SubscriptionPeriodStatus, string> = {
 export const CHARGE_STATUS_LABEL: Record<SubscriptionChargeStatus, string> = {
   pending: 'Pendiente',
   approved: 'Aprobado',
+  paid: 'Pagado',
+  paid_unmatched: 'Pago en revisión',
   declined: 'Rechazado',
   failed: 'Fallido',
 };
@@ -333,11 +335,18 @@ export function planTransition(
 }
 
 export function subscriptionCanPayPending(
-  subscription: Pick<VenueSubscription, 'status'> | null | undefined,
+  subscription: Pick<VenueSubscription, 'status' | 'periods' | 'currentPeriod' | 'cancelAtPeriodEnd'> | null | undefined,
 ): boolean {
-  return (
-    subscription?.status === 'pending_payment' ||
-    subscription?.status === 'paused'
+  if (!subscription) return false;
+  if (subscription.status === 'pending_payment' || subscription.status === 'paused') return true;
+  if (subscription.status !== 'active' || subscription.cancelAtPeriodEnd || !subscription.currentPeriod) return false;
+  // El servidor materializa la renovación al vencer. Una deuda del contrato
+  // anterior no debe habilitar una sesión de pago del ciclo actual.
+  const end = Date.parse(subscription.currentPeriod.endsAt);
+  return subscription.periods.some((period) =>
+    (period.status === 'pending' || period.status === 'failed') &&
+    !period.paidAt && Date.parse(period.startsAt) === end &&
+    /^[1-9]\d*$/.test(period.amountMinor),
   );
 }
 

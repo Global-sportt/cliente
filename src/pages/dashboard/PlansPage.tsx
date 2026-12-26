@@ -9,13 +9,18 @@ import {
   fetchVenueSubscription,
   quotePlanUpgrade,
   schedulePlanDowngrade,
+  setRenewalConsent,
   startPendingPayment,
+  paymentOpeningChecks,
   subscriptionKeys,
   type PlanOffer,
   type SubscriptionCheckout,
   type UpgradeQuote,
 } from '../../api/subscriptions';
 import { openDavipayCheckout } from '../../lib/davipayCheckout';
+import { RenewalCoupon, RecoveryOffers } from './Campaigns';
+import { ReportTransfer } from './Transfers';
+import { useLocation } from 'react-router-dom';
 import { PlanComparison } from '../../components/plans/PlanComparison';
 import { SubscriptionCheckoutDialog } from '../../components/plans/SubscriptionCheckoutDialog';
 import { usePermissions } from '../../auth/usePermissions';
@@ -156,6 +161,13 @@ export function PlansPage() {
     void ownerPlan.refetch();
   };
 
+  const consent = useMutation({
+    mutationFn: ({ venue, grant }: { venue: string; grant: boolean }) =>
+      setRenewalConsent(venue, grant),
+    onSettled: (_data, _error, { venue }) =>
+      queryClient.invalidateQueries({ queryKey: subscriptionKeys.subscription(venue) }),
+  });
+
   const quoteUpgrade = useMutation({
     mutationFn: (plan: PlanOffer) => quotePlanUpgrade(establishmentId!, plan.id),
     onSuccess: (created, plan) => {
@@ -179,6 +191,7 @@ export function PlansPage() {
         return false;
       }
       const opened = await openDavipayCheckout(session, 'onpage', {
+        ...paymentOpeningChecks(venue,session),
         identity: () =>
           currentSessionVersion() === identity && currentVenue.current === venue,
       });
@@ -198,20 +211,21 @@ export function PlansPage() {
   });
 
   const downgrade = useMutation({
-    mutationFn: (plan: PlanOffer) => schedulePlanDowngrade(establishmentId!, plan.id),
+    mutationFn: (planId: string) => schedulePlanDowngrade(establishmentId!, planId),
     onSuccess: (updated) => {
       queryClient.setQueryData(
         subscriptionKeys.subscription(establishmentId ?? undefined),
         updated,
       );
       setActionMessage(
-        updated.pendingChange
+        updated.status==='expired'?'Renovación cancelada. La sede ya está en Free.':updated.pendingChange
           ? `Descenso programado para el ${formatBillingDate(updated.pendingChange.effectiveAt)}.`
           : 'Descenso programado para el final del ciclo pagado.',
       );
     },
   });
 
+  const requestedPeriod = new URLSearchParams(useLocation().search).get('periodId');
   const pendingPayment = useMutation({
     mutationFn: async () => {
       const identity = currentSessionVersion();
@@ -219,7 +233,7 @@ export function PlansPage() {
       // para la que el dueño esté viendo cuando llegue.
       const venue = establishmentId!;
       const version = venueVersion.current;
-      const session = await startPendingPayment(venue);
+      const session = requestedPeriod ? await startPendingPayment(venue,requestedPeriod) : await startPendingPayment(venue);
       // Otra cuenta u otra sede: la sesión no se muestra ni se cobra.
       if (
         currentSessionVersion() !== identity ||
@@ -257,8 +271,13 @@ export function PlansPage() {
    * sesión. Al cambiar de sede deja de pintarse en el mismo render, sin mostrar
    * un instante la referencia de otro establecimiento.
    */
+  const payablePeriod = subscription.data?.periods.find(period =>
+    (period.status === 'pending' || period.status === 'failed') && !period.paidAt &&
+    (subscription.data?.status !== 'active' || Date.parse(period.startsAt) === Date.parse(subscription.data.currentPeriod?.endsAt ?? '')));
+  const staleLink = requestedPeriod !== null && requestedPeriod !== payablePeriod?.id;
+  const verifying = staleLink || payablePeriod?.transferStatus === 'pending' || subscription.data?.latestCharge?.awaitingVerification;
   const visiblePendingSession =
-    pendingSession && pendingVenueId === establishmentId ? pendingSession : null;
+    pendingSession && pendingVenueId === establishmentId && !verifying ? pendingSession : null;
 
   /**
    * Abrir el pago pendiente exige el estado verificado **ahora**: una caché que
@@ -285,6 +304,7 @@ export function PlansPage() {
         return false;
       }
       const opened = await openDavipayCheckout(session, 'onpage', {
+        ...paymentOpeningChecks(venue,session),
         identity: () =>
           venueVersion.current === version &&
           currentSessionVersion() === identity &&
@@ -379,6 +399,7 @@ export function PlansPage() {
       ? null
       : pendingPayment.error;
   const actionError =
+    (consent.variables?.venue === establishmentId ? consent.error : null) ??
     quoteUpgrade.error ??
     confirmUpgrade.error ??
     downgrade.error ??
@@ -562,6 +583,22 @@ export function PlansPage() {
                 </p>
               )}
 
+              {subscriptionKnown && subscription.data.status === 'active' &&
+                subscriptionCanPayPending(subscription.data) && (
+                  <p className="plan-consents-state" role="status">
+                    La renovación está pendiente. El plan se renovará cuando se confirme el pago.
+                    {subscription.data.graceEndsAt && Number.isFinite(Date.parse(subscription.data.graceEndsAt)) && (
+                      <> Si el pago sigue pendiente, la sede pasará al plan gratuito al terminar el período de gracia
+                        el{' '}
+                        <time dateTime={subscription.data.graceEndsAt}>
+                          {new Date(subscription.data.graceEndsAt).toLocaleString('es-CO', {
+                            timeZone: 'America/Bogota', dateStyle: 'long', timeStyle: 'short',
+                          })}
+                        </time> (hora de Colombia).
+                      </>
+                    )}
+                  </p>
+                )}
               {subscription.data.pendingChange && (
                 <p className="plan-consents-state">
                   Cambio programado a{' '}
@@ -573,8 +610,19 @@ export function PlansPage() {
                 </p>
               )}
 
+              {staleLink && subscriptionKnown && <p role="alert">Este enlace no corresponde a la deuda actual. Comprueba la sede seleccionada o <a href="/panel/planes">consulta tus planes</a>.</p>}
+              {subscription.data?.latestCharge?.awaitingVerification && (
+                <p role="status">Estamos verificando tu pago. Evita pagar de nuevo hasta confirmar el resultado.</p>
+              )}
+              {canPurchase && subscriptionKnown && subscription.data.status==='active' && payablePeriod && (
+                <button type="button" className="dash-payment-secondary" disabled={downgrade.isPending}
+                  onClick={()=>{
+                    if(window.confirm('¿Cancelar la renovación pendiente y pasar a Free ahora? Si ya enviaste un pago, deberá revisarse.'))
+                      downgrade.mutate('free');
+                  }}>Cancelar renovación y pasar a Free</button>
+              )}
               <div className="plan-summary-actions">
-                {canPurchase &&
+                {canPurchase && !verifying &&
                   subscriptionCanPayPending(subscription.data) &&
                   subscriptionKnown &&
                   !visiblePendingSession && (
@@ -634,6 +682,39 @@ export function PlansPage() {
                 </p>
               )}
 
+              {canPurchase && subscriptionKnown && subscription.data.status === 'active' && (
+                <div className="plan-checkout-note">
+                  <p>
+                    El débito automático está desactivado. Si autorizas la renovación, se prepara
+                    una sesión al vencer el plan y se puede reintentar tras un rechazo, como
+                    máximo una vez cada 24 horas durante los siete días de gracia. Debes confirmar
+                    el pago en DaviPay. Esta autorización no guarda tu tarjeta.
+                  </p>
+                  <button type="button" className="dash-payment-secondary"
+                    disabled={consent.isPending || subscription.isFetching}
+                    onClick={() => consent.mutate({
+                      venue: establishmentId!,
+                      grant: !subscription.data!.autoChargeConsent.granted,
+                    })}>
+                    {subscription.data.autoChargeConsent.granted
+                      ? 'Revocar autorización de cobro automático'
+                      : 'Autorizar cobro automático'}
+                  </button>
+                </div>
+              )}
+              {canPurchase && !staleLink && subscriptionKnown && establishmentId && payablePeriod &&
+                subscriptionCanPayPending(subscription.data) && !subscription.data.latestCharge?.awaitingVerification && (
+                  <ReportTransfer destination={subscription.data.transferDestination} key={payablePeriod.id} venue={establishmentId} period={payablePeriod}
+                    refresh={()=>void subscription.refetch()}/>
+                )}
+              {canPurchase && subscriptionKnown && establishmentId && subscription.data.status==='active' &&
+                !subscription.data.cancelAtPeriodEnd && !payablePeriod && (
+                  <RenewalCoupon key={establishmentId} venue={establishmentId} amount={subscription.data.couponAmountMinor}
+                    refresh={()=>void subscription.refetch()}/>
+                )}
+              {canPurchase && subscriptionKnown && establishmentId && !subscription.data.couponAmountMinor &&
+                subscription.data.hasSuspensionHistory && (subscription.data.status==='paused'||subscription.data.status==='active') &&
+                <RecoveryOffers venue={establishmentId} paused={subscription.data.status==='paused'}/>}
               <h4>Períodos</h4>
               {subscription.data.periods.length === 0 ? (
                 <p className="dash-empty">Todavía no hay períodos facturados.</p>
@@ -711,11 +792,15 @@ export function PlansPage() {
         <section className="dash-card plan-quote" aria-labelledby="plan-pending-title">
           <h3 id="plan-pending-title">Pagar período pendiente</h3>
           <p>
-            La API devolvió este pago pendiente: referencia{' '}
+            Referencia de pago{' '}
             <strong>{visiblePendingSession.reference}</strong> por{' '}
             <strong>{formatPlanAmount(visiblePendingSession.amountMinor)}</strong> (
-            {periodKeyLabel(sessionPeriodKey(visiblePendingSession))}). Abrimos el
-            checkout de DaviPay al confirmar; el portal no declara el cobro.
+            {periodKeyLabel(sessionPeriodKey(visiblePendingSession))}).
+          </p>
+          <p>
+            En DaviPay elige tarjeta o transferencia bancaria por PSE si está habilitada.
+            Si ya pagaste, verifica el estado antes de intentar de nuevo. Al confirmarse
+            el pago se detienen los reintentos de este período.
           </p>
           <div className="plan-summary-actions">
             <button
@@ -834,15 +919,21 @@ export function PlansPage() {
                 );
               }
               if (transition === 'downgrade') {
-                return (
+                const usage=subscription.data?.usage;
+                const excess=usage && (usage.spaces>plan.limits.spaces || usage.monthlyBookings>plan.limits.monthlyBookings);
+                return (<>
+                  {excess && <p role="status">El uso actual de la sede supera los límites de este plan.
+                    Tienes {usage.spaces} espacios activos y {usage.monthlyBookings} reservas este mes.
+                    El nuevo plan incluye {plan.limits.spaces} espacios y {plan.limits.monthlyBookings} reservas al mes.
+                    Los datos existentes se conservan.</p>}
                   <button
                     type="button"
                     className="dash-payment-secondary"
-                    disabled={downgrade.isPending}
-                    onClick={() => downgrade.mutate(plan)}
+                    disabled={downgrade.isPending || (plan.id!=='free' && excess)}
+                    onClick={() => downgrade.mutate(plan.id)}
                   >
                     {downgrade.isPending ? 'Programando…' : 'Programar descenso'}
-                  </button>
+                  </button></>
                 );
               }
               if (availability.reason === 'free') {
@@ -894,7 +985,7 @@ export function PlansPage() {
             refreshSubscription();
           }}
           openCheckout={(session, options) =>
-            openDavipayCheckout(session, 'onpage', options)
+            openDavipayCheckout(session, 'onpage', {...options,...paymentOpeningChecks(establishmentId!,session)})
           }
         />
       )}

@@ -143,6 +143,32 @@ describe('openDavipayCheckout', () => {
     await expect(promise).rejects.toThrow(/No se pudo cargar el checkout/);
   });
 
+  it.each(['http://checkout.epayco.co/checkout-v2.js','https://otro.example/script.js','/checkout.js'])(
+    'bloquea el script no autorizado %s antes de cargarlo en planes', async checkoutScriptUrl => {
+      const beforeOpen = vi.fn();
+      await expect(openDavipayCheckout({checkout:{...session.checkout, testMode:false, checkoutScriptUrl}},
+        'onpage',{beforeOpen})).rejects.toThrow(/checkout de DaviPay inválido/);
+      expect(dom.byUrl.size).toBe(0);
+      expect(beforeOpen).not.toHaveBeenCalled();
+    },
+  );
+
+  it('no configura una sesión vencida después de cargar el script', async () => {
+    const beforeOpen = vi.fn().mockRejectedValue(new Error('intento cerrado'));
+    const promise = openDavipayCheckout(session, 'onpage', {beforeOpen});
+    await Promise.resolve();
+    [...dom.byUrl.values()][0]?.emit('load');
+    await expect(promise).rejects.toThrow('intento cerrado');
+    expect(configure).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una segunda apertura mientras otra pestaña tiene el bloqueo', async () => {
+    const request = vi.fn((_name, _options, callback) => callback(null));
+    vi.stubGlobal('navigator', {locks:{request}});
+    await expect(openDavipayCheckout(session,'onpage',{lockKey:'test'})).rejects.toThrow(/otra pestaña/);
+    expect(configure).not.toHaveBeenCalled();
+  });
+
   it('no abre nada si la sesión cambió mientras cargaba el script', async () => {
     let identity = 7;
     const promise = openDavipayCheckout(session, 'onpage', { identity: () => identity });

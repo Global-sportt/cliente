@@ -1,0 +1,82 @@
+/** @vitest-environment jsdom */
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup,fireEvent, render, screen,waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { requestForCurrentSession } from '../../api/client';
+import { BillingPanel, billingCsv } from './BillingPanel';
+
+vi.mock('../../api/client', () => ({ requestForCurrentSession: vi.fn() }));
+
+afterEach(()=>{cleanup();vi.clearAllMocks();vi.restoreAllMocks();});
+
+const row = {
+  id: 'one',
+  venue: 'Sede central',
+  plan: 'basic',
+  status: 'grace',
+  end: null,
+  grace: null,
+  debt: '49900',
+  currency: 'COP',
+  incident: null,
+};
+
+it('protege las celdas CSV con fórmulas y comillas', () => {
+  expect(billingCsv([{ ...row, venue: ' =SUM("1")' }])).toContain(`"' =SUM(""1"")"`);
+});
+
+it('consulta bajo demanda y registra solo el motivo de la incidencia', async () => {
+  const api = vi.mocked(requestForCurrentSession).mockImplementation(async (path) => {
+    if (path === '/admin/billing') return { rows: [row], next: null };
+    if (path === '/admin/billing/metrics')
+      return { history: [], count: 1, debt: '49900', mrr: '49900', arr: '598800' };
+    return { rows: [], next: null };
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <BillingPanel />
+    </QueryClientProvider>,
+  );
+  expect(api).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Consultar facturación'));
+  fireEvent.click(await screen.findByText('Ver intentos y reportar incidencia'));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'transfer' } });
+  fireEvent.click(screen.getByText('Registrar incidencia'));
+  await screen.findByText('Incidencia registrada. El saldo se mantiene.');
+  expect(api).toHaveBeenCalledWith('/admin/billing/one/incidents', {
+    method: 'POST',
+    data: { category: 'transfer' },
+  });
+});
+
+it('distingue pagos sin comisión y solo envía el dato confirmado del extracto',async()=>{
+  const api=vi.mocked(requestForCurrentSession).mockImplementation(async path=>{
+    if(path==='/admin/billing')return {rows:[{...row,paymentPeriodId:'period-1'}],next:null};
+    if(path==='/admin/billing/metrics')return {history:[],debt:'0',count:1,mrr:'0',arr:'0',
+      settlement:{gross:'0',net:'0',fees:'0',missing:1}};
+    if(path==='/admin/billing/one/attempts')return {rows:[{
+      id:'paid1',reference:'r1',status:'paid',currency:'COP',amountMinor:'49900',statementFeeMinor:null,
+      createdAt:'2027-01-01',attempt:1,method:'DaviPay',
+    }],next:null};
+    return {};
+  });
+  vi.spyOn(window,'confirm').mockReturnValue(true);
+  render(<QueryClientProvider client={new QueryClient()}><BillingPanel/></QueryClientProvider>);
+  fireEvent.click(screen.getByText('Consultar facturación'));
+  expect(await screen.findByText(/Pagos excluidos por falta de comisión 1/)).toBeTruthy();
+  expect(screen.getByDisplayValue(/periodId=period-1/)).toBeTruthy();
+  fireEvent.click(screen.getByText('Ver intentos y reportar incidencia'));
+  fireEvent.click(await screen.findByText('Revisar pago'));
+  fireEvent.click(screen.getByText('Posible duplicado'));
+  await waitFor(()=>expect(api).toHaveBeenCalledWith('/admin/billing/attempts/paid1/reviews',
+    {method:'POST',data:{category:'duplicate'}}));
+  fireEvent.click(await screen.findByText('Registrar comisión del extracto'));
+  const input=screen.getByLabelText('Comisión en pesos colombianos');
+  fireEvent.change(input,{target:{value:'50000'}});
+  const save=screen.getByText('Guardar comisión') as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.change(input,{target:{value:'1200'}});
+  fireEvent.click(save);
+  await waitFor(()=>expect(api).toHaveBeenCalledWith('/admin/billing/attempts/paid1/fee',
+    {method:'POST',data:{amount:'1200',previous:null}}));
+});

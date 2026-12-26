@@ -12,6 +12,9 @@ import {
 } from '../../api/adminPlans';
 import { Alert } from '../../components/Alert';
 import { Field } from '../../components/Field';
+import { Campaigns } from './Campaigns';
+import { MasterTransfers } from './Transfers';
+import { BillingPanel } from './BillingPanel';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 
 const NAME_MIN = 3;
@@ -165,6 +168,9 @@ export function MasterPlansPage() {
         </div>
       </header>
 
+      <MasterTransfers />
+      <BillingPanel />
+      <Campaigns/>
       <div className="dash-split">
         <div className="dash-card">
           <h3>Catálogo</h3>

@@ -66,7 +66,7 @@ export type SubscriptionStatus =
 
 export type SubscriptionPeriodStatus = 'pending' | 'paid' | 'failed' | 'expired';
 
-export type SubscriptionChargeStatus = 'pending' | 'approved' | 'declined' | 'failed';
+export type SubscriptionChargeStatus = 'pending' | 'approved' | 'paid' | 'paid_unmatched' | 'declined' | 'failed';
 
 export interface ConsentState {
   granted: boolean;
@@ -75,6 +75,7 @@ export interface ConsentState {
 }
 
 export interface SubscriptionPeriod {
+  transferStatus?: string | null;
   id: string;
   startsAt: string;
   endsAt: string;
@@ -86,6 +87,7 @@ export interface SubscriptionPeriod {
 }
 
 export interface SubscriptionCharge {
+  awaitingVerification?: boolean;
   id: string;
   reference: string;
   status: SubscriptionChargeStatus;
@@ -97,6 +99,10 @@ export interface SubscriptionCharge {
 }
 
 export interface VenueSubscription {
+  usage?:PlanLimits;
+  hasSuspensionHistory?:boolean;
+  transferDestination?:string;
+  couponAmountMinor?:string;
   establishmentId: string;
   status: SubscriptionStatus;
   /** Plan contratado (Free si la sede nunca contrató). */
@@ -111,6 +117,7 @@ export interface VenueSubscription {
   currency: string;
   currentPeriod: { startsAt: string; endsAt: string } | null;
   nextChargeAt: string | null;
+  graceEndsAt?: string | null;
   autoRenew: boolean;
   cancelAtPeriodEnd: boolean;
   autoChargeConsent: ConsentState;
@@ -187,6 +194,8 @@ const PERIOD_STATUSES: ReadonlySet<string> = new Set([
 const CHARGE_STATUSES: ReadonlySet<string> = new Set([
   'pending',
   'approved',
+  'paid',
+  'paid_unmatched',
   'declined',
   'failed',
 ]);
@@ -483,6 +492,7 @@ function normalizePeriod(raw: unknown): SubscriptionPeriod | null {
     currency: readString(raw.currency) ?? 'COP',
     status: status as SubscriptionPeriodStatus,
     paidAt: readString(raw.paidAt),
+    ...(readString(raw.transferStatus) ? { transferStatus: readString(raw.transferStatus) } : {}),
   };
 }
 
@@ -499,6 +509,7 @@ function normalizeCharge(raw: unknown): SubscriptionCharge | null {
     id,
     reference,
     status: status as SubscriptionChargeStatus,
+    ...(raw.awaitingVerification === true || status === 'paid_unmatched' ? { awaitingVerification: true } : {}),
     amountMinor,
     currency: readString(raw.currency) ?? 'COP',
     providerStatus: readString(raw.providerStatus),
@@ -560,6 +571,10 @@ function normalizeSubscription(
   return {
     establishmentId,
     status: status as SubscriptionStatus,
+    ...(data.hasSuspensionHistory===true?{hasSuspensionHistory:true}:{}),
+    ...(normalizeLimits(data.usage)?{usage:normalizeLimits(data.usage)!}:{}),
+    ...(readString(data.transferDestination) ? {transferDestination:readString(data.transferDestination)!}:{}),
+    ...(readMinor(data.couponAmountMinor) ? {couponAmountMinor:readMinor(data.couponAmountMinor)!}:{}),
     planId,
     planName,
     effectivePlanId,
@@ -573,6 +588,7 @@ function normalizeSubscription(
         ? { startsAt: periodStartsAt, endsAt: periodEndsAt }
         : null,
     nextChargeAt: readString(data.nextChargeAt),
+    graceEndsAt: readString(data.graceEndsAt),
     autoRenew: readBoolean(data.autoRenew),
     cancelAtPeriodEnd: readBoolean(data.cancelAtPeriodEnd),
     autoChargeConsent: normalizeConsentState(data.autoChargeConsent),
@@ -606,6 +622,14 @@ export async function fetchVenueSubscription(
 ): Promise<VenueSubscription> {
   const data = await requestForCurrentSession<unknown>(
     subscriptionPath(establishmentId),
+  );
+  return normalizeSubscription(data, establishmentId);
+}
+
+export async function setRenewalConsent(establishmentId: string, grant: boolean): Promise<VenueSubscription> {
+  const data = await requestForCurrentSession<unknown>(
+    `${subscriptionPath(establishmentId)}/auto-charge-consent`,
+    { method: grant ? 'POST' : 'DELETE' },
   );
   return normalizeSubscription(data, establishmentId);
 }
@@ -701,11 +725,34 @@ export async function startSubscription(
  * Reutiliza la sesión viva del período pendiente o abre el siguiente intento
  * tras un rechazo definitivo. Sin período pendiente responde 409.
  */
+export function paymentOpeningChecks(venue: string, session: SubscriptionCheckout) {
+  const id = session.chargeId;
+  return {
+    lockKey: 'subscription-payment-' + session.subscriptionId,
+    beforeOpen: async () => {
+      const result = await requestForCurrentSession<{valid:boolean;chargeId:string}>(
+        subscriptionPath(venue, '/attempts/' + encodeURIComponent(id) + '/validate'),
+        { method: 'POST', data: {} },
+      );
+      if (result?.valid !== true || result.chargeId !== id) {
+        throw new Error('No se pudo verificar el intento de pago. Actualiza el plan.');
+      }
+    },
+  };
+}
+
+export async function reportTransfer(venue:string,periodId:string,reference:string) {
+  return requestForCurrentSession<{id:string;status:string}>(subscriptionPath(venue,'/transfers'),{
+    method:'POST',data:{periodId,reference},
+  });
+}
+
 export async function startPendingPayment(
-  establishmentId: string,
+  establishmentId: string, expectedPeriodId?: string,
 ): Promise<SubscriptionCheckout> {
   const data = await requestForCurrentSession<unknown>(
-    subscriptionPath(establishmentId, '/payment-session'),
+    subscriptionPath(establishmentId, '/payment-session') +
+      (expectedPeriodId ? '?periodId='+encodeURIComponent(expectedPeriodId) : ''),
     { method: 'POST', data: {} },
   );
   return normalizeCheckout(data);

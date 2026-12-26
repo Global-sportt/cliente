@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   quotePlanUpgrade: vi.fn(),
   confirmPlanUpgrade: vi.fn(),
   schedulePlanDowngrade: vi.fn(),
+  setRenewalConsent: vi.fn(),
   startPendingPayment: vi.fn(),
   startSubscription: vi.fn(),
 }));
@@ -150,12 +151,12 @@ const pendingSubscription: VenueSubscription = {
   effectiveLimits: { spaces: 1, monthlyBookings: 50 },
 };
 
-function renderPage() {
+function renderPage(path='/panel/planes') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const tree = () => (
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <QueryClientProvider client={client}>
         <PlansPage />
       </QueryClientProvider>
@@ -330,6 +331,26 @@ describe('PlansPage', () => {
 
     await waitFor(() => expect(api.schedulePlanDowngrade).toHaveBeenCalledWith('est-1', 'free'));
     expect(await screen.findByText(/Descenso programado para el/)).toBeTruthy();
+  });
+
+  it('un enlace de otro período no abre la deuda actual',async()=>{
+    api.fetchVenueSubscription.mockResolvedValue({...pendingSubscription,
+      periods:[{...subscription.periods[0],status:'pending',paidAt:null}]});
+    renderPage('/panel/planes?periodId=anterior');
+    expect(await screen.findByText(/Este enlace no corresponde/)).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Pagar período pendiente'})).toBeNull();
+    expect(api.startPendingPayment).not.toHaveBeenCalled();
+  });
+
+  it('impide otro pago mientras el proveedor verifica la transacción', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...pendingSubscription, latestCharge: {
+        ...subscription.latestCharge!, status:'pending', awaitingVerification:true,
+      },
+    });
+    renderPage();
+    expect(await screen.findByText(/Estamos verificando tu pago/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name:'Pagar período pendiente' })).toBeNull();
   });
 
   it('muestra la referencia y el importe reales y solo abre el pago al confirmar', async () => {
@@ -556,6 +577,33 @@ describe('PlansPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Básico' })).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'Continuar al pago' })).toBeTruthy();
+  });
+
+  it('permite revocar el consentimiento sin crear una sesión', async () => {
+    api.setRenewalConsent.mockResolvedValue(subscription);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Revocar autorización de cobro automático' }));
+    await waitFor(() => expect(api.setRenewalConsent).toHaveBeenCalledWith(subscription.establishmentId, false));
+    expect(api.startPendingPayment).not.toHaveBeenCalled();
+  });
+
+  it('permite pagar la renovación durante la vigencia del plan sin abrir el checkout automáticamente', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...subscription,
+      graceEndsAt: '2027-01-08T12:00:00.000Z',
+      periods: [{
+        ...subscription.periods[0], status: 'pending', paidAt: null,
+        startsAt: subscription.currentPeriod!.endsAt, dueAt: subscription.currentPeriod!.endsAt,
+        endsAt: '2027-02-01T12:00:00.000Z',
+      }],
+    });
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    expect(screen.getByText(/período de gracia/).querySelector('time')?.dateTime).toBe('2027-01-08T12:00:00.000Z');
+    await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/transferencia bancaria por PSE/)).toBeTruthy();
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
   });
 
   it('deja de ofrecer pagar el período pendiente si falla la verificación del estado', async () => {
