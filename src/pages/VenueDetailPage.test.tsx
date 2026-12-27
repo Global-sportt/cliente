@@ -10,6 +10,9 @@ import { VenueDetailPage } from './VenueDetailPage';
 const api = vi.hoisted(() => ({
   fetchPublicVenue: vi.fn(),
   findVenuePaymentBooking: vi.fn(),
+  fetchVenueReviews: vi.fn(),
+  fetchMyVenueReview: vi.fn(),
+  saveVenueReview: vi.fn(),
   auth: { state: null as null | { status: 'authenticated' } },
 }));
 
@@ -21,6 +24,16 @@ vi.mock('../api/geo', async (importOriginal) => {
 vi.mock('../api/myPendingBooking', () => ({
   findVenuePaymentBooking: api.findVenuePaymentBooking,
 }));
+
+vi.mock('../api/reviews', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/reviews')>();
+  return {
+    ...actual,
+    fetchVenueReviews: api.fetchVenueReviews,
+    fetchMyVenueReview: api.fetchMyVenueReview,
+    saveVenueReview: api.saveVenueReview,
+  };
+});
 
 vi.mock('../auth/AuthProvider', () => ({
   useOptionalAuth: () => api.auth.state,
@@ -97,6 +110,19 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.auth.state = null;
   api.findVenuePaymentBooking.mockResolvedValue(null);
+  api.fetchVenueReviews.mockResolvedValue({
+    items: [],
+    nextCursor: null,
+    hasMore: false,
+    ratingAverage: null,
+    ratingCount: 0,
+  });
+  api.fetchMyVenueReview.mockResolvedValue({
+    review: null,
+    canReview: false,
+    ratingAverage: null,
+    ratingCount: 0,
+  });
   vi.stubEnv('VITE_APP_IOS_URL', '');
   vi.stubEnv('VITE_APP_ANDROID_URL', '');
   vi.stubEnv('VITE_APP_WEB_URL', '');
@@ -228,5 +254,74 @@ describe('VenueDetailPage', () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText('Horarios por confirmar.')).toBeTruthy();
+  });
+
+  it('muestra el promedio de estrellas y las reseñas públicas de la sede', async () => {
+    api.fetchPublicVenue.mockResolvedValue(
+      venueDetail({ ratingAverage: 4.3, ratingCount: 2 }),
+    );
+    api.fetchVenueReviews.mockResolvedValue({
+      items: [
+        {
+          id: 'rev-1',
+          rating: 5,
+          comment: 'Canchas impecables',
+          authorName: 'Ana R.',
+          createdAt: '2026-12-20T14:00:00.000Z',
+          updatedAt: '2026-12-20T14:00:00.000Z',
+        },
+      ],
+      nextCursor: null,
+      hasMore: false,
+      ratingAverage: 4.3,
+      ratingCount: 2,
+    });
+
+    renderDetail();
+
+    expect(
+      await screen.findByRole('heading', { name: 'Reseñas' }),
+    ).toBeTruthy();
+    expect(await screen.findByText('Canchas impecables')).toBeTruthy();
+    expect(screen.getByText('Ana R.')).toBeTruthy();
+    // El promedio se pinta en la cabecera y en el resumen de la sección.
+    expect(
+      screen.getAllByRole('img', { name: '4.3 de 5 estrellas, 2 reseñas' }),
+    ).toHaveLength(2);
+    expect(
+      screen.getByRole('img', { name: '5.0 de 5 estrellas' }),
+    ).toBeTruthy();
+  });
+
+  it('sin sesión invita a iniciar sesión y no consulta la reseña propia', async () => {
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+
+    renderDetail();
+
+    expect(
+      await screen.findByText(/Inicia sesión/),
+    ).toBeTruthy();
+    expect(api.fetchMyVenueReview).not.toHaveBeenCalled();
+  });
+
+  it('con sesión y reserva completada ofrece el formulario de calificación', async () => {
+    api.auth.state = { status: 'authenticated' };
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+    api.fetchMyVenueReview.mockResolvedValue({
+      review: null,
+      canReview: true,
+      ratingAverage: null,
+      ratingCount: 0,
+    });
+
+    renderDetail();
+
+    expect(
+      await screen.findByRole('button', { name: 'Calificar con 5 estrellas' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Publicar reseña' }),
+    ).toBeTruthy();
+    expect(api.fetchMyVenueReview).toHaveBeenCalledWith('est-1');
   });
 });

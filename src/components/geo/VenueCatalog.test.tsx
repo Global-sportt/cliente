@@ -48,6 +48,8 @@ function venue(overrides: Partial<PublicVenueSummary> = {}): PublicVenueSummary 
     primaryColor: null,
     secondaryColor: null,
     bannerUrl: null,
+    ratingAverage: null,
+    ratingCount: 0,
     ...overrides,
   };
 }

@@ -107,8 +107,33 @@ describe('normalizeVenueList', () => {
         primaryColor: null,
         secondaryColor: null,
         bannerUrl: null,
+        ratingAverage: null,
+        ratingCount: 0,
       },
     ]);
+  });
+
+  it('publica el promedio de estrellas que envía el servicio', () => {
+    const [venue] = normalizeVenueList({
+      items: [
+        { slug: 'sede-1', name: 'Sede 1', ratingAverage: 4.26, ratingCount: 7 },
+      ],
+    }).items;
+
+    expect(venue.ratingAverage).toBe(4.3);
+    expect(venue.ratingCount).toBe(7);
+  });
+
+  it('descarta un promedio fuera de rango en vez de inventar estrellas', () => {
+    for (const ratingAverage of [0, 7, 'alta', null]) {
+      const [venue] = normalizeVenueList({
+        items: [
+          { slug: 'sede-1', name: 'Sede 1', ratingAverage, ratingCount: 3 },
+        ],
+      }).items;
+
+      expect(venue.ratingAverage).toBeNull();
+    }
   });
 
   it('tolera respuestas vacías o inválidas sin inventar sedes', () => {
@@ -182,6 +207,18 @@ describe('normalizeVenueDetail', () => {
 
     expect(venue.spaces[0].photoUrl).toBe('https://cdn.example/s1.jpg');
     expect(venue.spaces[0].operatingHours).toEqual([]);
+  });
+
+  it('publica el promedio y el número de reseñas de la ficha', () => {
+    const venue = normalizeVenueDetail({
+      slug: 'sede-1',
+      name: 'Sede 1',
+      ratingAverage: 5,
+      ratingCount: 2,
+    });
+
+    expect(venue.ratingAverage).toBe(5);
+    expect(venue.ratingCount).toBe(2);
   });
 });
 

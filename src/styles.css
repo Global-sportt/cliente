@@ -10819,6 +10819,196 @@ a.odash-action:hover {
   list-style: none;
 }
 
+
+/* Valoraciones y reseñas de sede */
+
+.geo-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.geo-rating-stars {
+  position: relative;
+  display: inline-block;
+  line-height: 1;
+  font-size: 16px;
+  letter-spacing: 1px;
+}
+
+.geo-rating-base {
+  color: var(--line-strong);
+}
+
+.geo-rating-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: #f5a623;
+}
+
+.geo-rating-text {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.geo-rating-value {
+  color: var(--blue-deep);
+  font-weight: 700;
+}
+
+.geo-rating-count {
+  color: var(--muted);
+}
+
+.geo-venue-rating {
+  margin: 2px 0 8px;
+}
+
+.geo-detail-rating {
+  margin: 0 0 10px;
+}
+
+.geo-detail-rating .geo-rating {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.geo-detail-rating .geo-rating-base {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.geo-detail-rating .geo-rating-value {
+  color: #fff;
+}
+
+.geo-detail-rating .geo-rating-count {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.geo-reviews-summary {
+  margin: 0 0 16px;
+}
+
+.geo-reviews-login {
+  margin: 0 0 16px;
+  color: var(--ink-soft);
+}
+
+.geo-review-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 20px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+}
+
+.geo-review-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.geo-review-fieldset legend {
+  margin-bottom: 8px;
+  color: var(--blue-deep);
+  font-weight: 600;
+}
+
+.geo-review-picker {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.geo-review-star {
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--line-strong);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.geo-review-star--on {
+  color: #f5a623;
+}
+
+.geo-review-star:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.geo-review-comment {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.geo-review-comment textarea {
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.geo-review-saved {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 14px;
+}
+
+.geo-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.geo-review {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.geo-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.geo-review-author {
+  margin: 0;
+  color: var(--blue-deep);
+  font-weight: 600;
+}
+
+.geo-review-date {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.geo-review-text {
+  margin: 0;
+  color: var(--ink);
+  white-space: pre-line;
+}
+
 .geo-directory li,
 .geo-sitemap-grid li {
   display: flex;
