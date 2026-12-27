@@ -1,6 +1,6 @@
 import { billingKeys } from './billingKeys';
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { requestForCurrentSession, shouldRetry } from '../../api/client';
 import { CHARGE_STATUS_LABEL, formatBillingDate, formatPlanAmount } from '../../lib/plans';
 import { chargeOutcomeUncertain } from '../../lib/subscriptionCheckout';
@@ -103,17 +103,21 @@ export function billingCsv(rows: Row[]) {
 
 export function BillingPanel() {
   const [open, setOpen] = useState(false);
+  // Mientras se registra una incidencia (envío o relectura posterior) no se
+  // desmonta el informe: al volver a montarlo se perdería el envío en curso y
+  // la misma incidencia podría registrarse dos veces.
+  const incidentPending = useIsMutating({ mutationKey: billingKeys.incidents }) > 0;
   return (
     <div className="dash-card billing-tools" id="cartera">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" aria-expanded={open} disabled={incidentPending} onClick={() => setOpen(!open)}>
         {open ? 'Ocultar facturación' : 'Consultar facturación'}
       </button>
-      {open && <BillingReport />}
+      {open && <BillingReport incidentPending={incidentPending} />}
     </div>
   );
 }
 
-function BillingReport() {
+function BillingReport({ incidentPending }: { incidentPending: boolean }) {
   const [after, setAfter] = useState('');
   const [selected, select] = useState('');
   const query = useQuery({
@@ -211,19 +215,23 @@ function BillingReport() {
                   {formatBillingDate(row.incident.createdAt)}
                 </p>
               )}
-              <button type="button" onClick={() => select(selected === row.id ? '' : row.id)}>
+              <button
+                type="button"
+                disabled={incidentPending}
+                onClick={() => select(selected === row.id ? '' : row.id)}
+              >
                 {selected === row.id ? 'Cerrar' : 'Ver intentos y reportar incidencia'}
               </button>
               {selected === row.id && <Attempts id={row.id} refresh={() => query.refetch()} />}
             </article>
           ))}
           {after && (
-            <button type="button" onClick={() => change('')}>
+            <button type="button" disabled={incidentPending} onClick={() => change('')}>
               Volver al inicio
             </button>
           )}
           {query.data.next && (
-            <button type="button" onClick={() => change(query.data.next!)}>
+            <button type="button" disabled={incidentPending} onClick={() => change(query.data.next!)}>
               Siguiente página
             </button>
           )}
@@ -244,6 +252,7 @@ function Attempts({ id, refresh }: { id: string; refresh: () => unknown }) {
     queryFn: () => requestForCurrentSession<Page<Attempt>>(base + '/attempts' + cursor(after)),
   });
   const report = useMutation({
+    mutationKey: billingKeys.incident(id),
     mutationFn: () =>
       requestForCurrentSession(base + '/incidents', { method: 'POST', data: { category } }),
     onSuccess: () => {

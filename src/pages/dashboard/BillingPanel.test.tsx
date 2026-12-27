@@ -100,6 +100,49 @@ it('mantiene pendiente el registro mientras se relee tras una respuesta incierta
   expect(portfolioReads).toBe(2);
 });
 
+it('bloquea el cierre, la paginación y el propio panel mientras la incidencia está pendiente', async () => {
+  const api = vi.mocked(requestForCurrentSession);
+  let releaseIncident: (() => void) | null = null;
+  api.mockImplementation(async (path) => {
+    if (path === '/admin/billing') return { rows: [row], next: 'cursor-2' };
+    if (path === '/admin/billing/metrics')
+      return { history: [], count: 1, debt: '0', mrr: '0', arr: '0' };
+    if (path === '/admin/billing/one/incidents') {
+      await new Promise<void>((resolve) => {
+        releaseIncident = resolve;
+      });
+      return {};
+    }
+    return { rows: [], next: null };
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <BillingPanel />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByText('Consultar facturación'));
+  fireEvent.click(await screen.findByText('Ver intentos y reportar incidencia'));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'transfer' } });
+  fireEvent.click(screen.getByText('Registrar incidencia'));
+  await waitFor(() => expect(releaseIncident).not.toBeNull());
+  const close = () => screen.getByText('Cerrar') as HTMLButtonElement;
+  const next = () => screen.getByText('Siguiente página') as HTMLButtonElement;
+  const hide = () => screen.getByText('Ocultar facturación') as HTMLButtonElement;
+  // Mientras el envío sigue en curso no se desmonta el formulario: al remontarlo
+  // se perdería el estado pendiente y otra vez se podría registrar la incidencia.
+  expect(close().disabled).toBe(true);
+  expect(next().disabled).toBe(true);
+  expect(hide().disabled).toBe(true);
+  fireEvent.click(close());
+  expect(screen.getByText('Registrar incidencia')).toBeTruthy();
+  releaseIncident!();
+  await screen.findByText('Incidencia registrada. El saldo se mantiene.');
+  await waitFor(() => expect(hide().disabled).toBe(false));
+  expect(close().disabled).toBe(false);
+  expect(next().disabled).toBe(false);
+  expect(api.mock.calls.filter(([path]) => path === '/admin/billing/one/incidents')).toHaveLength(1);
+});
+
 it('distingue pagos sin comisión y solo envía el dato confirmado del extracto',async()=>{
   const api=vi.mocked(requestForCurrentSession).mockImplementation(async path=>{
     if(path==='/admin/billing')return {rows:[{...row,paymentPeriodId:'period-1'}],next:null};
