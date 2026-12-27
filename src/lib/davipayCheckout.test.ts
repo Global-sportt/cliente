@@ -169,6 +169,26 @@ describe('openDavipayCheckout', () => {
     expect(configure).not.toHaveBeenCalled();
   });
 
+  it('no abre el checkout si la sesión cambia mientras espera el bloqueo de otra pestaña', async () => {
+    let identity = 3;
+    const request = vi.fn(async (_name: unknown, _options: unknown, callback: (lock: unknown) => Promise<boolean>) => {
+      // El logout ocurre entre pedir el bloqueo y obtenerlo.
+      identity = 4;
+      return callback({ name: 'test' });
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+
+    const promise = openDavipayCheckout(session, 'onpage', {
+      lockKey: 'test',
+      identity: () => identity,
+    });
+    await Promise.resolve();
+    [...dom.byUrl.values()][0]?.emit('load');
+
+    await expect(promise).resolves.toBe(false);
+    expect(configure).not.toHaveBeenCalled();
+  });
+
   it('no abre nada si la sesión cambió mientras cargaba el script', async () => {
     let identity = 7;
     const promise = openDavipayCheckout(session, 'onpage', { identity: () => identity });

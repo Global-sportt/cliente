@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { requestForCurrentSession } from '../../api/client';
 import { formatPlanAmount, formatBillingDate } from '../../lib/plans';
+import { chargeOutcomeUncertain } from '../../lib/subscriptionCheckout';
 
 const base = '/admin/billing/campaigns';
 type Campaign = {
@@ -155,7 +156,7 @@ export function RenewalCoupon({
 }: {
   venue: string;
   amount?: string;
-  refresh: () => void;
+  refresh: () => unknown;
 }) {
   const [code, setCode] = useState('');
   const client = useQueryClient();
@@ -166,8 +167,17 @@ export function RenewalCoupon({
         { method: 'POST', data: { code: code.trim().toUpperCase() } },
       ),
     onSuccess: () => Promise.all([refresh(), client.invalidateQueries({queryKey:billingKeys.venueOffers(venue)})]),
+    onError: async (error) => {
+      // Red, timeout o 5xx: la API pudo reservar el cupón aunque no llegara la
+      // respuesta. No es un rechazo confirmado: se espera la nueva lectura de la
+      // suscripción y hasta entonces la mutación sigue pendiente, sin permitir
+      // otro intento. Un 409 legítimo conserva su mensaje de rechazo.
+      if (!chargeOutcomeUncertain(error)) return;
+      await refresh();
+    },
     retry: false,
   });
+  const uncertain = apply.isError && chargeOutcomeUncertain(apply.error);
   const price = amount;
   if (price)
     return (
@@ -191,7 +201,12 @@ export function RenewalCoupon({
       >
         Reservar cupón
       </button>
-      {apply.error && (
+      {uncertain ? (
+        <p role="alert">
+          No recibimos la respuesta del proveedor. Consultamos tu suscripción: verifica el
+          descuento antes de reservar otro cupón.
+        </p>
+      ) : apply.error && (
         <p role="alert">
           El cupón no está disponible para esta renovación. Verifica el código, el plan y la
           vigencia.

@@ -43,6 +43,7 @@ vi.mock('../../auth/usePermissions', () => ({
   }),
 }));
 
+import { subscriptionKeys } from '../../api/subscriptions';
 import { PlansPage } from './PlansPage';
 
 const catalog: PlanCatalog = {
@@ -333,6 +334,68 @@ describe('PlansPage', () => {
     expect(await screen.findByText(/Descenso programado para el/)).toBeTruthy();
   });
 
+  it('invalida las capacidades de la sede cuando el descenso deja Free efectivo de inmediato', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...subscription,
+      periods: [{
+        ...subscription.periods[0],
+        startsAt: subscription.currentPeriod!.endsAt,
+        endsAt: '2027-02-01T12:00:00.000Z',
+        dueAt: subscription.currentPeriod!.endsAt,
+        status: 'pending',
+        paidAt: null,
+      }],
+    });
+    api.schedulePlanDowngrade.mockResolvedValue({
+      ...subscription,
+      status: 'expired',
+      planId: 'free',
+      planName: 'Gratuito',
+      effectivePlanId: 'free',
+      effectivePlanName: 'Gratuito',
+      effectiveLimits: { spaces: 1, monthlyBookings: 50 },
+      currentPeriod: null,
+      pendingChange: null,
+      cancelAtPeriodEnd: true,
+    });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { client } = renderPage();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    fireEvent.click(await screen.findByText('Renovación y permisos'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Cancelar renovación y pasar a Free' }),
+    );
+
+    await waitFor(() => expect(api.schedulePlanDowngrade).toHaveBeenCalledWith('est-1', 'free'));
+    // El menú se dibuja con las capacidades del plan efectivo: al quedar Free
+    // hay que releerlas y no conservar las del plan anterior.
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: subscriptionKeys.capabilities('est-1'),
+      }),
+    );
+    expect(await screen.findByText(/Renovación cancelada\. La sede ya está en Free/)).toBeTruthy();
+  });
+
+  it('no invalida las capacidades si el descenso queda programado sin cambiar el plan efectivo', async () => {
+    api.schedulePlanDowngrade.mockResolvedValue({
+      ...subscription,
+      pendingChange: { planId: 'free', effectiveAt: '2027-01-01T12:00:00.000Z' },
+      cancelAtPeriodEnd: true,
+    });
+    const { client } = renderPage();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Programar descenso' }));
+
+    await waitFor(() => expect(api.schedulePlanDowngrade).toHaveBeenCalledWith('est-1', 'free'));
+    expect(await screen.findByText(/Descenso programado para el/)).toBeTruthy();
+    expect(invalidate).not.toHaveBeenCalledWith({
+      queryKey: subscriptionKeys.capabilities('est-1'),
+    });
+  });
+
   it('un enlace de otro período no abre la deuda actual',async()=>{
     api.fetchVenueSubscription.mockResolvedValue({...pendingSubscription,
       periods:[{...subscription.periods[0],status:'pending',paidAt:null}]});
@@ -621,8 +684,8 @@ describe('PlansPage', () => {
   it('permite pagar la renovación durante la vigencia del plan sin abrir el checkout automáticamente', async () => {
     api.fetchVenueSubscription.mockResolvedValue({
       ...subscription,
-      timezone: 'America/Lima',
-      graceEndsAt: '2027-01-08T12:00:00.000Z',
+      timezone: 'Europe/Madrid',
+      graceEndsAt: '2027-01-08T02:00:00.000Z',
       periods: [{
         ...subscription.periods[0], status: 'pending', paidAt: null,
         startsAt: subscription.currentPeriod!.endsAt, dueAt: subscription.currentPeriod!.endsAt,
@@ -632,8 +695,14 @@ describe('PlansPage', () => {
     api.startPendingPayment.mockResolvedValue(checkoutSession);
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
-    expect(screen.getByText(/período de gracia/).textContent).toContain('America/Lima');
-    expect(screen.getByText(/período de gracia/).querySelector('time')?.dateTime).toBe('2027-01-08T12:00:00.000Z');
+    expect(screen.getByText(/período de gracia/).textContent).toContain('Europe/Madrid');
+    // La fecha visible se lee en la zona de la sede: 8 de enero a las 3:00 en
+    // Madrid, no el 7 de enero a las 9 de la noche de Bogotá.
+    const grace = screen.getByText(/período de gracia/);
+    expect(grace.textContent).toContain('8 de enero de 2027');
+    expect(grace.textContent).toContain('3:00');
+    expect(grace.textContent).not.toContain('7 de enero');
+    expect(grace.querySelector('time')?.dateTime).toBe('2027-01-08T02:00:00.000Z');
     await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/transferencia bancaria por PSE/)).toBeTruthy();
     expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
@@ -885,6 +954,85 @@ describe('PlansPage', () => {
 
     settleOpen();
     await waitFor(() => expect(screen.queryByText('ref-1')).toBeNull());
+  });
+
+  it('no ofrece contratar mientras la transferencia de otro período sigue en verificación', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...pendingSubscription,
+      planId: 'free',
+      planName: 'Gratuito',
+      periods: [{
+        ...subscription.periods[0],
+        status: 'pending',
+        paidAt: null,
+        transferStatus: 'pending',
+      }],
+    });
+    renderPage();
+
+    expect(await screen.findByText('Pago en verificación')).toBeTruthy();
+    expect(await screen.findByText(/no contratamos ni cambiamos tu plan/)).toBeTruthy();
+    const contract = screen.getAllByRole('button', { name: 'Contratar este plan' }) as HTMLButtonElement[];
+    expect(contract.length).toBeGreaterThan(0);
+    expect(contract.every((button) => button.disabled)).toBe(true);
+    fireEvent.click(contract[0]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('no cotiza ni programa cambios de plan mientras hay un pago en verificación', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({
+      ...subscription,
+      periods: [{
+        ...subscription.periods[0],
+        startsAt: subscription.currentPeriod!.endsAt,
+        endsAt: '2027-02-01T12:00:00.000Z',
+        dueAt: subscription.currentPeriod!.endsAt,
+        status: 'pending',
+        paidAt: null,
+        transferStatus: 'pending',
+      }],
+    });
+    api.quotePlanUpgrade.mockResolvedValue(quote);
+    renderPage();
+
+    expect(await screen.findByText('Pago en verificación')).toBeTruthy();
+    const upgrade = screen.getByRole('button', { name: 'Ascender de plan' }) as HTMLButtonElement;
+    expect(upgrade.disabled).toBe(true);
+    fireEvent.click(upgrade);
+    expect(api.quotePlanUpgrade).not.toHaveBeenCalled();
+
+    const downgrade = screen.getByRole('button', { name: 'Programar descenso' }) as HTMLButtonElement;
+    expect(downgrade.disabled).toBe(true);
+    fireEvent.click(downgrade);
+    expect(api.schedulePlanDowngrade).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Renovación y permisos'));
+    const toFree = screen.getByRole('button', {
+      name: 'Cancelar renovación y pasar a Free',
+    }) as HTMLButtonElement;
+    expect(toFree.disabled).toBe(true);
+    fireEvent.click(toFree);
+    expect(api.schedulePlanDowngrade).not.toHaveBeenCalled();
+  });
+
+  it('no permite confirmar una cotización abierta mientras hay un pago en verificación', async () => {
+    api.fetchVenueSubscription
+      .mockResolvedValueOnce(subscription)
+      .mockResolvedValue({
+        ...subscription,
+        latestCharge: { ...subscription.latestCharge!, awaitingVerification: true },
+      });
+    api.quotePlanUpgrade.mockResolvedValue(quote);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ascender de plan' }));
+    expect(await screen.findByRole('button', { name: 'Confirmar y pagar' })).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Verificar estado' })[0]);
+
+    expect(await screen.findByText(/no enviamos el cobro de esta cotización/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Confirmar y pagar' })).toBeNull();
+    expect(api.confirmPlanUpgrade).not.toHaveBeenCalled();
   });
 
   it('no ofrece contratar ni pagar el plan sin establishment:update', async () => {

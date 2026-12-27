@@ -182,7 +182,13 @@ export function SubscriptionCheckoutDialog({
       startSubscription(establishmentId, { planId: plan.id, periodicity }),
     onSuccess: (session, method) => {
       if (method === 'transfer') {
-        if (!closed.current && sessionStillCurrent()) onTransfer?.();
+        // El período ya existe: aunque el diálogo se haya cerrado mientras la
+        // API respondía, el padre debe releer la suscripción para no seguir
+        // ofreciendo otra contratación. Navegar y hacer scroll solo vale con
+        // el diálogo abierto y la misma sesión vigente.
+        if (!sessionStillCurrent()) return;
+        onVerify?.();
+        if (!closed.current) onTransfer?.();
         return;
       }
       // Guarda la sesión antes de abrir el SDK: si la apertura falla, el alta

@@ -15,6 +15,7 @@ import {
   startSubscription,
 } from './subscriptions';
 import { installTransport } from './testTransport';
+import { ApiError } from './client';
 
 let transport: ReturnType<typeof installTransport>;
 
@@ -497,6 +498,38 @@ describe('contratación', () => {
     expect(checkout.checkout.sessionId).toBe('session-1');
     expect(checkout.checkout.testMode).toBe(true);
     expect(checkout.amountMinor).toBe('49900');
+  });
+
+  it('un 403 del alta llega como ApiError con su estado', async () => {
+    transport.setHandler(() => ({
+      status: 403,
+      data: { code: 'PLAN_NOT_AVAILABLE', message: 'El plan no está disponible.' },
+    }));
+
+    const failure = startSubscription('est-1', {
+      planId: 'basic',
+      periodicity: 'monthly',
+    });
+
+    await expect(failure).rejects.toBeInstanceOf(ApiError);
+    await expect(failure).rejects.toMatchObject({
+      status: 403,
+      code: 'PLAN_NOT_AVAILABLE',
+    });
+    expect(transport.requests).toHaveLength(1);
+  });
+
+  it('un timeout del alta llega como ApiError con status 0 y code TIMEOUT', async () => {
+    transport.setHandler(() => ({ error: 'timeout' }));
+
+    const failure = startSubscription('est-1', {
+      planId: 'basic',
+      periodicity: 'monthly',
+    });
+
+    await expect(failure).rejects.toBeInstanceOf(ApiError);
+    await expect(failure).rejects.toMatchObject({ status: 0, code: 'TIMEOUT' });
+    expect(transport.requests).toHaveLength(1);
   });
 
   it('no acepta una sesión sin `sessionId`: no se finge una compra', async () => {

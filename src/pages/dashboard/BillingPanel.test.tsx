@@ -5,7 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { requestForCurrentSession } from '../../api/client';
 import { BillingPanel, billingCsv } from './BillingPanel';
 
-vi.mock('../../api/client', () => ({ requestForCurrentSession: vi.fn() }));
+vi.mock('../../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/client')>();
+  return { ...actual, requestForCurrentSession: vi.fn() };
+});
 
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.restoreAllMocks();});
 

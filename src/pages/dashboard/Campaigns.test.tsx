@@ -1,11 +1,14 @@
 /** @vitest-environment jsdom */
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { requestForCurrentSession } from '../../api/client';
+import { ApiError, requestForCurrentSession } from '../../api/client';
 import { Campaigns, RenewalCoupon } from './Campaigns';
 
-vi.mock('../../api/client', () => ({ requestForCurrentSession: vi.fn() }));
+vi.mock('../../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/client')>();
+  return { ...actual, requestForCurrentSession: vi.fn() };
+});
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
 
 it('reserva el cupón con el código de la sede y espera el precio actualizado de la suscripción', async () => {
@@ -20,6 +23,45 @@ it('reserva el cupón con el código de la sede y espera el precio actualizado d
   expect(screen.queryByText(/44[.]910/)).toBeNull();
   expect(api).toHaveBeenCalledWith('/establishments/abc/subscription/coupon',
     {method:'POST',data:{code:'RENUEVA'}});
+});
+
+it('ante un fallo de red espera la nueva lectura de la suscripción antes de permitir otro intento', async () => {
+  vi.mocked(requestForCurrentSession).mockRejectedValue(
+    new ApiError(0, { status: 0, code: 'NETWORK_ERROR', message: 'Sin conexión.' }),
+  );
+  let release!: () => void;
+  const refresh = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <RenewalCoupon venue="abc" refresh={refresh}/>
+  </QueryClientProvider>);
+  fireEvent.click(screen.getByText('Aplicar cupón a la próxima renovación'));
+  fireEvent.change(screen.getByLabelText('Código de cupón'), {target:{value:'renueva'}});
+  const submit = screen.getByRole('button', {name:'Reservar cupón'}) as HTMLButtonElement;
+  fireEvent.click(submit);
+
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  expect(submit.disabled).toBe(true);
+  expect(screen.queryByText(/no está disponible/)).toBeNull();
+
+  release();
+  expect((await screen.findByRole('alert')).textContent).toContain('No recibimos la respuesta del proveedor');
+  await waitFor(() => expect(submit.disabled).toBe(false));
+});
+
+it('un 409 sigue siendo un rechazo confirmado del cupón', async () => {
+  vi.mocked(requestForCurrentSession).mockRejectedValue(
+    new ApiError(409, { status: 409, code: 'COUPON_UNAVAILABLE', message: 'Cupón no disponible.' }),
+  );
+  const refresh = vi.fn();
+  render(<QueryClientProvider client={new QueryClient()}>
+    <RenewalCoupon venue="abc" refresh={refresh}/>
+  </QueryClientProvider>);
+  fireEvent.click(screen.getByText('Aplicar cupón a la próxima renovación'));
+  fireEvent.change(screen.getByLabelText('Código de cupón'), {target:{value:'renueva'}});
+  fireEvent.click(screen.getByRole('button', {name:'Reservar cupón'}));
+
+  expect((await screen.findByRole('alert')).textContent).toContain('El cupón no está disponible para esta renovación');
+  expect(refresh).not.toHaveBeenCalled();
 });
 
 it('el Maestro confirma los límites y la vigencia en hora de Colombia', async () => {

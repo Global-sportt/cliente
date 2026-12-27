@@ -146,13 +146,27 @@ export const openDavipayCheckout = async (
   mode: 'onpage' | 'standard' = 'onpage',
   options: DavipayOpenOptions = {},
 ): Promise<boolean> => {
+  // La identidad se captura antes de pedir el bloqueo: si la sesión termina
+  // mientras espera el turno, la comprobación posterior debe seguir comparando
+  // contra la identidad original y no contra una ya vencida.
+  const startedWith = options.identity?.();
+
   if (options.lockKey && typeof navigator !== 'undefined' && navigator.locks) {
     const { lockKey, ...rest } = options;
     return navigator.locks.request(lockKey, { ifAvailable: true }, async (lock) => {
       if (!lock) throw new Error('Este pago ya está abierto en otra pestaña.');
-      return openDavipayCheckout(session, mode, rest);
+      return openWithIdentity(session, mode, rest, startedWith);
     });
   }
+  return openWithIdentity(session, mode, options, startedWith);
+};
+
+async function openWithIdentity(
+  session: DavipaySession,
+  mode: 'onpage' | 'standard',
+  options: DavipayOpenOptions,
+  startedWith: unknown,
+): Promise<boolean> {
   const scriptUrl = safeCheckoutUrl(session.checkout.checkoutScriptUrl);
   const pinned = import.meta.env.VITE_DAVIPAY_CHECKOUT_SCRIPT_URL ||
     'https://checkout.epayco.co/checkout-v2.js';
@@ -161,7 +175,6 @@ export const openDavipayCheckout = async (
       (!scriptUrl.startsWith('https://') || scriptUrl !== pinned || session.checkout.checkoutScriptUrl !== pinned))) {
     throw new Error('La pasarela devolvió un checkout de DaviPay inválido.');
   }
-  const startedWith = options.identity?.();
   await loadScript(scriptUrl);
   // El script tarda: si el logout ocurrió mientras cargaba, esta sesión ya no
   // existe y abrir la pasarela cobraría a nombre de nadie.
@@ -202,7 +215,7 @@ export const openDavipayCheckout = async (
     checkout.open();
   });
   return opened;
-};
+}
 
 function identityChanged(options: DavipayOpenOptions, startedWith: unknown): boolean {
   if (!options.identity) return false;

@@ -1,8 +1,9 @@
 import { billingKeys } from './billingKeys';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { requestForCurrentSession } from '../../api/client';
+import { requestForCurrentSession, shouldRetry } from '../../api/client';
 import { CHARGE_STATUS_LABEL, formatBillingDate, formatPlanAmount } from '../../lib/plans';
+import { chargeOutcomeUncertain } from '../../lib/subscriptionCheckout';
 import type { SubscriptionChargeStatus } from '../../api/subscriptions';
 
 const categories = {
@@ -118,11 +119,13 @@ function BillingReport() {
   const query = useQuery({
     queryKey: billingKeys.portfolio(after),
     gcTime: 0,
+    retry: shouldRetry,
     queryFn: () => requestForCurrentSession<Page<Row>>('/admin/billing' + cursor(after)),
   });
   const { data: m, error } = useQuery({
     queryKey: billingKeys.metrics,
     gcTime: 0,
+    retry: shouldRetry,
     queryFn: () => requestForCurrentSession<Metrics>('/admin/billing/metrics'),
   });
   const change = (id: string) => {
@@ -237,6 +240,7 @@ function Attempts({ id, refresh }: { id: string; refresh: () => void }) {
   const query = useQuery({
     queryKey: billingKeys.attempts(id, after),
     gcTime: 0,
+    retry: shouldRetry,
     queryFn: () => requestForCurrentSession<Page<Attempt>>(base + '/attempts' + cursor(after)),
   });
   const report = useMutation({
@@ -244,6 +248,12 @@ function Attempts({ id, refresh }: { id: string; refresh: () => void }) {
       requestForCurrentSession(base + '/incidents', { method: 'POST', data: { category } }),
     onSuccess: () => {
       setCategory('');
+      refresh();
+    },
+    onError: (error) => {
+      // Sin respuesta (red, timeout, 5xx) la incidencia pudo quedar registrada:
+      // se relee el estado real en lugar de pedir a la persona que lo verifique.
+      if (!chargeOutcomeUncertain(error)) return;
       refresh();
     },
   });
@@ -307,6 +317,12 @@ function ChargeReview({attempt}: {attempt: Attempt}) {
         {method: 'POST', data: {category}}),
     retry: false,
     onSuccess: () => Promise.all(billingKeys.reports.map(queryKey => client.invalidateQueries({queryKey}))),
+    onError: (error) => {
+      // Misma duda que al registrar una incidencia: si la respuesta se perdió,
+      // la revisión pudo quedar guardada. Se relee antes de ofrecer reintentar.
+      if (!chargeOutcomeUncertain(error)) return;
+      return Promise.all(billingKeys.reports.map(queryKey => client.invalidateQueries({queryKey})));
+    },
   });
   return <details>
     <summary>Revisar pago</summary>
@@ -332,9 +348,9 @@ function AttemptAction({attempt:a}:{attempt:Attempt}) {
       '/admin/billing/attempts/'+a.id+(a.canCheck?'/check':'/fee'),
       {method:'POST',data:a.canCheck?{providerRef:value}:{amount:value,previous:a.statementFeeMinor??null}}),
     retry:false,
-    onSettled:()=>{
-      for (const queryKey of billingKeys.reports) void client.invalidateQueries({queryKey});
-    },
+    onSettled:()=>Promise.all(
+      billingKeys.reports.map(queryKey=>client.invalidateQueries({queryKey})),
+    ),
   });
   return <details>
     <summary>{a.canCheck?'Verificar pago sin confirmación':a.statementFeeMinor==null?'Registrar comisión del extracto':
