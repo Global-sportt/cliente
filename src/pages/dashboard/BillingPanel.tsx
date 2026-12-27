@@ -214,7 +214,7 @@ function BillingReport() {
               <button type="button" onClick={() => select(selected === row.id ? '' : row.id)}>
                 {selected === row.id ? 'Cerrar' : 'Ver intentos y reportar incidencia'}
               </button>
-              {selected === row.id && <Attempts id={row.id} refresh={() => void query.refetch()} />}
+              {selected === row.id && <Attempts id={row.id} refresh={() => query.refetch()} />}
             </article>
           ))}
           {after && (
@@ -233,7 +233,7 @@ function BillingReport() {
   );
 }
 
-function Attempts({ id, refresh }: { id: string; refresh: () => void }) {
+function Attempts({ id, refresh }: { id: string; refresh: () => unknown }) {
   const [after, setAfter] = useState('');
   const [category, setCategory] = useState('');
   const base = '/admin/billing/' + id;
@@ -248,13 +248,17 @@ function Attempts({ id, refresh }: { id: string; refresh: () => void }) {
       requestForCurrentSession(base + '/incidents', { method: 'POST', data: { category } }),
     onSuccess: () => {
       setCategory('');
-      refresh();
+      // Se devuelve la relectura para que la mutación siga pendiente —y el botón
+      // deshabilitado— hasta que el estado real esté actualizado.
+      return refresh();
     },
     onError: (error) => {
       // Sin respuesta (red, timeout, 5xx) la incidencia pudo quedar registrada:
       // se relee el estado real en lugar de pedir a la persona que lo verifique.
+      // La promesa se devuelve: mientras la relectura siga en curso el envío
+      // continúa pendiente y no se reenvía la incidencia con datos viejos.
       if (!chargeOutcomeUncertain(error)) return;
-      refresh();
+      return refresh();
     },
   });
   return (

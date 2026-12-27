@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup,fireEvent, render, screen,waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { requestForCurrentSession } from '../../api/client';
+import { ApiError, requestForCurrentSession } from '../../api/client';
 import { BillingPanel, billingCsv } from './BillingPanel';
 
 vi.mock('../../api/client', async (importOriginal) => {
@@ -50,6 +50,54 @@ it('consulta bajo demanda y registra solo el motivo de la incidencia', async () 
     method: 'POST',
     data: { category: 'transfer' },
   });
+});
+
+it('mantiene pendiente el registro mientras se relee tras una respuesta incierta', async () => {
+  const api = vi.mocked(requestForCurrentSession);
+  let releasePortfolio: (() => void) | null = null;
+  let portfolioReads = 0;
+  api.mockImplementation(async (path) => {
+    if (path === '/admin/billing') {
+      portfolioReads += 1;
+      // La primera lectura es la carga inicial; la segunda es la relectura que
+      // dispara la incidencia sin respuesta y se retiene para observarla.
+      if (portfolioReads > 1)
+        await new Promise<void>((resolve) => {
+          releasePortfolio = resolve;
+        });
+      return { rows: [row], next: null };
+    }
+    if (path === '/admin/billing/metrics')
+      return { history: [], count: 1, debt: '49900', mrr: '49900', arr: '598800' };
+    if (path === '/admin/billing/one/incidents')
+      throw new ApiError(0, {
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: 'No pudimos conectar con el servidor.',
+      });
+    return { rows: [], next: null };
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <BillingPanel />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByText('Consultar facturación'));
+  fireEvent.click(await screen.findByText('Ver intentos y reportar incidencia'));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'transfer' } });
+  const send = screen.getByText('Registrar incidencia') as HTMLButtonElement;
+  fireEvent.click(send);
+  await waitFor(() => expect(portfolioReads).toBe(2));
+  // Con la relectura en curso el envío sigue pendiente y no se repite.
+  expect(send.disabled).toBe(true);
+  fireEvent.click(send);
+  expect(api.mock.calls.filter(([path]) => path === '/admin/billing/one/incidents')).toHaveLength(1);
+  releasePortfolio!();
+  await waitFor(() => expect(send.disabled).toBe(false));
+  expect(
+    await screen.findByText('No se pudo confirmar el registro. Verifica la última incidencia.'),
+  ).toBeTruthy();
+  expect(portfolioReads).toBe(2);
 });
 
 it('distingue pagos sin comisión y solo envía el dato confirmado del extracto',async()=>{
