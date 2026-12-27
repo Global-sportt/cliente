@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { shouldRetry } from '../../api/client';
+import { ApiError, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import {
   closeShift,
@@ -37,8 +37,10 @@ import {
 import {
   SHIFT_PHASE_BADGE,
   SHIFT_PHASE_LABEL,
+  cashCountFromPesos,
   closeHistory,
   closeTotals,
+  formatCashMinor,
   latestClose,
   liveCashDisplay,
   responsibleName,
@@ -50,6 +52,13 @@ import {
   sortShifts,
   withdrawalTaker,
 } from '../../operacion/shifts';
+import {
+  clearPendingWithdrawal,
+  newWithdrawalKey,
+  readPendingWithdrawal,
+  savePendingWithdrawal,
+  type PendingWithdrawal,
+} from '../../operacion/shiftPending';
 
 /**
  * Panel del dueño para la operación diaria.
@@ -65,6 +74,9 @@ export function ShiftsPage() {
   const canReadShifts = permissions.requirePermission('shift:read', { scope: 'tenant' });
   const canOpen = permissions.requirePermission('shift:open', { scope: 'tenant' });
   const canClose = permissions.requirePermission('shift:close', { scope: 'tenant' });
+  const canManageCash = permissions.requirePermission('establishment:update', {
+    scope: 'tenant',
+  });
   const canReopen = permissions.requirePermission('shift:reopen', { scope: 'tenant' });
   const canReassign = permissions.requirePermission('shift:reassign', {
     scope: 'tenant',
@@ -88,9 +100,21 @@ export function ShiftsPage() {
   const [confirmAction, setConfirmAction] = useState<{
     kind: 'close' | 'reopen';
     shiftId: string;
+    closeId?: string;
+    historical?: boolean;
+  } | null>(null);
+  const [closeBasis, setCloseBasis] = useState<{
+    openingVersion: number;
+    withdrawalsTotalMinor: string;
+    cashSalesMinor: string;
+    cashCountId: string | null;
   } | null>(null);
   const [countedCash, setCountedCash] = useState('');
   const [closeCashError, setCloseCashError] = useState<string | null>(null);
+  const [verifiedOpening, setVerifiedOpening] = useState('');
+  const [reopenError, setReopenError] = useState<string | null>(null);
+  const [shiftNotice, setShiftNotice] = useState<string | null>(null);
+  const [pendingWithdraw, setPendingWithdraw] = useState<PendingWithdrawal | null>(null);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawName, setWithdrawName] = useState('');
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
@@ -109,6 +133,11 @@ export function ShiftsPage() {
     setSelectedShiftId('');
     setCountedCash('');
     setCloseCashError(null);
+    setCloseBasis(null);
+    setVerifiedOpening('');
+    setReopenError(null);
+    setShiftNotice(null);
+    setPendingWithdraw(null);
     setWithdrawAmount('');
     setWithdrawName('');
     setWithdrawError(null);
@@ -163,7 +192,21 @@ export function ShiftsPage() {
     todayShifts.find((shift) => shift.status === 'closed') ??
     todayShifts[0] ??
     null;
-  const selectedClose = selectedShift ? latestClose(selectedShift) : null;
+  const latestSelectedClose = selectedShift ? latestClose(selectedShift) : null;
+  const selectedClose =
+    selectedShift?.status === 'closed' &&
+    latestSelectedClose &&
+    !latestSelectedClose.reopenedAt
+      ? latestSelectedClose
+      : null;
+
+  useEffect(() => {
+    if (!establishmentId || !selectedShift) {
+      setPendingWithdraw(null);
+      return;
+    }
+    setPendingWithdraw(readPendingWithdrawal(establishmentId, selectedShift.id));
+  }, [establishmentId, selectedShift, shiftsQuery.data]);
   const closedTotal = todayShifts.reduce((total, shift) => {
     const close = latestClose(shift);
     return close ? total + closeTotals(close).totalMinor : total;
@@ -182,47 +225,128 @@ export function ShiftsPage() {
   });
 
   const closeMutation = useMutation({
-    mutationFn: (input: { shiftId: string; countedCashMinor: number }) =>
+    mutationFn: (input: {
+      shiftId: string;
+      countedCashMinor: number | string;
+      openingVersion: number;
+      withdrawalsTotalMinor: string;
+      cashSalesMinor: string;
+      cashCountId?: string;
+    }) =>
       closeShift(establishmentId!, input.shiftId, {
         countedCashMinor: input.countedCashMinor,
+        openingVersion: input.openingVersion,
+        withdrawalsTotalMinor: input.withdrawalsTotalMinor,
+        cashSalesMinor: input.cashSalesMinor,
+        ...(input.cashCountId ? { cashCountId: input.cashCountId } : {}),
       }),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setConfirmAction(null);
+      setCloseBasis(null);
       setCountedCash('');
       setCloseCashError(null);
+      setShiftNotice(
+        result?.status === 'open' && result.pendingCashCountId
+          ? 'Conteo declarado. Otra persona autorizada debe contarlo por separado para confirmar el cierre.'
+          : null,
+      );
+      if (result?.id) setSelectedShiftId(result.id);
       await invalidate();
+    },
+    onError: async (error) => {
+      const code = error instanceof ApiError ? error.code : null;
+      if (
+        code === 'SHIFT_CASH_CHANGED' ||
+        code === 'SHIFT_OPENING_CHANGED' ||
+        code === 'SHIFT_COUNT_CHANGED' ||
+        code === 'SHIFT_ALREADY_CLOSED'
+      ) {
+        setConfirmAction(null);
+        setCloseBasis(null);
+        setCountedCash('');
+        setCloseCashError(null);
+        setShiftNotice(apiMessage(error));
+        await invalidate();
+      }
     },
   });
 
   const withdrawMutation = useMutation({
-    mutationFn: (input: { shiftId: string; amountMinor: number; withdrawnByName: string }) =>
-      createShiftWithdrawal(establishmentId!, input.shiftId, {
-        amountMinor: input.amountMinor,
-        withdrawnByName: input.withdrawnByName,
-      }),
-    onSuccess: async () => {
+    mutationFn: (input: {
+      shiftId: string;
+      openingVersion: number;
+      amountMinor: number;
+      withdrawnByName: string;
+      key: string;
+    }) =>
+      createShiftWithdrawal(
+        establishmentId!,
+        input.shiftId,
+        {
+          openingVersion: input.openingVersion,
+          amountMinor: input.amountMinor,
+          withdrawnByName: input.withdrawnByName,
+        },
+        input.key,
+      ),
+    onSuccess: async (_result, input) => {
+      clearPendingWithdrawal(establishmentId!, input.shiftId);
+      setPendingWithdraw(null);
       setWithdrawAmount('');
       setWithdrawName('');
       setWithdrawError(null);
+      setShiftNotice(null);
       await invalidate();
+    },
+    onError: (error, input) => {
+      const status = error instanceof ApiError ? error.status : null;
+      if (status === 400 || status === 403 || status === 404) {
+        clearPendingWithdrawal(establishmentId!, input.shiftId);
+        setPendingWithdraw(null);
+      }
     },
   });
 
   const reopenMutation = useMutation({
-    mutationFn: (shiftId: string) => reopenShift(establishmentId!, shiftId),
+    mutationFn: (input: {
+      shiftId: string;
+      closeId: string;
+      verifiedOpeningCashMinor?: number;
+    }) =>
+      reopenShift(establishmentId!, input.shiftId, {
+        closeId: input.closeId,
+        ...(input.verifiedOpeningCashMinor !== undefined
+          ? { verifiedOpeningCashMinor: input.verifiedOpeningCashMinor }
+          : {}),
+      }),
     onSuccess: async () => {
       setConfirmAction(null);
+      setVerifiedOpening('');
+      setReopenError(null);
+      setShiftNotice(null);
       await invalidate();
+    },
+    onError: async (error) => {
+      if (error instanceof ApiError && error.code === 'SHIFT_CLOSE_CHANGED') {
+        setConfirmAction(null);
+        setVerifiedOpening('');
+        setReopenError(null);
+        setShiftNotice(apiMessage(error));
+        await invalidate();
+      }
     },
   });
 
   const reassignMutation = useMutation({
-    mutationFn: (input: { shiftId: string; responsibleUserId: string }) =>
-      reassignShiftResponsible(
-        establishmentId!,
-        input.shiftId,
-        input.responsibleUserId,
-      ),
+    mutationFn: (input: {
+      shiftId: string;
+      openingVersion: number;
+      responsibleUserId: string;
+    }) =>
+      reassignShiftResponsible(establishmentId!, input.shiftId, {
+        openingVersion: input.openingVersion,
+        responsibleUserId: input.responsibleUserId,
+      }),
     onSuccess: async () => {
       await invalidate();
     },
@@ -233,6 +357,49 @@ export function ShiftsPage() {
   );
   const confirmMutation =
     confirmAction?.kind === 'reopen' ? reopenMutation : closeMutation;
+  const confirmError =
+    confirmAction?.kind === 'reopen'
+      ? reopenError ?? (reopenMutation.isError ? apiMessage(reopenMutation.error) : null)
+      : closeCashError ??
+        (closeMutation.isError ? apiMessage(closeMutation.error) : null);
+
+  function beginClose(shift: (typeof todayShifts)[number]) {
+    if (
+      shift.openingVersion == null ||
+      shift.cashSalesMinor == null ||
+      shift.withdrawalsTotalMinor == null
+    ) {
+      setShiftNotice('Recarga el turno antes de cerrar: faltan los datos de caja de la apertura.');
+      return;
+    }
+    closeMutation.reset();
+    setCountedCash('');
+    setCloseCashError(null);
+    setCloseBasis({
+      openingVersion: shift.openingVersion,
+      withdrawalsTotalMinor: shift.withdrawalsTotalMinor,
+      cashSalesMinor: shift.cashSalesMinor,
+      cashCountId: shift.pendingCashCountId ?? null,
+    });
+    setConfirmAction({ kind: 'close', shiftId: shift.id });
+  }
+
+  function beginReopen(shift: (typeof todayShifts)[number]) {
+    const close = latestClose(shift);
+    if (!close) {
+      setShiftNotice('El turno no tiene un cierre vigente para reabrir.');
+      return;
+    }
+    reopenMutation.reset();
+    setVerifiedOpening('');
+    setReopenError(null);
+    setConfirmAction({
+      kind: 'reopen',
+      shiftId: shift.id,
+      closeId: close.id,
+      historical: close.countedCashMinor == null,
+    });
+  }
 
   function submitOpen(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -307,6 +474,12 @@ export function ShiftsPage() {
               <span>Cobrado en turnos cerrados</span>
             </article>
           </div>
+
+          {shiftNotice && (
+            <p className="dash-empty" role="status">
+              {shiftNotice}
+            </p>
+          )}
 
           <section className="dash-card" aria-labelledby="turnos-title">
             <div className="dash-card-head">
@@ -385,12 +558,17 @@ export function ShiftsPage() {
                                 <select
                                   value={shift.responsibleUserId}
                                   disabled={reassignMutation.isPending}
-                                  onChange={(event) =>
+                                  onChange={(event) => {
+                                    if (shift.openingVersion == null) {
+                                      setShiftNotice('Recarga el turno antes de reasignar el responsable.');
+                                      return;
+                                    }
                                     reassignMutation.mutate({
                                       shiftId: shift.id,
+                                      openingVersion: shift.openingVersion,
                                       responsibleUserId: event.target.value,
-                                    })
-                                  }
+                                    });
+                                  }}
                                 >
                                   {activeMembers.every(
                                     (membership) =>
@@ -421,7 +599,7 @@ export function ShiftsPage() {
                               responsibleName(shift.responsibleUserId, memberships)
                             )}
                           </td>
-                          <td>{formatMinor(shift.openingCashMinor ?? '0')}</td>
+                          <td>{formatCashMinor(shift.openingCashMinor)}</td>
                           <td>
                             {close && totals
                               ? `${formatMinor(totals.totalMinor.toString())} · ${
@@ -435,12 +613,7 @@ export function ShiftsPage() {
                                 <button
                                   type="button"
                                   className="button button-primary"
-                                  onClick={() => {
-                                    closeMutation.reset();
-                                    setCountedCash('');
-                                    setCloseCashError(null);
-                                    setConfirmAction({ kind: 'close', shiftId: shift.id });
-                                  }}
+                                  onClick={() => beginClose(shift)}
                                   disabled={closeMutation.isPending}
                                 >
                                   Cerrar turno
@@ -450,10 +623,7 @@ export function ShiftsPage() {
                                 <button
                                   type="button"
                                   className="button button-ghost"
-                                  onClick={() => {
-                                    reopenMutation.reset();
-                                    setConfirmAction({ kind: 'reopen', shiftId: shift.id });
-                                  }}
+                                  onClick={() => beginReopen(shift)}
                                   disabled={reopenMutation.isPending}
                                 >
                                   Reabrir turno
@@ -596,7 +766,13 @@ export function ShiftsPage() {
 
             {selectedShift && (
               <p className="dash-empty">
-                Caja inicial: {formatMinor(selectedShift.openingCashMinor ?? '0')}
+                Caja inicial: {formatCashMinor(selectedShift.openingCashMinor)}
+              </p>
+            )}
+            {selectedShift?.pendingCashCountId && (
+              <p className="dash-empty" role="status">
+                Hay un conteo declarado pendiente de verificación. Otra persona
+                autorizada debe contar por separado para confirmar el cierre.
               </p>
             )}
             {selectedShift && !selectedClose && (
@@ -607,15 +783,15 @@ export function ShiftsPage() {
                 </p>
                 <div className="dash-report-stats">
                   <article>
-                    <strong>{formatMinor(liveCashDisplay(selectedShift).expectedCashMinor)}</strong>
+                    <strong>{formatCashMinor(liveCashDisplay(selectedShift).expectedCashMinor)}</strong>
                     <span>Efectivo esperado</span>
                   </article>
                   <article>
-                    <strong>{formatMinor(liveCashDisplay(selectedShift).profitMinor)}</strong>
+                    <strong>{formatCashMinor(liveCashDisplay(selectedShift).profitMinor)}</strong>
                     <span>Ganancia</span>
                   </article>
                   <article>
-                    <strong>{formatMinor(liveCashDisplay(selectedShift).withdrawalsTotalMinor)}</strong>
+                    <strong>{formatCashMinor(liveCashDisplay(selectedShift).withdrawalsTotalMinor)}</strong>
                     <span>Retiros</span>
                   </article>
                 </div>
@@ -629,7 +805,41 @@ export function ShiftsPage() {
                     ))}
                   </ul>
                 )}
-                {canClose && selectedShift.status === 'open' && (
+                {canClose &&
+                  canManageCash &&
+                  selectedShift.status === 'open' &&
+                  pendingWithdraw && (
+                    <div className="dash-empty">
+                      <p>
+                        Retiro pendiente de confirmar:{' '}
+                        {formatMinor(String(pendingWithdraw.amountMinor))} ·{' '}
+                        {pendingWithdraw.withdrawnByName}. Si la respuesta se
+                        perdió, reintenta con la misma clave.
+                      </p>
+                      <button
+                        type="button"
+                        className="button button-ghost"
+                        disabled={withdrawMutation.isPending}
+                        onClick={() =>
+                          withdrawMutation.mutate({
+                            shiftId: selectedShift.id,
+                            openingVersion: pendingWithdraw.openingVersion,
+                            amountMinor: pendingWithdraw.amountMinor,
+                            withdrawnByName: pendingWithdraw.withdrawnByName,
+                            key: pendingWithdraw.key,
+                          })
+                        }
+                      >
+                        {withdrawMutation.isPending
+                          ? 'Reintentando…'
+                          : 'Reintentar retiro'}
+                      </button>
+                    </div>
+                  )}
+                {canClose &&
+                  canManageCash &&
+                  selectedShift.status === 'open' &&
+                  !pendingWithdraw && (
                   <form
                     className="movements-filters"
                     onSubmit={(event) => {
@@ -644,11 +854,22 @@ export function ShiftsPage() {
                         setWithdrawError('Indica quién retiró el dinero.');
                         return;
                       }
+                      if (selectedShift.openingVersion == null) {
+                        setWithdrawError('Recarga el turno antes de registrar retiros.');
+                        return;
+                      }
+                      const pending: PendingWithdrawal = {
+                        key: newWithdrawalKey(),
+                        openingVersion: selectedShift.openingVersion,
+                        amountMinor,
+                        withdrawnByName: name,
+                      };
+                      savePendingWithdrawal(establishmentId!, selectedShift.id, pending);
+                      setPendingWithdraw(pending);
                       setWithdrawError(null);
                       withdrawMutation.mutate({
                         shiftId: selectedShift.id,
-                        amountMinor,
-                        withdrawnByName: name,
+                        ...pending,
                       });
                     }}
                   >
@@ -912,7 +1133,9 @@ export function ShiftsPage() {
         }
         description={
           confirmAction?.kind === 'reopen'
-            ? 'El turno vuelve a estar abierto. La foto anterior se conserva marcada como reabierta y el próximo cierre creará una nueva.'
+            ? confirmAction.historical
+              ? 'Este cierre histórico no tiene conteo. Verifica el fondo inicial con los comprobantes y envíalo para reabrir; la foto original se conserva.'
+              : 'El turno vuelve a estar abierto. La foto anterior se conserva marcada como reabierta y el próximo cierre creará una nueva.'
             : `Se congela la caja del turno${
                 confirmShift && timeZone
                   ? ` ${shiftSchedule(confirmShift, timeZone)}`
@@ -924,31 +1147,67 @@ export function ShiftsPage() {
         }
         tone={confirmAction?.kind === 'reopen' ? 'primary' : 'danger'}
         busy={confirmMutation.isPending}
-        error={
-          closeCashError ??
-          (confirmMutation.isError ? apiMessage(confirmMutation.error) : null)
-        }
+        error={confirmError}
         onConfirm={() => {
           if (!confirmAction) return;
           if (confirmAction.kind === 'close') {
-            const countedCashMinor = pesosToMinor(countedCash);
+            const countedCashMinor = cashCountFromPesos(countedCash);
             if (countedCashMinor == null) {
-              setCloseCashError('El efectivo contado debe ser un entero en pesos, sin centavos.');
+              setCloseCashError(
+                'El efectivo contado debe ser un entero en pesos, sin centavos. No se completa un conteo omitido con cero.',
+              );
+              return;
+            }
+            if (!closeBasis) {
+              setCloseCashError('Vuelve a abrir el cierre para tomar los totales del turno.');
               return;
             }
             setCloseCashError(null);
             closeMutation.mutate({
               shiftId: confirmAction.shiftId,
               countedCashMinor,
+              openingVersion: closeBasis.openingVersion,
+              withdrawalsTotalMinor: closeBasis.withdrawalsTotalMinor,
+              cashSalesMinor: closeBasis.cashSalesMinor,
+              ...(closeBasis.cashCountId ? { cashCountId: closeBasis.cashCountId } : {}),
             });
             return;
           }
-          reopenMutation.mutate(confirmAction.shiftId);
+          let verifiedOpeningCashMinor: number | undefined;
+          if (confirmAction.historical) {
+            if (verifiedOpening.trim() === '') {
+              setReopenError('Indica el fondo inicial verificado, incluso si es 0.');
+              return;
+            }
+            const parsed = pesosToMinor(verifiedOpening);
+            if (parsed == null) {
+              setReopenError(
+                'El fondo inicial verificado debe ser un entero en pesos, sin centavos.',
+              );
+              return;
+            }
+            verifiedOpeningCashMinor = parsed;
+          }
+          if (!confirmAction.closeId) {
+            setReopenError('Selecciona un cierre vigente del turno.');
+            return;
+          }
+          setReopenError(null);
+          reopenMutation.mutate({
+            shiftId: confirmAction.shiftId,
+            closeId: confirmAction.closeId,
+            ...(verifiedOpeningCashMinor !== undefined
+              ? { verifiedOpeningCashMinor }
+              : {}),
+          });
         }}
         onClose={() => {
           if (!confirmMutation.isPending) {
             setConfirmAction(null);
+            setCloseBasis(null);
             setCloseCashError(null);
+            setReopenError(null);
+            setVerifiedOpening('');
           }
         }}
       >
@@ -956,10 +1215,24 @@ export function ShiftsPage() {
           <>
             <p className="dash-empty">
               Efectivo esperado:{' '}
-              {formatMinor(liveCashDisplay(confirmShift).expectedCashMinor)}
+              {formatCashMinor(liveCashDisplay(confirmShift).expectedCashMinor)}
               {' · '}
-              Ganancia: {formatMinor(liveCashDisplay(confirmShift).profitMinor)}
+              Ganancia: {formatCashMinor(liveCashDisplay(confirmShift).profitMinor)}
             </p>
+            {closeBasis && (
+              <p className="dash-empty">
+                Versión {closeBasis.openingVersion} · efectivo de reservas{' '}
+                {formatCashMinor(closeBasis.cashSalesMinor)} · retiros{' '}
+                {formatCashMinor(closeBasis.withdrawalsTotalMinor)}
+              </p>
+            )}
+            {closeBasis?.cashCountId && (
+              <p className="dash-empty">
+                {canManageCash
+                  ? 'Verificarás con tu propio conteo la declaración pendiente.'
+                  : 'Tu conteo reemplazará la declaración pendiente vigente.'}
+              </p>
+            )}
             <label className="filter-field">
               <span>Efectivo contado (pesos)</span>
               <input
@@ -969,6 +1242,17 @@ export function ShiftsPage() {
               />
             </label>
           </>
+        )}
+        {confirmAction?.kind === 'reopen' && confirmAction.historical && (
+          <label className="filter-field">
+            <span>Fondo inicial verificado (pesos)</span>
+            <input
+              inputMode="numeric"
+              value={verifiedOpening}
+              onChange={(event) => setVerifiedOpening(event.target.value)}
+              placeholder="0"
+            />
+          </label>
         )}
       </ConfirmDialog>
     </section>

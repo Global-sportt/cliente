@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { Shift, ShiftClose } from '../api/shifts';
 import type { EstablishmentMembership } from '../api/venue';
 import {
+  cashCountFromPesos,
   closeCashDisplay,
   closeHistory,
   closeTotals,
   filterShiftsByInterval,
+  formatCashMinor,
   latestClose,
   liveCashDisplay,
   parseShiftTime,
@@ -18,6 +20,7 @@ import {
   sortShifts,
   withdrawalTaker,
 } from './shifts';
+import { formatMinor } from '../dashboard/model';
 
 const TZ = 'America/Bogota';
 
@@ -193,12 +196,40 @@ describe('foto de cierre', () => {
       expectedCashMinor: '3500000',
       countedCashMinor: '3000000',
       cashDifferenceMinor: '-500000',
+      declaredCashMinor: null,
+      verifiedOpeningCashMinor: null,
     });
     expect(liveCashDisplay(shift({ expectedCashMinor: '200000', profitMinor: '0' }))).toMatchObject({
       expectedCashMinor: '200000',
       countedCashMinor: null,
     });
     expect(withdrawalTaker({ withdrawnByName: 'Caja', withdrawnByUserId: null })).toBe('Caja');
+  });
+
+  it('no convierte en cero los importes históricos desconocidos', () => {
+    const historical = close({
+      openingCashMinor: undefined,
+      cashSalesMinor: undefined,
+      withdrawalsTotalMinor: undefined,
+      expectedCashMinor: undefined,
+      countedCashMinor: null,
+      cashDifferenceMinor: null,
+    });
+    const cash = closeCashDisplay(historical);
+    expect(cash.countedCashMinor).toBeNull();
+    expect(cash.cashDifferenceMinor).toBeNull();
+    expect(formatCashMinor(cash.openingCashMinor)).toBe('—');
+    expect(formatCashMinor(cash.cashSalesMinor)).toBe('—');
+    expect(formatCashMinor(cash.withdrawalsTotalMinor)).toBe('—');
+    expect(formatCashMinor(cash.countedCashMinor)).toBe('—');
+    expect(formatCashMinor(cash.cashDifferenceMinor)).toBe('—');
+    expect(formatCashMinor(cash.shiftTotalMinor)).toBe(formatMinor('7500000'));
+  });
+
+  it('muestra diferencias fuera de 2^53 sin truncar', () => {
+    const wide = '9232379236109516802';
+    expect(formatMinor(wide)).toBe('$ 92.323.792.361.095.168,02');
+    expect(formatCashMinor('-9223372036854775809')).toBe('-$ 92.233.720.368.547.758,09');
   });
 
   it('aplana el histórico de todas las fotos, la más reciente primero', () => {
@@ -278,5 +309,25 @@ describe('caja inicial', () => {
     expect(pesosToMinor('10,5')).toBeNull();
     expect(pesosToMinor('-1')).toBeNull();
     expect(pesosToMinor('diez')).toBeNull();
+  });
+});
+
+describe('efectivo contado exacto', () => {
+  it('no completa un conteo omitido con cero', () => {
+    expect(cashCountFromPesos('')).toBeNull();
+    expect(cashCountFromPesos('   ')).toBeNull();
+  });
+
+  it('convierte importes normales a número seguro', () => {
+    expect(cashCountFromPesos('0')).toBe(0);
+    expect(cashCountFromPesos('45.000')).toBe(4_500_000);
+    expect(cashCountFromPesos('90.071.992.547.409,91')).toBeNull();
+  });
+
+  it('conserva una cadena decimal exacta por encima del rango seguro', () => {
+    expect(cashCountFromPesos('90.071.992.547.410')).toBe('9007199254741000');
+    expect(cashCountFromPesos('92.233.720.368.547.758')).toBe('9223372036854775800');
+    expect(cashCountFromPesos('92.233.720.368.547.759')).toBeNull();
+    expect(cashCountFromPesos('10,5')).toBeNull();
   });
 });

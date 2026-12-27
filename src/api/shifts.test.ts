@@ -74,31 +74,64 @@ describe('turnos', () => {
     expect(bodyOf(transport.requests[0].data)).toMatchObject({ responsibleUserId: 'u1' });
   });
 
-  it('cierra un turno con el efectivo contado', async () => {
+  it('cierra un turno con la versión y los totales observados al contar', async () => {
     transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
 
-    await closeShift('e1', 's 1', { countedCashMinor: 0 });
+    await closeShift('e1', 's 1', {
+      countedCashMinor: 0,
+      openingVersion: 3,
+      withdrawalsTotalMinor: '1000000',
+      cashSalesMinor: '5000000',
+    });
 
     expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s%201/close');
     expect(transport.requests[0].method).toBe('post');
-    expect(bodyOf(transport.requests[0].data)).toEqual({ countedCashMinor: 0 });
+    expect(bodyOf(transport.requests[0].data)).toEqual({
+      countedCashMinor: 0,
+      openingVersion: 3,
+      withdrawalsTotalMinor: '1000000',
+      cashSalesMinor: '5000000',
+    });
   });
 
-  it('envía los ajustes del cierre', async () => {
+  it('envía los ajustes y la declaración pendiente al cerrar', async () => {
     transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
 
     await closeShift('e1', 's1', {
       countedCashMinor: 4_500_000,
+      openingVersion: 1,
+      withdrawalsTotalMinor: '0',
+      cashSalesMinor: '7500000',
+      cashCountId: 'count-1',
       adjustments: [{ paymentMethod: 'cash', amountMinor: 5000, reason: 'Propina' }],
     });
 
     expect(bodyOf(transport.requests[0].data)).toMatchObject({
       countedCashMinor: 4_500_000,
+      openingVersion: 1,
+      withdrawalsTotalMinor: '0',
+      cashSalesMinor: '7500000',
+      cashCountId: 'count-1',
       adjustments: [{ paymentMethod: 'cash', amountMinor: 5000, reason: 'Propina' }],
     });
   });
 
-  it('lista y registra retiros de caja del turno', async () => {
+  it('conserva una cadena decimal exacta para conteos fuera del rango seguro', async () => {
+    transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
+
+    await closeShift('e1', 's1', {
+      countedCashMinor: '9223372036854775807',
+      openingVersion: 1,
+      withdrawalsTotalMinor: '0',
+      cashSalesMinor: '0',
+    });
+
+    expect(bodyOf(transport.requests[0].data)).toMatchObject({
+      countedCashMinor: '9223372036854775807',
+    });
+  });
+
+  it('lista y registra retiros con clave de idempotencia y versión', async () => {
     transport.setHandler(() => ({ status: 200, data: [] }));
 
     await fetchShiftWithdrawals('e1', 's1');
@@ -109,6 +142,7 @@ describe('turnos', () => {
       status: 201,
       data: {
         id: 'w1',
+        openingVersion: 2,
         amountMinor: '1000000',
         withdrawnAt: '2026-12-13T16:00:00.000Z',
         recordedByUserId: 'u1',
@@ -116,28 +150,48 @@ describe('turnos', () => {
         withdrawnByName: 'Caja',
       },
     }));
-    await createShiftWithdrawal('e1', 's1', {
-      amountMinor: 1_000_000,
-      withdrawnByName: 'Caja',
-    });
+    await createShiftWithdrawal(
+      'e1',
+      's1',
+      {
+        openingVersion: 2,
+        amountMinor: 1_000_000,
+        withdrawnByName: 'Caja',
+      },
+      'retiro-key-1',
+    );
     expect(transport.requests[1].method).toBe('post');
+    expect(transport.requests[1].headers?.['Idempotency-Key']).toBe('retiro-key-1');
     expect(bodyOf(transport.requests[1].data)).toMatchObject({
+      openingVersion: 2,
       amountMinor: 1_000_000,
       withdrawnByName: 'Caja',
     });
   });
 
-  it('reapertura y reasignación usan sus rutas dedicadas', async () => {
+  it('reapertura envía el cierre elegido y la reasignación la versión', async () => {
     transport.setHandler(() => ({ status: 200, data: shift }));
 
-    await reopenShift('e1', 's1');
-    await reassignShiftResponsible('e1', 's1', 'u2');
+    await reopenShift('e1', 's1', { closeId: 'close-1' });
+    await reopenShift('e1', 's1', { closeId: 'close-1', verifiedOpeningCashMinor: 0 });
+    await reassignShiftResponsible('e1', 's1', {
+      openingVersion: 4,
+      responsibleUserId: 'u2',
+    });
 
     expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s1/reopen');
     expect(transport.requests[0].method).toBe('post');
-    expect(transport.requests[1].url).toBe('/establishments/e1/shifts/s1/responsible');
-    expect(transport.requests[1].method).toBe('patch');
-    expect(bodyOf(transport.requests[1].data)).toEqual({ responsibleUserId: 'u2' });
+    expect(bodyOf(transport.requests[0].data)).toEqual({ closeId: 'close-1' });
+    expect(bodyOf(transport.requests[1].data)).toEqual({
+      closeId: 'close-1',
+      verifiedOpeningCashMinor: 0,
+    });
+    expect(transport.requests[2].url).toBe('/establishments/e1/shifts/s1/responsible');
+    expect(transport.requests[2].method).toBe('patch');
+    expect(bodyOf(transport.requests[2].data)).toEqual({
+      openingVersion: 4,
+      responsibleUserId: 'u2',
+    });
   });
 
   it('expone la clave de caché por sede y rango', () => {
@@ -158,7 +212,13 @@ describe('turnos', () => {
   it('no reenvía el cierre del turno bajo otra sesión tras un 401 tardío', async () => {
     const { error, urls } = await runLateSessionSwitch(
       transport,
-      () => closeShift('e1', 's1', { countedCashMinor: 0 }),
+      () =>
+        closeShift('e1', 's1', {
+          countedCashMinor: 0,
+          openingVersion: 1,
+          withdrawalsTotalMinor: '0',
+          cashSalesMinor: '0',
+        }),
       { url: '/establishments/e1/shifts/s1/close', method: 'post' },
     );
 

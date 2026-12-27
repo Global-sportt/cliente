@@ -25,6 +25,7 @@ export interface ShiftAdjustment {
 
 export interface ShiftWithdrawal {
   id: string;
+  openingVersion: number;
   amountMinor: string;
   withdrawnAt: string;
   recordedByUserId: string;
@@ -52,8 +53,14 @@ export interface ShiftClose {
   shiftTotalMinor?: string;
   profitMinor?: string;
   expectedCashMinor?: string;
-  countedCashMinor?: string;
-  cashDifferenceMinor?: string;
+  verifiedOpeningCashMinor?: string | null;
+  cashCountId?: string | null;
+  declaredCashMinor?: string | null;
+  declaredAt?: string | null;
+  /** `null` en cierres históricos anteriores al arqueo. */
+  countedCashMinor?: string | null;
+  /** `null` en cierres históricos anteriores al arqueo. */
+  cashDifferenceMinor?: string | null;
   paymentTotals: ShiftClosePaymentTotal[];
   adjustments: ShiftAdjustment[];
 }
@@ -66,6 +73,10 @@ export interface Shift {
   endsAt: string;
   status: ShiftStatus;
   responsibleUserId: string;
+  /** Versión de la apertura; cambia al reabrir, reasignar o cambiar el efectivo. */
+  openingVersion?: number;
+  /** Declaración de conteo pendiente de verificación independiente. */
+  pendingCashCountId?: string | null;
   openedAt: string;
   openedByUserId: string;
   closedAt: string | null;
@@ -98,14 +109,30 @@ export interface ShiftAdjustmentInput {
 }
 
 export interface CloseShiftInput {
-  countedCashMinor: number;
+  /** Entero seguro o cadena decimal exacta cuando supera el rango seguro. */
+  countedCashMinor: number | string;
+  openingVersion: number;
+  withdrawalsTotalMinor: string;
+  cashSalesMinor: string;
+  cashCountId?: string;
   adjustments?: ShiftAdjustmentInput[];
 }
 
 export interface CreateShiftWithdrawalInput {
+  openingVersion: number;
   amountMinor: number;
   withdrawnByUserId?: string;
   withdrawnByName?: string;
+}
+
+export interface ReopenShiftInput {
+  closeId: string;
+  verifiedOpeningCashMinor?: number;
+}
+
+export interface ReassignShiftInput {
+  openingVersion: number;
+  responsibleUserId: string;
 }
 
 export const shiftKeys = {
@@ -160,30 +187,36 @@ export function createShiftWithdrawal(
   establishmentId: string,
   shiftId: string,
   input: CreateShiftWithdrawalInput,
+  idempotencyKey: string,
 ): Promise<ShiftWithdrawal> {
   return requestForCurrentSession<ShiftWithdrawal>(
     `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/withdrawals`,
-    { method: 'POST', data: input },
+    {
+      method: 'POST',
+      data: input,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    },
   );
 }
 
 export function reopenShift(
   establishmentId: string,
   shiftId: string,
+  input: ReopenShiftInput,
 ): Promise<Shift> {
   return requestForCurrentSession<Shift>(
     `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/reopen`,
-    { method: 'POST' },
+    { method: 'POST', data: input },
   );
 }
 
 export function reassignShiftResponsible(
   establishmentId: string,
   shiftId: string,
-  responsibleUserId: string,
+  input: ReassignShiftInput,
 ): Promise<Shift> {
   return requestForCurrentSession<Shift>(
     `${shiftsPath(establishmentId)}/${encodeURIComponent(shiftId)}/responsible`,
-    { method: 'PATCH', data: { responsibleUserId } },
+    { method: 'PATCH', data: input },
   );
 }
