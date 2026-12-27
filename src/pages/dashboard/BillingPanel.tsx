@@ -120,6 +120,11 @@ export function BillingPanel() {
 function BillingReport({ incidentPending }: { incidentPending: boolean }) {
   const [after, setAfter] = useState('');
   const [selected, select] = useState('');
+  // El registro de incidencia quedó sin respuesta y la relectura de la cartera
+  // tampoco pudo confirmar el estado real: no se ofrece otro envío hasta que una
+  // lectura lo consiga.
+  const [unchecked, setUnchecked] = useState(false);
+  const blocked = incidentPending || unchecked;
   const query = useQuery({
     queryKey: billingKeys.portfolio(after),
     gcTime: 0,
@@ -217,21 +222,29 @@ function BillingReport({ incidentPending }: { incidentPending: boolean }) {
               )}
               <button
                 type="button"
-                disabled={incidentPending}
+                disabled={blocked}
                 onClick={() => select(selected === row.id ? '' : row.id)}
               >
                 {selected === row.id ? 'Cerrar' : 'Ver intentos y reportar incidencia'}
               </button>
-              {selected === row.id && <Attempts id={row.id} refresh={() => query.refetch()} />}
+              {selected === row.id && (
+                <Attempts
+                  id={row.id}
+                  // Devuelve si la relectura confirmó el estado real de la cartera.
+                  refresh={async () => !(await query.refetch()).error}
+                  unchecked={unchecked}
+                  setUnchecked={setUnchecked}
+                />
+              )}
             </article>
           ))}
           {after && (
-            <button type="button" disabled={incidentPending} onClick={() => change('')}>
+            <button type="button" disabled={blocked} onClick={() => change('')}>
               Volver al inicio
             </button>
           )}
           {query.data.next && (
-            <button type="button" disabled={incidentPending} onClick={() => change(query.data.next!)}>
+            <button type="button" disabled={blocked} onClick={() => change(query.data.next!)}>
               Siguiente página
             </button>
           )}
@@ -241,7 +254,12 @@ function BillingReport({ incidentPending }: { incidentPending: boolean }) {
   );
 }
 
-function Attempts({ id, refresh }: { id: string; refresh: () => unknown }) {
+function Attempts({ id, refresh, unchecked, setUnchecked }: {
+  id: string;
+  refresh: () => Promise<boolean>;
+  unchecked: boolean;
+  setUnchecked: (value: boolean) => void;
+}) {
   const [after, setAfter] = useState('');
   const [category, setCategory] = useState('');
   const base = '/admin/billing/' + id;
@@ -257,19 +275,23 @@ function Attempts({ id, refresh }: { id: string; refresh: () => unknown }) {
       requestForCurrentSession(base + '/incidents', { method: 'POST', data: { category } }),
     onSuccess: () => {
       setCategory('');
+      setUnchecked(false);
       // Se devuelve la relectura para que la mutación siga pendiente —y el botón
       // deshabilitado— hasta que el estado real esté actualizado.
       return refresh();
     },
-    onError: (error) => {
+    onError: async (error) => {
       // Sin respuesta (red, timeout, 5xx) la incidencia pudo quedar registrada:
       // se relee el estado real en lugar de pedir a la persona que lo verifique.
       // La promesa se devuelve: mientras la relectura siga en curso el envío
       // continúa pendiente y no se reenvía la incidencia con datos viejos.
       if (!chargeOutcomeUncertain(error)) return;
-      return refresh();
+      // Si la relectura tampoco responde, el estado sigue siendo desconocido:
+      // se bloquea otro envío hasta que una lectura lo confirme.
+      setUnchecked(!(await refresh()));
     },
   });
+  const blocked = report.isPending || unchecked;
   return (
     <>
       {query.error && <p role="alert">No se pudieron consultar los intentos.</p>}
@@ -297,7 +319,7 @@ function Attempts({ id, refresh }: { id: string; refresh: () => unknown }) {
             setCategory(e.target.value);
             report.reset();
           }}
-          disabled={report.isPending}
+          disabled={blocked}
         >
           <option value="">Selecciona el motivo</option>
           {Object.entries(categories).map(([key, label]) => (
@@ -309,14 +331,23 @@ function Attempts({ id, refresh }: { id: string; refresh: () => unknown }) {
       </label>
       <button
         type="button"
-        disabled={!category || report.isPending}
+        disabled={!category || blocked}
         onClick={() => report.mutate()}
       >
         Registrar incidencia
       </button>
       {report.isSuccess && <p role="status">Incidencia registrada. El saldo se mantiene.</p>}
       {report.error && (
-        <p role="alert">No se pudo confirmar el registro. Verifica la última incidencia.</p>
+        <p role="alert">
+          {unchecked
+            ? 'No se pudo confirmar el registro ni releer la cartera. Revisa la última incidencia antes de reintentar.'
+            : 'No se pudo confirmar el registro. Verifica la última incidencia.'}
+        </p>
+      )}
+      {unchecked && (
+        <button type="button" onClick={() => void refresh().then((ok) => setUnchecked(!ok))}>
+          Releer cartera
+        </button>
       )}
     </>
   );

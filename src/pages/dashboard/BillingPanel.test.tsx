@@ -143,6 +143,58 @@ it('bloquea el cierre, la paginación y el propio panel mientras la incidencia e
   expect(api.mock.calls.filter(([path]) => path === '/admin/billing/one/incidents')).toHaveLength(1);
 });
 
+it('bloquea otro envío si la relectura tras la respuesta incierta tampoco responde', async () => {
+  const api = vi.mocked(requestForCurrentSession);
+  const offline = new ApiError(0, {
+    status: 0,
+    code: 'NETWORK_ERROR',
+    message: 'No pudimos conectar con el servidor.',
+  });
+  let portfolioReads = 0;
+  api.mockImplementation(async (path) => {
+    if (path === '/admin/billing') {
+      portfolioReads += 1;
+      // 1.ª lectura: carga inicial; 2.ª y 3.ª: relectura y su reintento, que
+      // fallan; 4.ª: la que dispara «Releer cartera».
+      if (portfolioReads > 1 && portfolioReads < 4) throw offline;
+      return { rows: [row], next: null };
+    }
+    if (path === '/admin/billing/metrics')
+      return { history: [], count: 1, debt: '0', mrr: '0', arr: '0' };
+    if (path === '/admin/billing/one/incidents') throw offline;
+    return { rows: [], next: null };
+  });
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })}
+    >
+      <BillingPanel />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByText('Consultar facturación'));
+  fireEvent.click(await screen.findByText('Ver intentos y reportar incidencia'));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'transfer' } });
+  const send = screen.getByText('Registrar incidencia') as HTMLButtonElement;
+  fireEvent.click(send);
+  expect(
+    await screen.findByText(
+      'No se pudo confirmar el registro ni releer la cartera. Revisa la última incidencia antes de reintentar.',
+    ),
+  ).toBeTruthy();
+  // Sin estado confirmado no se repite el POST ni se puede abandonar la fila.
+  expect(send.disabled).toBe(true);
+  expect((screen.getByText('Cerrar') as HTMLButtonElement).disabled).toBe(true);
+  expect(api.mock.calls.filter(([path]) => path === '/admin/billing/one/incidents')).toHaveLength(1);
+  fireEvent.click(screen.getByText('Releer cartera'));
+  await waitFor(() => expect(send.disabled).toBe(false));
+  expect(portfolioReads).toBe(4);
+  expect(
+    screen.getByText('No se pudo confirmar el registro. Verifica la última incidencia.'),
+  ).toBeTruthy();
+  expect((screen.getByText('Cerrar') as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.queryByText('Releer cartera')).toBeNull();
+});
+
 it('distingue pagos sin comisión y solo envía el dato confirmado del extracto',async()=>{
   const api=vi.mocked(requestForCurrentSession).mockImplementation(async path=>{
     if(path==='/admin/billing')return {rows:[{...row,paymentPeriodId:'period-1'}],next:null};
