@@ -181,10 +181,13 @@ it('bloquea otro envío si la relectura tras la respuesta incierta tampoco respo
       'No se pudo confirmar el registro ni releer la cartera. Revisa la última incidencia antes de reintentar.',
     ),
   ).toBeTruthy();
-  // Sin estado confirmado no se repite el POST ni se puede abandonar la fila.
+  // Sin estado confirmado no se repite el POST ni se desmonta el informe.
   expect(send.disabled).toBe(true);
   expect((screen.getByText('Cerrar') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText('Ocultar facturación') as HTMLButtonElement).disabled).toBe(true);
   expect(api.mock.calls.filter(([path]) => path === '/admin/billing/one/incidents')).toHaveLength(1);
+  fireEvent.click(screen.getByText('Ocultar facturación'));
+  expect(screen.getByText('Registrar incidencia')).toBeTruthy();
   fireEvent.click(screen.getByText('Releer cartera'));
   await waitFor(() => expect(send.disabled).toBe(false));
   expect(portfolioReads).toBe(4);
@@ -192,6 +195,7 @@ it('bloquea otro envío si la relectura tras la respuesta incierta tampoco respo
     screen.getByText('No se pudo confirmar el registro. Verifica la última incidencia.'),
   ).toBeTruthy();
   expect((screen.getByText('Cerrar') as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByText('Ocultar facturación') as HTMLButtonElement).disabled).toBe(false);
   expect(screen.queryByText('Releer cartera')).toBeNull();
 });
 

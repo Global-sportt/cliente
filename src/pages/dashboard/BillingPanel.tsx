@@ -103,28 +103,31 @@ export function billingCsv(rows: Row[]) {
 
 export function BillingPanel() {
   const [open, setOpen] = useState(false);
-  // Mientras se registra una incidencia (envío o relectura posterior) no se
-  // desmonta el informe: al volver a montarlo se perdería el envío en curso y
-  // la misma incidencia podría registrarse dos veces.
+  // Mientras se registra una incidencia (envío o relectura posterior) el informe
+  // no se desmonta: al volver a montarlo se perdería el envío en curso y la
+  // misma incidencia podría registrarse dos veces. Tampoco se desmonta cuando el
+  // registro quedó sin confirmar y la relectura de la cartera no pudo aclararlo,
+  // porque el estado de incertidumbre se perdería con el informe.
   const incidentPending = useIsMutating({ mutationKey: billingKeys.incidents }) > 0;
+  const [unchecked, setUnchecked] = useState(false);
+  const blocked = incidentPending || unchecked;
   return (
     <div className="dash-card billing-tools" id="cartera">
-      <button type="button" aria-expanded={open} disabled={incidentPending} onClick={() => setOpen(!open)}>
+      <button type="button" aria-expanded={open} disabled={blocked} onClick={() => setOpen(!open)}>
         {open ? 'Ocultar facturación' : 'Consultar facturación'}
       </button>
-      {open && <BillingReport incidentPending={incidentPending} />}
+      {open && <BillingReport blocked={blocked} unchecked={unchecked} setUnchecked={setUnchecked} />}
     </div>
   );
 }
 
-function BillingReport({ incidentPending }: { incidentPending: boolean }) {
+function BillingReport({ blocked, unchecked, setUnchecked }: {
+  blocked: boolean;
+  unchecked: boolean;
+  setUnchecked: (value: boolean) => void;
+}) {
   const [after, setAfter] = useState('');
   const [selected, select] = useState('');
-  // El registro de incidencia quedó sin respuesta y la relectura de la cartera
-  // tampoco pudo confirmar el estado real: no se ofrece otro envío hasta que una
-  // lectura lo consiga.
-  const [unchecked, setUnchecked] = useState(false);
-  const blocked = incidentPending || unchecked;
   const query = useQuery({
     queryKey: billingKeys.portfolio(after),
     gcTime: 0,
