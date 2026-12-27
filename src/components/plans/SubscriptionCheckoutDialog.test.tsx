@@ -108,6 +108,29 @@ describe('SubscriptionCheckoutDialog', () => {
 
   afterEach(cleanup);
 
+  it('crea el período a reportar sin abrir el SDK al elegir transferencia', async () => {
+    const onTransfer = vi.fn();
+    const {openCheckout} = renderDialog({onTransfer});
+    fireEvent.click(screen.getByText('Pagar por transferencia o llave'));
+    await waitFor(() => expect(onTransfer).toHaveBeenCalledTimes(1));
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+    expect(openCheckout).not.toHaveBeenCalled();
+    expect(screen.queryByText('Continuar al pago')).toBeNull();
+    expect(screen.queryByText('Pagar por transferencia o llave')).toBeNull();
+  });
+
+  it('bloquea ambos métodos si se pierde la respuesta al iniciar una transferencia', async () => {
+    const onTransfer = vi.fn();
+    api.startSubscription.mockRejectedValueOnce(new Error('network'));
+    const {openCheckout, onVerify} = renderDialog({onTransfer});
+    fireEvent.click(screen.getByText('Pagar por transferencia o llave'));
+    await waitFor(() => expect(onVerify).toHaveBeenCalled());
+    expect(onTransfer).not.toHaveBeenCalled();
+    expect(openCheckout).not.toHaveBeenCalled();
+    expect(screen.queryByText('Continuar al pago')).toBeNull();
+    expect(screen.queryByText('Pagar por transferencia o llave')).toBeNull();
+  });
+
   it('ofrece las periodicidades que publica la API con su precio', () => {
     renderDialog();
 

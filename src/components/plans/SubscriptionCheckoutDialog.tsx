@@ -65,6 +65,7 @@ export function SubscriptionCheckoutDialog({
   establishmentId,
   plan,
   defaultPeriodicity,
+  onTransfer,
   paymentBlocked = false,
   lastReadCount = 0,
   onClose,
@@ -75,6 +76,7 @@ export function SubscriptionCheckoutDialog({
   establishmentId: string;
   plan: PlanOffer;
   defaultPeriodicity?: Periodicity;
+  onTransfer?: () => void;
   /** Con el estado de la suscripción sin verificar no se permite pagar. */
   paymentBlocked?: boolean;
   /**
@@ -176,9 +178,13 @@ export function SubscriptionCheckoutDialog({
   };
 
   const start = useMutation({
-    mutationFn: () =>
+    mutationFn: (_method: "gateway" | "transfer") =>
       startSubscription(establishmentId, { planId: plan.id, periodicity }),
-    onSuccess: (session) => {
+    onSuccess: (session, method) => {
+      if (method === 'transfer') {
+        if (!closed.current && sessionStillCurrent()) onTransfer?.();
+        return;
+      }
       // Guarda la sesión antes de abrir el SDK: si la apertura falla, el alta
       // ya existe y reintentar no debe volver a crearla.
       setCheckout(session);
@@ -267,7 +273,7 @@ export function SubscriptionCheckoutDialog({
    * Escape pasa por aquí por la misma razón.
    */
   const closeDialog = () => {
-    if (checkout || reconciling || changedPayment) onVerify?.();
+    if (checkout || reconciling || changedPayment || start.isSuccess) onVerify?.();
     onClose();
   };
 
@@ -372,6 +378,8 @@ export function SubscriptionCheckoutDialog({
                 </button>
               </div>
             </>
+          ) : start.isSuccess && start.variables === 'transfer' ? (
+            <p role="status">Período creado. Cierra esta ventana para reportar la transferencia.</p>
           ) : checkout ? (
             <>
               <p className="plan-checkout-note" role="status">
@@ -450,6 +458,7 @@ export function SubscriptionCheckoutDialog({
                 el proveedor confirma el pago.
               </p>
 
+              <p className="plan-checkout-card">Pago único por el período seleccionado. Débito automático desactivado.</p>
               <fieldset
                 className="plan-consents"
                 disabled={start.isPending || paymentBlocked}
@@ -521,9 +530,16 @@ export function SubscriptionCheckoutDialog({
                     type="button"
                     className="dash-lime"
                     disabled={start.isPending || opening || paymentBlocked}
-                    onClick={() => start.mutate()}
+                    onClick={() => start.mutate("gateway")}
                   >
-                    {start.isPending || opening ? 'Abriendo checkout…' : 'Continuar al pago'}
+                    {start.isPending || opening ? 'Preparando pago…' : 'Continuar al pago'}
+                  </button>
+                )}
+                {onTransfer && !reconciling && (
+                  <button type="button" className="dash-payment-secondary"
+                    disabled={start.isPending || opening || paymentBlocked}
+                    onClick={() => start.mutate('transfer')}>
+                    Pagar por transferencia o llave
                   </button>
                 )}
                 <button

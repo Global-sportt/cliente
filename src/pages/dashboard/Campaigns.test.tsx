@@ -8,7 +8,7 @@ import { Campaigns, RenewalCoupon } from './Campaigns';
 vi.mock('../../api/client', () => ({ requestForCurrentSession: vi.fn() }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
 
-it('reserva el cupón con el código de la sede y muestra el precio del servidor', async () => {
+it('reserva el cupón con el código de la sede y espera el precio actualizado de la suscripción', async () => {
   const api = vi.mocked(requestForCurrentSession).mockResolvedValue({ amountMinor:'44910' });
   render(<QueryClientProvider client={new QueryClient()}>
     <RenewalCoupon venue="abc" refresh={vi.fn()}/>
@@ -16,7 +16,8 @@ it('reserva el cupón con el código de la sede y muestra el precio del servidor
   fireEvent.click(screen.getByText('Aplicar cupón a la próxima renovación'));
   fireEvent.change(screen.getByLabelText('Código de cupón'), {target:{value:'renueva'}});
   fireEvent.click(screen.getByText('Reservar cupón'));
-  expect(await screen.findByText(/44.910/)).toBeTruthy();
+  expect((await screen.findByRole('status')).textContent).toContain('Solicitud enviada');
+  expect(screen.queryByText(/44[.]910/)).toBeNull();
   expect(api).toHaveBeenCalledWith('/establishments/abc/subscription/coupon',
     {method:'POST',data:{code:'RENUEVA'}});
 });

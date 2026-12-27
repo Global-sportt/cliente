@@ -579,10 +579,41 @@ describe('PlansPage', () => {
     expect(within(dialog).getByRole('button', { name: 'Continuar al pago' })).toBeTruthy();
   });
 
-  it('permite revocar el consentimiento sin crear una sesión', async () => {
-    api.setRenewalConsent.mockResolvedValue(subscription);
+  it('no permite reportar otra transferencia con una sesión preparada para abrir', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({...pendingSubscription, periods:[{
+      ...subscription.periods[0],status:'pending',paidAt:null,
+    }]});
+    api.startPendingPayment.mockResolvedValue(checkoutSession);
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Revocar autorización de cobro automático' }));
+    await screen.findByText('Reportar transferencia o pago por llave');
+    fireEvent.click(screen.getByRole('button',{name:'Pagar período pendiente'}));
+    await screen.findByRole('button',{name:'Abrir checkout del período pendiente'});
+    expect(screen.queryByText('Reportar transferencia o pago por llave')).toBeNull();
+    expect(davipay.openDavipayCheckout).not.toHaveBeenCalled();
+  });
+
+  it('muestra el total del período y bloquea pagar nuevamente mientras se verifica la transferencia', async () => {
+    api.fetchVenueSubscription.mockResolvedValue({...subscription, periods:[{
+      ...subscription.periods[0],startsAt:subscription.currentPeriod!.endsAt, endsAt:'2027-02-01T12:00:00Z',
+      status:'pending', paidAt:null, amountMinor:'049900',transferStatus:'pending',
+    }]});
+    renderPage();
+    expect(await screen.findByText('Pago en verificación')).toBeTruthy();
+    expect(screen.getByText('$ 49.900 COP')).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Pagar período pendiente'})).toBeNull();
+    expect(screen.getByText(/Transferencia reportada/)).toBeTruthy();
+  });
+
+  it('permite revocar el consentimiento sin crear una sesión', async () => {
+    const revoked = {...subscription, autoChargeConsent: {granted:false, grantedAt:null, revokedAt:'2027-01-01T12:00:00Z'}};
+    api.setRenewalConsent.mockImplementation(async () => {
+      api.fetchVenueSubscription.mockResolvedValue(revoked);
+      return revoked;
+    });
+    renderPage();
+    fireEvent.click(await screen.findByText('Renovación y permisos'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dejar de preparar pagos de renovación' }));
+    expect(await screen.findByRole('button', {name:'Preparar pagos de renovación'})).toBeTruthy();
     await waitFor(() => expect(api.setRenewalConsent).toHaveBeenCalledWith(subscription.establishmentId, false));
     expect(api.startPendingPayment).not.toHaveBeenCalled();
   });
@@ -590,6 +621,7 @@ describe('PlansPage', () => {
   it('permite pagar la renovación durante la vigencia del plan sin abrir el checkout automáticamente', async () => {
     api.fetchVenueSubscription.mockResolvedValue({
       ...subscription,
+      timezone: 'America/Lima',
       graceEndsAt: '2027-01-08T12:00:00.000Z',
       periods: [{
         ...subscription.periods[0], status: 'pending', paidAt: null,
@@ -600,6 +632,7 @@ describe('PlansPage', () => {
     api.startPendingPayment.mockResolvedValue(checkoutSession);
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Pagar período pendiente' }));
+    expect(screen.getByText(/período de gracia/).textContent).toContain('America/Lima');
     expect(screen.getByText(/período de gracia/).querySelector('time')?.dateTime).toBe('2027-01-08T12:00:00.000Z');
     await waitFor(() => expect(api.startPendingPayment).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/transferencia bancaria por PSE/)).toBeTruthy();

@@ -99,6 +99,7 @@ export interface SubscriptionCharge {
 }
 
 export interface VenueSubscription {
+  timezone?: string;
   usage?:PlanLimits;
   hasSuspensionHistory?:boolean;
   transferDestination?:string;
@@ -571,6 +572,7 @@ function normalizeSubscription(
   return {
     establishmentId,
     status: status as SubscriptionStatus,
+    ...(readString(data.timezone) ? {timezone:readString(data.timezone)!} : {}),
     ...(data.hasSuspensionHistory===true?{hasSuspensionHistory:true}:{}),
     ...(normalizeLimits(data.usage)?{usage:normalizeLimits(data.usage)!}:{}),
     ...(readString(data.transferDestination) ? {transferDestination:readString(data.transferDestination)!}:{}),
@@ -735,7 +737,7 @@ export function paymentOpeningChecks(venue: string, session: SubscriptionCheckou
         { method: 'POST', data: {} },
       );
       if (result?.valid !== true || result.chargeId !== id) {
-        throw new Error('No se pudo verificar el intento de pago. Actualiza el plan.');
+        throw contractError('SUBSCRIPTION_CHECKOUT_ATTEMPT_INVALID', 'No se pudo verificar el intento de pago. Actualiza el plan.');
       }
     },
   };

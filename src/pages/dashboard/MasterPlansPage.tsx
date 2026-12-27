@@ -12,6 +12,7 @@ import {
 } from '../../api/adminPlans';
 import { Alert } from '../../components/Alert';
 import { Field } from '../../components/Field';
+import './planPayments.css';
 import { Campaigns } from './Campaigns';
 import { MasterTransfers } from './Transfers';
 import { BillingPanel } from './BillingPanel';
@@ -164,16 +165,22 @@ export function MasterPlansPage() {
       <header className="dash-page-head">
         <div>
           <h2>Planes</h2>
-          <p>Crea un plan con su nombre y beneficios. El identificador se deriva del nombre.</p>
+          <p>Gestiona el catálogo, los pagos de las sedes y las promociones.</p>
         </div>
       </header>
 
+      <nav className="plan-links" aria-label="Administración de planes">
+        <a href="#transferencias">Transferencias</a>
+        <a href="#cartera">Facturación y cartera</a>
+        <a href="#campanas">Campañas y cupones</a>
+        <a href="#catalogo-planes">Catálogo</a>
+      </nav>
       <MasterTransfers />
       <BillingPanel />
       <Campaigns/>
       <div className="dash-split">
         <div className="dash-card">
-          <h3>Catálogo</h3>
+          <h3 id="catalogo-planes">Catálogo</h3>
           {plans.isPending && <p className="dash-empty">Cargando planes…</p>}
           {plans.error && <p className="dash-form-error">{apiMessage(plans.error)}</p>}
           {plans.data && plans.data.length === 0 && (

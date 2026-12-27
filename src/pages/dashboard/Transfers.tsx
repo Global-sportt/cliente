@@ -1,3 +1,4 @@
+import { billingKeys } from './billingKeys';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { requestForCurrentSession } from '../../api/client';
@@ -9,7 +10,9 @@ export function ReportTransfer({
   period,
   refresh,
   destination,
+  expanded,
 }: {
+  expanded?: boolean;
   destination?: string;
   venue: string;
   period: SubscriptionPeriod;
@@ -17,11 +20,13 @@ export function ReportTransfer({
 }) {
   const [reference, setReference] = useState('');
   const send = useMutation({
+    mutationKey: billingKeys.transferReport(period.id),
     mutationFn: () => reportTransfer(venue, period.id, reference.trim()),
     retry: false,
+    onError: () => refresh(),
     onSuccess: () => {
       setReference('');
-      refresh();
+      return refresh();
     },
   });
   if (period.transferStatus === 'pending' || (send.isSuccess && !period.transferStatus)) {
@@ -32,13 +37,14 @@ export function ReportTransfer({
     );
   }
   return (
-    <details className="plan-checkout-note">
+    <details className="plan-checkout-note transfer-form" open={expanded || undefined}>
       <summary>Reportar transferencia o pago por llave</summary>
       {period.transferStatus === 'rejected' && (
         <p role="alert">
           El Maestro rechazó el reporte anterior. Verifica la referencia antes de continuar.
         </p>
       )}
+      {!destination && <p>La sede aún no tiene un destino de transferencia publicado. Si ya pagaste, puedes reportar la referencia.</p>}
       {destination && (
         <p>
           Destino de la transferencia <strong>{destination}</strong>
@@ -88,7 +94,7 @@ const base = '/admin/billing/transfers';
 export function MasterTransfers() {
   const client = useQueryClient();
   const pending = useQuery({
-    queryKey: ['billing-transfers'],
+    queryKey: billingKeys.transfers,
     gcTime: 0,
     retry: false,
     refetchInterval: 60000,
@@ -104,13 +110,13 @@ export function MasterTransfers() {
     retry: false,
     onSettled: () => {
       setVerified('');
-      for (const key of ['billing-transfers', 'billing', 'billing-metrics', 'billing-attempts']) {
-        void client.invalidateQueries({ queryKey: [key] });
+      for (const queryKey of [billingKeys.transfers, ...billingKeys.reports]) {
+        void client.invalidateQueries({ queryKey });
       }
     },
   });
   return (
-    <section className="dash-card" aria-label="Avisos de transferencias">
+    <section className="dash-card billing-tools" id="transferencias" aria-label="Avisos de transferencias">
       <h3>Transferencias por verificar {pending.data ? '(' + pending.data.length + ')' : ''}</h3>
       {pending.error && <p role="alert">No se pudieron actualizar los reportes de pago.</p>}
       {decision.error && (

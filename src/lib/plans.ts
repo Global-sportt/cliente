@@ -257,6 +257,7 @@ export function subscriptionAmountLabel(
 }
 
 export interface PeriodLine {
+  paymentDate?: string;
   id: string;
   title: string;
   detail: string;
@@ -264,13 +265,14 @@ export interface PeriodLine {
 }
 
 /** Historial de períodos tal como lo publica la API, del más reciente al más viejo. */
-export function periodLines(periods: readonly SubscriptionPeriod[]): PeriodLine[] {
+export function periodLines(periods: readonly SubscriptionPeriod[], timeZone = 'America/Bogota'): PeriodLine[] {
   return [...periods]
     .sort((left, right) => right.startsAt.localeCompare(left.startsAt))
     .map((period) => ({
       id: period.id,
       at: period.startsAt,
-      title: `${formatBillingDate(period.startsAt)} – ${formatBillingDate(period.endsAt)}`,
+      ...(period.paidAt ? {paymentDate: period.paidAt} : {}),
+      title: `${formatBillingDate(period.startsAt, timeZone)} – ${formatBillingDate(period.endsAt, timeZone)}`,
       detail: `${formatPlanAmount(period.amountMinor)} · ${PERIOD_STATUS_LABEL[period.status]}`,
     }));
 }
@@ -346,7 +348,7 @@ export function subscriptionCanPayPending(
   return subscription.periods.some((period) =>
     (period.status === 'pending' || period.status === 'failed') &&
     !period.paidAt && Date.parse(period.startsAt) === end &&
-    /^[1-9]\d*$/.test(period.amountMinor),
+    /^0*[1-9]\d*$/.test(period.amountMinor),
   );
 }
 

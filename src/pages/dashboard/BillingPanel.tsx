@@ -1,3 +1,4 @@
+import { billingKeys } from './billingKeys';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { requestForCurrentSession } from '../../api/client';
@@ -102,7 +103,7 @@ export function billingCsv(rows: Row[]) {
 export function BillingPanel() {
   const [open, setOpen] = useState(false);
   return (
-    <div className="dash-card">
+    <div className="dash-card billing-tools" id="cartera">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'Ocultar facturación' : 'Consultar facturación'}
       </button>
@@ -115,12 +116,12 @@ function BillingReport() {
   const [after, setAfter] = useState('');
   const [selected, select] = useState('');
   const query = useQuery({
-    queryKey: ['billing', after],
+    queryKey: billingKeys.portfolio(after),
     gcTime: 0,
     queryFn: () => requestForCurrentSession<Page<Row>>('/admin/billing' + cursor(after)),
   });
   const { data: m, error } = useQuery({
-    queryKey: ['billing-metrics'],
+    queryKey: billingKeys.metrics,
     gcTime: 0,
     queryFn: () => requestForCurrentSession<Metrics>('/admin/billing/metrics'),
   });
@@ -234,7 +235,7 @@ function Attempts({ id, refresh }: { id: string; refresh: () => void }) {
   const [category, setCategory] = useState('');
   const base = '/admin/billing/' + id;
   const query = useQuery({
-    queryKey: ['billing-attempts', id, after],
+    queryKey: billingKeys.attempts(id, after),
     gcTime: 0,
     queryFn: () => requestForCurrentSession<Page<Attempt>>(base + '/attempts' + cursor(after)),
   });
@@ -305,7 +306,7 @@ function ChargeReview({attempt}: {attempt: Attempt}) {
       requestForCurrentSession('/admin/billing/attempts/' + attempt.id + '/reviews',
         {method: 'POST', data: {category}}),
     retry: false,
-    onSuccess: () => client.invalidateQueries({queryKey: ['billing-attempts']}),
+    onSuccess: () => Promise.all(billingKeys.reports.map(queryKey => client.invalidateQueries({queryKey}))),
   });
   return <details>
     <summary>Revisar pago</summary>
@@ -332,12 +333,13 @@ function AttemptAction({attempt:a}:{attempt:Attempt}) {
       {method:'POST',data:a.canCheck?{providerRef:value}:{amount:value,previous:a.statementFeeMinor??null}}),
     retry:false,
     onSettled:()=>{
-      for(const key of ['billing','billing-metrics','billing-attempts'])void client.invalidateQueries({queryKey:[key]});
+      for (const queryKey of billingKeys.reports) void client.invalidateQueries({queryKey});
     },
   });
   return <details>
     <summary>{a.canCheck?'Verificar pago sin confirmación':a.statementFeeMinor==null?'Registrar comisión del extracto':
       'Comisión registrada '+formatPlanAmount(a.statementFeeMinor)}</summary>
+    {!a.canCheck && <p>Usa pesos enteros del extracto, sin puntos ni centavos. Por ejemplo, 1200 equivale a $ 1.200 COP.</p>}
     <label>{a.canCheck?'Referencia de DaviPay':'Comisión en pesos colombianos'}
       <input value={value} onChange={e=>{setValue(e.target.value.trim());action.reset();}}
         autoComplete="off" disabled={action.isPending} maxLength={a.canCheck?80:18}/>

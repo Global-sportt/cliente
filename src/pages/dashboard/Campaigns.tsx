@@ -1,5 +1,6 @@
+import { billingKeys } from './billingKeys';
 import { useState, type FormEvent } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { requestForCurrentSession } from '../../api/client';
 import { formatPlanAmount, formatBillingDate } from '../../lib/plans';
 
@@ -21,7 +22,7 @@ type Created = Campaign & { id: string; _count: { redemptions: number } };
 export function Campaigns() {
   const [open, setOpen] = useState(false);
   return (
-    <section className="dash-card">
+    <section className="dash-card billing-tools" id="campanas">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         Campañas y cupones
       </button>
@@ -31,15 +32,16 @@ export function Campaigns() {
 }
 
 function ManageCampaigns() {
+  const client = useQueryClient();
   const list = useQuery({
-    queryKey: ['campaigns'],
+    queryKey: billingKeys.campaigns,
     gcTime: 0,
     queryFn: () => requestForCurrentSession<Created[]>(base),
   });
   const create = useMutation({
     mutationFn: (data: Campaign) => requestForCurrentSession(base, { method: 'POST', data }),
     retry: false,
-    onSuccess: () => void list.refetch(),
+    onSuccess: () => client.invalidateQueries({queryKey:billingKeys.campaigns}),
   });
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -156,16 +158,17 @@ export function RenewalCoupon({
   refresh: () => void;
 }) {
   const [code, setCode] = useState('');
+  const client = useQueryClient();
   const apply = useMutation({
     mutationFn: () =>
       requestForCurrentSession<{ amountMinor: string }>(
         '/establishments/' + encodeURIComponent(venue) + '/subscription/coupon',
         { method: 'POST', data: { code: code.trim().toUpperCase() } },
       ),
-    onSuccess: refresh,
+    onSuccess: () => Promise.all([refresh(), client.invalidateQueries({queryKey:billingKeys.venueOffers(venue)})]),
     retry: false,
   });
-  const price = amount ?? apply.data?.amountMinor;
+  const price = amount;
   if (price)
     return (
       <p role="status">
@@ -175,6 +178,7 @@ export function RenewalCoupon({
   return (
     <details>
       <summary>Aplicar cupón a la próxima renovación</summary>
+      {apply.isSuccess && <p role="status">Solicitud enviada. Verifica el estado para consultar el descuento vigente.</p>}
       <p>Solo puedes reservar un cupón por período. Si cambias de plan, perderás el descuento.</p>
       <label>
         Código de cupón{' '}
@@ -198,7 +202,7 @@ export function RenewalCoupon({
 }
 
 export function RecoveryOffers({venue,paused}:{venue:string;paused:boolean}){
-  const offers=useQuery({queryKey:['recovery-offers',venue,paused],retry:false,gcTime:0,
+  const offers=useQuery({queryKey:billingKeys.offers(venue, paused),retry:false,gcTime:0,
     queryFn:()=>requestForCurrentSession<Array<{code:string;percent:number;endsAt:string}>>(
       '/establishments/'+encodeURIComponent(venue)+'/subscription/recovery-offers')});
   if(!Array.isArray(offers.data)||!offers.data.length)return null;
