@@ -108,6 +108,113 @@ describe('SubscriptionCheckoutDialog', () => {
 
   afterEach(cleanup);
 
+  it('crea el período a reportar sin abrir el SDK al elegir transferencia', async () => {
+    const onTransfer = vi.fn();
+    const {openCheckout} = renderDialog({onTransfer});
+    fireEvent.click(screen.getByText('Pagar por transferencia o llave'));
+    await waitFor(() => expect(onTransfer).toHaveBeenCalledTimes(1));
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+    expect(openCheckout).not.toHaveBeenCalled();
+    expect(screen.queryByText('Continuar al pago')).toBeNull();
+    expect(screen.queryByText('Pagar por transferencia o llave')).toBeNull();
+  });
+
+  it('bloquea ambos métodos si se pierde la respuesta al iniciar una transferencia', async () => {
+    const onTransfer = vi.fn();
+    api.startSubscription.mockRejectedValueOnce(
+      new ApiError(0, {
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: 'No pudimos conectar con el servidor.',
+      }),
+    );
+    const {openCheckout, onVerify} = renderDialog({onTransfer});
+    fireEvent.click(screen.getByText('Pagar por transferencia o llave'));
+    await waitFor(() => expect(onVerify).toHaveBeenCalled());
+    expect(onTransfer).not.toHaveBeenCalled();
+    expect(openCheckout).not.toHaveBeenCalled();
+    expect(screen.queryByText('Continuar al pago')).toBeNull();
+    expect(screen.queryByText('Pagar por transferencia o llave')).toBeNull();
+  });
+
+  it('un 403 al iniciar una transferencia no anuncia el período ni navega', async () => {
+    const onTransfer = vi.fn();
+    api.startSubscription.mockRejectedValueOnce(
+      new ApiError(403, {
+        status: 403,
+        code: 'PLAN_NOT_AVAILABLE',
+        message: 'El plan no está disponible para esta sede.',
+      }),
+    );
+    const { onVerify } = renderDialog({ onTransfer });
+
+    fireEvent.click(screen.getByText('Pagar por transferencia o llave'));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'El plan no está disponible para esta sede.',
+    );
+    expect(screen.queryByText(/Período creado/)).toBeNull();
+    expect(onTransfer).not.toHaveBeenCalled();
+    // Un 403 es un rechazo confirmado: no se reconcilia ni se bloquea el alta.
+    expect(onVerify).not.toHaveBeenCalled();
+    expect(screen.getByText('Pagar por transferencia o llave')).toBeTruthy();
+  });
+
+  it('un timeout al iniciar una transferencia exige reconciliación sin repetir el alta', async () => {
+    const onTransfer = vi.fn();
+    api.startSubscription.mockRejectedValue(
+      new ApiError(0, {
+        status: 0,
+        code: 'TIMEOUT',
+        message: 'La solicitud tardó demasiado.',
+      }),
+    );
+    renderDialog({ onTransfer });
+
+    fireEvent.click(screen.getByText('Pagar por transferencia o llave'));
+
+    expect(await screen.findByText(/No recibimos la respuesta del alta/)).toBeTruthy();
+    // No se repite el POST ni se navega a reportar una transferencia incierta.
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+    expect(onTransfer).not.toHaveBeenCalled();
+    expect(screen.queryByText(/La solicitud tardó demasiado/)).toBeNull();
+    expect(screen.queryByText('Pagar por transferencia o llave')).toBeNull();
+  });
+
+  it('reconcilia la suscripción si el alta por transferencia llega con el diálogo cerrado', async () => {
+    const pendingStart = deferred<SubscriptionCheckout>();
+    api.startSubscription.mockReturnValue(pendingStart.promise);
+    const onTransfer = vi.fn();
+    const { onVerify, unmount } = renderDialog({ onTransfer });
+
+    fireEvent.click(screen.getByText('Pagar por transferencia o llave'));
+    await waitFor(() => expect(api.startSubscription).toHaveBeenCalledTimes(1));
+    unmount();
+    pendingStart.resolve(session);
+
+    await waitFor(() => expect(onVerify).toHaveBeenCalledTimes(1));
+    expect(onTransfer).not.toHaveBeenCalled();
+    expect(api.startSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('no reconcilia ni navega si la sesión cambió antes del alta por transferencia', async () => {
+    const pendingStart = deferred<SubscriptionCheckout>();
+    api.startSubscription.mockReturnValue(pendingStart.promise);
+    const onTransfer = vi.fn();
+    const { onVerify } = renderDialog({ onTransfer });
+
+    fireEvent.click(screen.getByText('Pagar por transferencia o llave'));
+    await waitFor(() => expect(api.startSubscription).toHaveBeenCalledTimes(1));
+    sessionClock.version += 1;
+    pendingStart.resolve(session);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(onVerify).not.toHaveBeenCalled();
+    expect(onTransfer).not.toHaveBeenCalled();
+  });
+
   it('ofrece las periodicidades que publica la API con su precio', () => {
     renderDialog();
 

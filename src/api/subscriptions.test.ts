@@ -10,10 +10,12 @@ import {
   quotePlanUpgrade,
   safeCheckoutUrl,
   schedulePlanDowngrade,
+  setRenewalConsent,
   startPendingPayment,
   startSubscription,
 } from './subscriptions';
 import { installTransport } from './testTransport';
+import { ApiError } from './client';
 
 let transport: ReturnType<typeof installTransport>;
 
@@ -58,6 +60,7 @@ const subscriptionPayload = {
     endsAt: '2027-01-01T12:00:00.000Z',
   },
   nextChargeAt: '2027-01-01T12:00:00.000Z',
+  graceEndsAt: '2027-01-08T12:00:00.000Z',
   autoRenew: true,
   cancelAtPeriodEnd: false,
   autoChargeConsent: {
@@ -405,6 +408,13 @@ describe('fetchPublicPlanCatalog', () => {
 });
 
 describe('fetchVenueSubscription', () => {
+  it.each([[true, 'post'], [false, 'delete']] as const)('gestiona el consentimiento del dueño (%s)', async (grant, method) => {
+    transport.setHandler(() => ({ status: 200, data: subscriptionPayload }));
+    await setRenewalConsent('est-1', grant);
+    expect(transport.requests[0]).toMatchObject({
+      method, url: '/establishments/est-1/subscription/auto-charge-consent',
+    });
+  });
   it('normaliza plan efectivo, período, consentimientos y último cargo', async () => {
     transport.setHandler(() => ({ status: 200, data: subscriptionPayload }));
 
@@ -414,6 +424,7 @@ describe('fetchVenueSubscription', () => {
     expect(subscription.status).toBe('active');
     expect(subscription.effectivePlanId).toBe('basic');
     expect(subscription.currentPeriod?.endsAt).toBe('2027-01-01T12:00:00.000Z');
+    expect(subscription.graceEndsAt).toBe('2027-01-08T12:00:00.000Z');
     expect(subscription.consents.maskedCardData.revokedAt).toBe(
       '2026-12-05T12:00:00.000Z',
     );
@@ -487,6 +498,38 @@ describe('contratación', () => {
     expect(checkout.checkout.sessionId).toBe('session-1');
     expect(checkout.checkout.testMode).toBe(true);
     expect(checkout.amountMinor).toBe('49900');
+  });
+
+  it('un 403 del alta llega como ApiError con su estado', async () => {
+    transport.setHandler(() => ({
+      status: 403,
+      data: { code: 'PLAN_NOT_AVAILABLE', message: 'El plan no está disponible.' },
+    }));
+
+    const failure = startSubscription('est-1', {
+      planId: 'basic',
+      periodicity: 'monthly',
+    });
+
+    await expect(failure).rejects.toBeInstanceOf(ApiError);
+    await expect(failure).rejects.toMatchObject({
+      status: 403,
+      code: 'PLAN_NOT_AVAILABLE',
+    });
+    expect(transport.requests).toHaveLength(1);
+  });
+
+  it('un timeout del alta llega como ApiError con status 0 y code TIMEOUT', async () => {
+    transport.setHandler(() => ({ error: 'timeout' }));
+
+    const failure = startSubscription('est-1', {
+      planId: 'basic',
+      periodicity: 'monthly',
+    });
+
+    await expect(failure).rejects.toBeInstanceOf(ApiError);
+    await expect(failure).rejects.toMatchObject({ status: 0, code: 'TIMEOUT' });
+    expect(transport.requests).toHaveLength(1);
   });
 
   it('no acepta una sesión sin `sessionId`: no se finge una compra', async () => {
