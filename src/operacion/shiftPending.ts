@@ -2,7 +2,9 @@
  * Operación de retiro pendiente de confirmar.
  *
  * La clave de idempotencia se genera una sola vez antes del primer envío y se
- * conserva junto con los datos exactos del movimiento. Si se pierde la
+ * conserva junto con los datos exactos del movimiento. Cada operación tiene su
+ * propio registro: dos pestañas o dos retiros concurrentes del mismo turno no
+ * se pisan y confirmar uno solo elimina su propia clave. Si se pierde la
  * respuesta (o se recarga la pestaña), el reintento reutiliza la misma clave y
  * el mismo cuerpo; nunca se genera otra clave para el mismo retiro.
  */
@@ -15,8 +17,16 @@ export interface PendingWithdrawal {
 
 const PENDING_PREFIX = 'reservas:shift-withdrawal-pending:';
 
-function storageKey(establishmentId: string, shiftId: string): string {
-  return `${PENDING_PREFIX}${establishmentId}:${shiftId}`;
+function shiftPrefix(establishmentId: string, shiftId: string): string {
+  return `${PENDING_PREFIX}${encodeURIComponent(establishmentId)}:${encodeURIComponent(shiftId)}:`;
+}
+
+function storageKey(
+  establishmentId: string,
+  shiftId: string,
+  key: string,
+): string {
+  return `${shiftPrefix(establishmentId, shiftId)}${encodeURIComponent(key)}`;
 }
 
 function defaultStorage(): Storage | null {
@@ -49,21 +59,18 @@ export function newWithdrawalKey(): string {
   );
 }
 
-export function readPendingWithdrawal(
-  establishmentId: string,
-  shiftId: string,
-  storage: Storage | null = defaultStorage(),
+function parsePending(
+  raw: string,
+  expectedKey: string,
 ): PendingWithdrawal | null {
-  if (!storage) return null;
   try {
-    const raw = storage.getItem(storageKey(establishmentId, shiftId));
-    if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     const item = parsed as Record<string, unknown>;
     if (
       typeof item.key !== 'string' ||
       item.key.length === 0 ||
+      item.key !== expectedKey ||
       typeof item.openingVersion !== 'number' ||
       !Number.isInteger(item.openingVersion) ||
       item.openingVersion < 1 ||
@@ -86,33 +93,81 @@ export function readPendingWithdrawal(
   }
 }
 
+/**
+ * Devuelve todos los pendientes del turno ordenados por clave.
+ *
+ * `null` significa que el almacenamiento no está disponible o falló la
+ * lectura: el llamador debe conservar el respaldo en memoria. Un arreglo
+ * vacío significa que la lectura funcionó y no hay pendientes.
+ */
+export function readPendingWithdrawals(
+  establishmentId: string,
+  shiftId: string,
+  storage: Storage | null = defaultStorage(),
+): PendingWithdrawal[] | null {
+  if (!storage) return null;
+  try {
+    const prefix = shiftPrefix(establishmentId, shiftId);
+    const keys: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    const pending: PendingWithdrawal[] = [];
+    for (const keyName of keys) {
+      const raw = storage.getItem(keyName);
+      if (!raw) continue;
+      const encodedKey = keyName.slice(prefix.length);
+      let decodedKey: string;
+      try {
+        decodedKey = decodeURIComponent(encodedKey);
+      } catch {
+        continue;
+      }
+      const item = parsePending(raw, decodedKey);
+      if (item) pending.push(item);
+    }
+    return pending.sort((left, right) => left.key.localeCompare(right.key));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persiste un pendiente en su propio registro. Devuelve `false` si el
+ * almacenamiento falta o falla; el llamador no debe enviar sin clave
+ * recuperable.
+ */
 export function savePendingWithdrawal(
   establishmentId: string,
   shiftId: string,
   pending: PendingWithdrawal,
   storage: Storage | null = defaultStorage(),
-): void {
-  if (!storage) return;
+): boolean {
+  if (!storage) return false;
   try {
     storage.setItem(
-      storageKey(establishmentId, shiftId),
+      storageKey(establishmentId, shiftId, pending.key),
       JSON.stringify(pending),
     );
+    return true;
   } catch {
-    // Sin almacenamiento la operación sigue; el reintento en la misma
-    // pestaña mantiene el estado en memoria.
+    return false;
   }
 }
 
+/** Elimina únicamente el registro de la clave confirmada o rechazada. */
 export function clearPendingWithdrawal(
   establishmentId: string,
   shiftId: string,
+  key: string,
   storage: Storage | null = defaultStorage(),
-): void {
-  if (!storage) return;
+): boolean {
+  if (!storage) return false;
   try {
-    storage.removeItem(storageKey(establishmentId, shiftId));
+    storage.removeItem(storageKey(establishmentId, shiftId, key));
+    return true;
   } catch {
-    // Nada que limpiar.
+    return false;
   }
 }

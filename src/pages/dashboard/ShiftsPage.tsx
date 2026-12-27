@@ -55,7 +55,7 @@ import {
 import {
   clearPendingWithdrawal,
   newWithdrawalKey,
-  readPendingWithdrawal,
+  readPendingWithdrawals,
   savePendingWithdrawal,
   type PendingWithdrawal,
 } from '../../operacion/shiftPending';
@@ -114,7 +114,7 @@ export function ShiftsPage() {
   const [verifiedOpening, setVerifiedOpening] = useState('');
   const [reopenError, setReopenError] = useState<string | null>(null);
   const [shiftNotice, setShiftNotice] = useState<string | null>(null);
-  const [pendingWithdraw, setPendingWithdraw] = useState<PendingWithdrawal | null>(null);
+  const [pendingWithdrawals, setPendingWithdrawals] = useState<PendingWithdrawal[]>([]);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawName, setWithdrawName] = useState('');
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
@@ -137,7 +137,7 @@ export function ShiftsPage() {
     setVerifiedOpening('');
     setReopenError(null);
     setShiftNotice(null);
-    setPendingWithdraw(null);
+    setPendingWithdrawals([]);
     setWithdrawAmount('');
     setWithdrawName('');
     setWithdrawError(null);
@@ -201,11 +201,15 @@ export function ShiftsPage() {
       : null;
 
   useEffect(() => {
-    if (!establishmentId || !selectedShift) {
-      setPendingWithdraw(null);
-      return;
-    }
-    setPendingWithdraw(readPendingWithdrawal(establishmentId, selectedShift.id));
+    setPendingWithdrawals([]);
+  }, [establishmentId, today, selectedShift?.id]);
+
+  useEffect(() => {
+    if (!establishmentId || !selectedShift) return;
+    const stored = readPendingWithdrawals(establishmentId, selectedShift.id);
+    // Sin almacenamiento o con lectura fallida se conserva el respaldo en
+    // memoria; un refetch no debe hacer desaparecer la clave pendiente.
+    if (stored !== null) setPendingWithdrawals(stored);
   }, [establishmentId, selectedShift, shiftsQuery.data]);
   const closedTotal = todayShifts.reduce((total, shift) => {
     const close = latestClose(shift);
@@ -290,8 +294,10 @@ export function ShiftsPage() {
         input.key,
       ),
     onSuccess: async (_result, input) => {
-      clearPendingWithdrawal(establishmentId!, input.shiftId);
-      setPendingWithdraw(null);
+      clearPendingWithdrawal(establishmentId!, input.shiftId, input.key);
+      setPendingWithdrawals((current) =>
+        current.filter((item) => item.key !== input.key),
+      );
       setWithdrawAmount('');
       setWithdrawName('');
       setWithdrawError(null);
@@ -301,8 +307,10 @@ export function ShiftsPage() {
     onError: (error, input) => {
       const status = error instanceof ApiError ? error.status : null;
       if (status === 400 || status === 403 || status === 404) {
-        clearPendingWithdrawal(establishmentId!, input.shiftId);
-        setPendingWithdraw(null);
+        clearPendingWithdrawal(establishmentId!, input.shiftId, input.key);
+        setPendingWithdrawals((current) =>
+          current.filter((item) => item.key !== input.key),
+        );
       }
     },
   });
@@ -808,38 +816,53 @@ export function ShiftsPage() {
                 {canClose &&
                   canManageCash &&
                   selectedShift.status === 'open' &&
-                  pendingWithdraw && (
+                  pendingWithdrawals.length > 0 && (
                     <div className="dash-empty">
                       <p>
-                        Retiro pendiente de confirmar:{' '}
-                        {formatMinor(String(pendingWithdraw.amountMinor))} ·{' '}
-                        {pendingWithdraw.withdrawnByName}. Si la respuesta se
-                        perdió, reintenta con la misma clave.
+                        {pendingWithdrawals.length === 1
+                          ? 'Retiro pendiente de confirmar:'
+                          : 'Retiros pendientes de confirmar:'}
                       </p>
-                      <button
-                        type="button"
-                        className="button button-ghost"
-                        disabled={withdrawMutation.isPending}
-                        onClick={() =>
-                          withdrawMutation.mutate({
-                            shiftId: selectedShift.id,
-                            openingVersion: pendingWithdraw.openingVersion,
-                            amountMinor: pendingWithdraw.amountMinor,
-                            withdrawnByName: pendingWithdraw.withdrawnByName,
-                            key: pendingWithdraw.key,
-                          })
-                        }
-                      >
-                        {withdrawMutation.isPending
-                          ? 'Reintentando…'
-                          : 'Reintentar retiro'}
-                      </button>
+                      <ul>
+                        {pendingWithdrawals.map((pending) => (
+                          <li key={pending.key}>
+                            <span>
+                              {formatMinor(String(pending.amountMinor))} ·{' '}
+                              {pending.withdrawnByName}
+                            </span>{' '}
+                            <button
+                              type="button"
+                              className="button button-ghost"
+                              disabled={withdrawMutation.isPending}
+                              onClick={() =>
+                                withdrawMutation.mutate({
+                                  shiftId: selectedShift.id,
+                                  openingVersion: pending.openingVersion,
+                                  amountMinor: pending.amountMinor,
+                                  withdrawnByName: pending.withdrawnByName,
+                                  key: pending.key,
+                                })
+                              }
+                            >
+                              {withdrawMutation.isPending
+                                ? 'Reintentando…'
+                                : 'Reintentar retiro'}
+                            </button>
+                            {withdrawMutation.isError &&
+                              withdrawMutation.variables?.key === pending.key && (
+                                <p className="dash-form-error" role="alert">
+                                  {apiMessage(withdrawMutation.error)}
+                                </p>
+                              )}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                 {canClose &&
                   canManageCash &&
                   selectedShift.status === 'open' &&
-                  !pendingWithdraw && (
+                  pendingWithdrawals.length === 0 && (
                   <form
                     className="movements-filters"
                     onSubmit={(event) => {
@@ -864,8 +887,22 @@ export function ShiftsPage() {
                         amountMinor,
                         withdrawnByName: name,
                       };
-                      savePendingWithdrawal(establishmentId!, selectedShift.id, pending);
-                      setPendingWithdraw(pending);
+                      if (
+                        !savePendingWithdrawal(
+                          establishmentId!,
+                          selectedShift.id,
+                          pending,
+                        )
+                      ) {
+                        setWithdrawError(
+                          'No se pudo guardar la clave del retiro en este navegador; no se envió.',
+                        );
+                        return;
+                      }
+                      setPendingWithdrawals((current) => [
+                        ...current.filter((item) => item.key !== pending.key),
+                        pending,
+                      ]);
                       setWithdrawError(null);
                       withdrawMutation.mutate({
                         shiftId: selectedShift.id,

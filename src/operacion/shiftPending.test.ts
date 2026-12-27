@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   clearPendingWithdrawal,
   newWithdrawalKey,
-  readPendingWithdrawal,
+  readPendingWithdrawals,
   savePendingWithdrawal,
   type PendingWithdrawal,
 } from './shiftPending';
@@ -25,34 +25,94 @@ function memoryStorage(): Storage {
   } as Storage;
 }
 
+function pending(key: string, overrides: Partial<PendingWithdrawal> = {}): PendingWithdrawal {
+  return {
+    key,
+    openingVersion: 3,
+    amountMinor: 1_000_000,
+    withdrawnByName: 'Caja',
+    ...overrides,
+  };
+}
+
 describe('retiro pendiente', () => {
   it('guarda y recupera la clave con los datos exactos', () => {
     const storage = memoryStorage();
-    const pending: PendingWithdrawal = {
-      key: 'key-1',
-      openingVersion: 3,
-      amountMinor: 1_000_000,
-      withdrawnByName: 'Caja',
-    };
-    savePendingWithdrawal('est-1', 'shift-1', pending, storage);
+    const item = pending('key-1');
 
-    expect(readPendingWithdrawal('est-1', 'shift-1', storage)).toEqual(pending);
-    expect(readPendingWithdrawal('est-2', 'shift-1', storage)).toBeNull();
+    expect(savePendingWithdrawal('est-1', 'shift-1', item, storage)).toBe(true);
 
-    clearPendingWithdrawal('est-1', 'shift-1', storage);
-    expect(readPendingWithdrawal('est-1', 'shift-1', storage)).toBeNull();
+    expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([item]);
+    expect(readPendingWithdrawals('est-2', 'shift-1', storage)).toEqual([]);
+    expect(clearPendingWithdrawal('est-1', 'shift-1', 'key-1', storage)).toBe(true);
+    expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([]);
   });
 
-  it('ignora un pendiente corrupto o incompleto', () => {
+  it('mantiene pendientes independientes por clave y borra solo el confirmado', () => {
     const storage = memoryStorage();
-    storage.setItem('reservas:shift-withdrawal-pending:est-1:shift-1', '{');
-    expect(readPendingWithdrawal('est-1', 'shift-1', storage)).toBeNull();
+    const first = pending('key-a', { amountMinor: 1_000_000, withdrawnByName: 'Caja A' });
+    const second = pending('key-b', { amountMinor: 2_000_000, withdrawnByName: 'Caja B' });
 
+    expect(savePendingWithdrawal('est-1', 'shift-1', first, storage)).toBe(true);
+    expect(savePendingWithdrawal('est-1', 'shift-1', second, storage)).toBe(true);
+
+    expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([first, second]);
+
+    expect(clearPendingWithdrawal('est-1', 'shift-1', first.key, storage)).toBe(true);
+    expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([second]);
+
+    expect(clearPendingWithdrawal('est-1', 'shift-1', second.key, storage)).toBe(true);
+    expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([]);
+  });
+
+  it('no mezcla pendientes de turnos u otras sedes con prefijos parecidos', () => {
+    const storage = memoryStorage();
+    const own = pending('key-1');
+    savePendingWithdrawal('est-1', 'shift-1', own, storage);
+    savePendingWithdrawal('est-1', 'shift-10', pending('key-2'), storage);
+    savePendingWithdrawal('est-10', 'shift-1', pending('key-3'), storage);
+
+    expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([own]);
+  });
+
+  it('ignora un pendiente corrupto, incompleto o con clave ajena', () => {
+    const storage = memoryStorage();
+    storage.setItem('reservas:shift-withdrawal-pending:est-1:shift-1:key-bad', '{');
     storage.setItem(
-      'reservas:shift-withdrawal-pending:est-1:shift-1',
+      'reservas:shift-withdrawal-pending:est-1:shift-1:key-empty',
       JSON.stringify({ key: '', openingVersion: 0, amountMinor: 0 }),
     );
-    expect(readPendingWithdrawal('est-1', 'shift-1', storage)).toBeNull();
+    storage.setItem(
+      'reservas:shift-withdrawal-pending:est-1:shift-1:key-other',
+      JSON.stringify(pending('key-foreign')),
+    );
+    expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([]);
+  });
+
+  it('informa fallo cuando no hay almacenamiento o falla al escribir', () => {
+    const broken = memoryStorage();
+    broken.setItem = () => {
+      throw new Error('cuota');
+    };
+    const item = pending('key-1');
+
+    expect(savePendingWithdrawal('est-1', 'shift-1', item, null)).toBe(false);
+    expect(savePendingWithdrawal('est-1', 'shift-1', item, broken)).toBe(false);
+    expect(readPendingWithdrawals('est-1', 'shift-1', null)).toBeNull();
+    expect(clearPendingWithdrawal('est-1', 'shift-1', 'key-1', null)).toBe(false);
+  });
+
+  it('devuelve null si la lectura del almacenamiento falla', () => {
+    const broken = memoryStorage();
+    broken.setItem(
+      'reservas:shift-withdrawal-pending:est-1:shift-1:key-1',
+      JSON.stringify(pending('key-1')),
+    );
+    broken.key = () => {
+      throw new Error('lectura bloqueada');
+    };
+
+    expect(readPendingWithdrawals('est-1', 'shift-1', broken)).toBeNull();
   });
 
   it('genera claves distintas para movimientos distintos', () => {

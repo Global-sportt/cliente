@@ -13,6 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shiftKeys, type Shift, type ShiftClose } from '../../api/shifts';
 import { ApiError } from '../../api/client';
 import type { Agenda, EstablishmentMembership } from '../../api/venue';
+import {
+  readPendingWithdrawals,
+  savePendingWithdrawal,
+  type PendingWithdrawal,
+} from '../../operacion/shiftPending';
 
 const api = vi.hoisted(() => ({
   fetchShifts: vi.fn(),
@@ -100,6 +105,7 @@ import { ShiftOverviewPage } from './ShiftOverviewPage';
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   localStorage.clear();
   focusManager.setFocused(undefined);
   onlineManager.setOnline(true);
@@ -586,28 +592,70 @@ describe('ShiftsPage', () => {
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(api.closeShift).toHaveBeenCalled();
+    expect(
+      (await screen.findByRole('status')).textContent,
+    ).toContain('Conteo declarado');
   });
 
-  it('recarga y cierra el diálogo ante SHIFT_CASH_CHANGED', async () => {
-    api.closeShift.mockRejectedValue(
-      new ApiError(409, {
-        status: 409,
-        code: 'SHIFT_CASH_CHANGED',
-        message: 'Cambió la caja. Actualiza el turno y vuelve a contar.',
-      }),
-    );
+  it('recarga los totales nuevos tras SHIFT_CASH_CHANGED antes de reintentar', async () => {
+    api.fetchShifts
+      .mockResolvedValueOnce([
+        openShift({
+          openingVersion: 1,
+          cashSalesMinor: '0',
+          withdrawalsTotalMinor: '0',
+        }),
+      ])
+      .mockResolvedValue([
+        openShift({
+          openingVersion: 2,
+          cashSalesMinor: '5000000',
+          withdrawalsTotalMinor: '1000000',
+        }),
+      ]);
+    api.closeShift
+      .mockRejectedValueOnce(
+        new ApiError(409, {
+          status: 409,
+          code: 'SHIFT_CASH_CHANGED',
+          message: 'Cambió la caja. Actualiza el turno y vuelve a contar.',
+        }),
+      )
+      .mockResolvedValueOnce({ ...closedShift(), id: 'shift-1' });
     renderPage();
     await screen.findByText('Sin cierre');
 
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
-    const dialog = screen.getByRole('alertdialog');
+    let dialog = screen.getByRole('alertdialog');
     fireEvent.change(within(dialog).getByLabelText('Efectivo contado (pesos)'), {
       target: { value: '45.000' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
     expect((await screen.findByRole('status')).textContent).toContain('Cambió la caja');
+    expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
+      countedCashMinor: 4_500_000,
+      openingVersion: 1,
+      withdrawalsTotalMinor: '0',
+      cashSalesMinor: '0',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
+    dialog = screen.getByRole('alertdialog');
+    fireEvent.change(within(dialog).getByLabelText('Efectivo contado (pesos)'), {
+      target: { value: '50.000' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
+
+    await waitFor(() => expect(api.closeShift).toHaveBeenCalledTimes(2));
+    expect(api.closeShift).toHaveBeenLastCalledWith('est-1', 'shift-1', {
+      countedCashMinor: 5_000_000,
+      openingVersion: 2,
+      withdrawalsTotalMinor: '1000000',
+      cashSalesMinor: '5000000',
+    });
   });
 
   it('abre un turno con responsable y valida el rango antes de llamar', async () => {
@@ -749,16 +797,29 @@ describe('ShiftsPage', () => {
     );
   });
 
-  it('recarga el historial ante SHIFT_CLOSE_CHANGED sin reutilizar el UUID', async () => {
-    api.reopenShift.mockRejectedValue(
-      new ApiError(409, {
-        status: 409,
-        code: 'SHIFT_CLOSE_CHANGED',
-        message: 'El cierre seleccionado ya no está vigente. Actualiza el turno antes de reabrir.',
-      }),
-    );
+  it('recarga el historial ante SHIFT_CLOSE_CHANGED y usa el cierre nuevo', async () => {
+    api.fetchShifts
+      .mockResolvedValueOnce([
+        closedShift({
+          closes: [closeSnapshot({ id: 'close-1', closedAt: '2026-12-05T23:00:00.000Z' })],
+        }),
+      ])
+      .mockResolvedValue([
+        closedShift({
+          closes: [closeSnapshot({ id: 'close-2', closedAt: '2026-12-05T23:30:00.000Z' })],
+        }),
+      ]);
+    api.reopenShift
+      .mockRejectedValueOnce(
+        new ApiError(409, {
+          status: 409,
+          code: 'SHIFT_CLOSE_CHANGED',
+          message: 'El cierre seleccionado ya no está vigente. Actualiza el turno antes de reabrir.',
+        }),
+      )
+      .mockResolvedValueOnce({ ...openShift(), id: 'shift-2' });
     renderPage();
-    await screen.findByText('Sin cierre');
+    await screen.findByRole('button', { name: 'Reabrir turno' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Reabrir turno' }));
     fireEvent.click(
@@ -768,10 +829,26 @@ describe('ShiftsPage', () => {
     );
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
     expect(api.reopenShift).toHaveBeenCalledTimes(1);
+    expect(api.reopenShift).toHaveBeenCalledWith('est-1', 'shift-2', {
+      closeId: 'close-1',
+    });
     expect((await screen.findByRole('status')).textContent).toContain(
       'cierre seleccionado ya no está vigente',
     );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reabrir turno' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Reabrir turno',
+      }),
+    );
+
+    await waitFor(() => expect(api.reopenShift).toHaveBeenCalledTimes(2));
+    expect(api.reopenShift).toHaveBeenLastCalledWith('est-1', 'shift-2', {
+      closeId: 'close-2',
+    });
   });
 
   it('reasigna el responsable con la versión de apertura', async () => {
@@ -872,6 +949,156 @@ describe('ShiftsPage', () => {
       amountMinor: 1_000_000,
       withdrawnByName: 'Caja',
     });
+  });
+
+  it('conserva pendientes independientes por clave y confirmar uno no borra el otro', async () => {
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    const first: PendingWithdrawal = {
+      key: 'key-a',
+      openingVersion: 2,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja A',
+    };
+    const second: PendingWithdrawal = {
+      key: 'key-b',
+      openingVersion: 2,
+      amountMinor: 2_000_000,
+      withdrawnByName: 'Caja B',
+    };
+    savePendingWithdrawal('est-1', 'shift-1', first);
+    savePendingWithdrawal('est-1', 'shift-1', second);
+    renderPage();
+
+    await screen.findByText(/Retiros pendientes de confirmar/);
+    expect(screen.getByText(/Caja A/)).toBeTruthy();
+    expect(screen.getByText(/Caja B/)).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Reintentar retiro' })).toHaveLength(2);
+
+    const firstItem = screen.getByText(/Caja A/).closest('li')!;
+    fireEvent.click(within(firstItem).getByRole('button', { name: 'Reintentar retiro' }));
+
+    await waitFor(() =>
+      expect(api.createWithdrawal).toHaveBeenCalledWith(
+        'est-1',
+        'shift-1',
+        { openingVersion: 2, amountMinor: 1_000_000, withdrawnByName: 'Caja A' },
+        'key-a',
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText(/Caja A/)).toBeNull());
+    expect(screen.getByText(/Caja B/)).toBeTruthy();
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([second]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(2));
+    expect(api.createWithdrawal).toHaveBeenLastCalledWith(
+      'est-1',
+      'shift-1',
+      { openingVersion: 2, amountMinor: 2_000_000, withdrawnByName: 'Caja B' },
+      'key-b',
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText('Retiro (pesos)')).toBeTruthy(),
+    );
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]);
+  });
+
+  it('no envía el retiro si no puede persistir la clave recuperable', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('cuota');
+    });
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Retiro (pesos)'), {
+      target: { value: '10.000' },
+    });
+    fireEvent.change(screen.getByLabelText('Quién retira'), {
+      target: { value: 'Caja' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar retiro' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(
+        'No se pudo guardar la clave del retiro',
+      ),
+    );
+    expect(api.createWithdrawal).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Retiro pendiente de confirmar/)).toBeNull();
+    expect(screen.getByLabelText('Retiro (pesos)')).toBeTruthy();
+    setItem.mockRestore();
+  });
+
+  it('no pierde el pendiente en memoria si un refetch no puede leer el almacenamiento', async () => {
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    api.createWithdrawal.mockRejectedValueOnce(new Error('red perdida'));
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Retiro (pesos)'), {
+      target: { value: '10.000' },
+    });
+    fireEvent.change(screen.getByLabelText('Quién retira'), {
+      target: { value: 'Caja' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar retiro' }));
+    await screen.findByText(/Retiro pendiente de confirmar/);
+    const firstCall = api.createWithdrawal.mock.calls[0];
+
+    const keySpy = vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
+      throw new Error('lectura bloqueada');
+    });
+    api.fetchShifts.mockResolvedValue([
+      openShift({ openingVersion: 2, openingCashMinor: '12345' }),
+    ]);
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
+    expect(screen.getByText(/Retiro pendiente de confirmar/)).toBeTruthy();
+
+    api.createWithdrawal.mockResolvedValueOnce({
+      id: 'w-1',
+      openingVersion: 2,
+      amountMinor: '1000000',
+      withdrawnAt: '2026-12-05T16:00:00.000Z',
+      recordedByUserId: 'user-ana',
+      withdrawnByUserId: null,
+      withdrawnByName: 'Caja',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(2));
+    expect(api.createWithdrawal.mock.calls[1]).toEqual(firstCall);
+    keySpy.mockRestore();
+  });
+
+  it('muestra el error en el panel de retiro pendiente sin perder la clave', async () => {
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    savePendingWithdrawal('est-1', 'shift-1', {
+      key: 'key-pending',
+      openingVersion: 2,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja',
+    });
+    api.createWithdrawal.mockRejectedValueOnce(
+      new ApiError(409, {
+        status: 409,
+        code: 'SHIFT_OPENING_CHANGED',
+        message: 'El turno se reabrió; concilia la entrega física antes de reintentar.',
+      }),
+    );
+    renderPage();
+    await screen.findByText(/Retiro pendiente de confirmar/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'concilia la entrega física',
+    );
+    expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
   });
 
   it('oculta el registro de retiros al personal sin establishment:update', async () => {
