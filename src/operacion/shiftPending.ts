@@ -15,6 +15,17 @@ export interface PendingWithdrawal {
   withdrawnByName: string;
 }
 
+export type PendingResolution = 'confirmed' | 'rejected';
+
+export interface ResolvedPendingWithdrawal extends PendingWithdrawal {
+  outcome: PendingResolution;
+}
+
+export interface PendingState {
+  pending: PendingWithdrawal[];
+  cleanups: ResolvedPendingWithdrawal[];
+}
+
 const PENDING_PREFIX = 'reservas:shift-withdrawal-pending:';
 
 function shiftPrefix(establishmentId: string, shiftId: string): string {
@@ -62,7 +73,7 @@ export function newWithdrawalKey(): string {
 function parsePending(
   raw: string,
   expectedKey: string,
-): PendingWithdrawal | null {
+): { item: PendingWithdrawal; outcome: PendingResolution | null } | null {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
@@ -82,11 +93,70 @@ function parsePending(
     ) {
       return null;
     }
+    let outcome: PendingResolution | null = null;
+    if (item.outcome !== undefined) {
+      if (item.outcome !== 'confirmed' && item.outcome !== 'rejected') {
+        return null;
+      }
+      outcome = item.outcome;
+    }
     return {
-      key: item.key,
-      openingVersion: item.openingVersion,
-      amountMinor: item.amountMinor,
-      withdrawnByName: item.withdrawnByName,
+      item: {
+        key: item.key,
+        openingVersion: item.openingVersion,
+        amountMinor: item.amountMinor,
+        withdrawnByName: item.withdrawnByName,
+      },
+      outcome,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Devuelve pendientes y resoluciones cuya limpieza local quedó pendiente.
+ *
+ * `null` significa que el almacenamiento no está disponible o falló la
+ * lectura: el llamador debe conservar el respaldo en memoria. Un resultado
+ * con listas vacías significa que la lectura funcionó y no hay registros.
+ */
+export function readPendingState(
+  establishmentId: string,
+  shiftId: string,
+  storage: Storage | null = defaultStorage(),
+): PendingState | null {
+  if (!storage) return null;
+  try {
+    const prefix = shiftPrefix(establishmentId, shiftId);
+    const keys: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    const pending: PendingWithdrawal[] = [];
+    const cleanups: ResolvedPendingWithdrawal[] = [];
+    for (const keyName of keys) {
+      const raw = storage.getItem(keyName);
+      if (!raw) continue;
+      const encodedKey = keyName.slice(prefix.length);
+      let decodedKey: string;
+      try {
+        decodedKey = decodeURIComponent(encodedKey);
+      } catch {
+        continue;
+      }
+      const parsed = parsePending(raw, decodedKey);
+      if (!parsed) continue;
+      if (parsed.outcome === null) {
+        pending.push(parsed.item);
+      } else {
+        cleanups.push({ ...parsed.item, outcome: parsed.outcome });
+      }
+    }
+    return {
+      pending: pending.sort((left, right) => left.key.localeCompare(right.key)),
+      cleanups: cleanups.sort((left, right) => left.key.localeCompare(right.key)),
     };
   } catch {
     return null;
@@ -105,32 +175,8 @@ export function readPendingWithdrawals(
   shiftId: string,
   storage: Storage | null = defaultStorage(),
 ): PendingWithdrawal[] | null {
-  if (!storage) return null;
-  try {
-    const prefix = shiftPrefix(establishmentId, shiftId);
-    const keys: string[] = [];
-    for (let index = 0; index < storage.length; index += 1) {
-      const key = storage.key(index);
-      if (key && key.startsWith(prefix)) keys.push(key);
-    }
-    const pending: PendingWithdrawal[] = [];
-    for (const keyName of keys) {
-      const raw = storage.getItem(keyName);
-      if (!raw) continue;
-      const encodedKey = keyName.slice(prefix.length);
-      let decodedKey: string;
-      try {
-        decodedKey = decodeURIComponent(encodedKey);
-      } catch {
-        continue;
-      }
-      const item = parsePending(raw, decodedKey);
-      if (item) pending.push(item);
-    }
-    return pending.sort((left, right) => left.key.localeCompare(right.key));
-  } catch {
-    return null;
-  }
+  const state = readPendingState(establishmentId, shiftId, storage);
+  return state ? state.pending : null;
 }
 
 /**
@@ -149,6 +195,30 @@ export function savePendingWithdrawal(
     storage.setItem(
       storageKey(establishmentId, shiftId, pending.key),
       JSON.stringify(pending),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Conserva el resultado ya confirmado/rechazado para que un remontaje no lo
+ * vuelva a mostrar como operación pendiente de reenvío. La limpieza local
+ * posterior sigue siendo únicamente borrar el registro.
+ */
+export function markPendingResolved(
+  establishmentId: string,
+  shiftId: string,
+  pending: PendingWithdrawal,
+  outcome: PendingResolution,
+  storage: Storage | null = defaultStorage(),
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(
+      storageKey(establishmentId, shiftId, pending.key),
+      JSON.stringify({ ...pending, outcome }),
     );
     return true;
   } catch {

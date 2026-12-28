@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   clearPendingWithdrawal,
+  markPendingResolved,
   newWithdrawalKey,
+  readPendingState,
   readPendingWithdrawals,
   savePendingWithdrawal,
   type PendingWithdrawal,
@@ -113,6 +115,42 @@ describe('retiro pendiente', () => {
     };
 
     expect(readPendingWithdrawals('est-1', 'shift-1', broken)).toBeNull();
+  });
+
+  it('conserva una resolución para no volver a mostrarla como pendiente tras remontar', () => {
+    const storage = memoryStorage();
+    const item = pending('key-1');
+
+    expect(savePendingWithdrawal('est-1', 'shift-1', item, storage)).toBe(true);
+    expect(
+      markPendingResolved('est-1', 'shift-1', item, 'confirmed', storage),
+    ).toBe(true);
+
+    expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([]);
+    expect(readPendingState('est-1', 'shift-1', storage)).toEqual({
+      pending: [],
+      cleanups: [{ ...item, outcome: 'confirmed' }],
+    });
+    expect(clearPendingWithdrawal('est-1', 'shift-1', item.key, storage)).toBe(
+      true,
+    );
+    expect(readPendingState('est-1', 'shift-1', storage)).toEqual({
+      pending: [],
+      cleanups: [],
+    });
+  });
+
+  it('ignora una resolución corrupta o con resultado desconocido', () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      'reservas:shift-withdrawal-pending:est-1:shift-1:key-bad',
+      JSON.stringify({ ...pending('key-bad'), outcome: 'otro' }),
+    );
+    expect(readPendingState('est-1', 'shift-1', storage)).toEqual({
+      pending: [],
+      cleanups: [],
+    });
+    expect(markPendingResolved('est-1', 'shift-1', pending('k'), 'confirmed', null)).toBe(false);
   });
 
   it('genera claves distintas para movimientos distintos', () => {

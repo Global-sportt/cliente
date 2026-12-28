@@ -15,6 +15,7 @@ import { shiftKeys, type Shift, type ShiftClose } from '../../api/shifts';
 import { ApiError } from '../../api/client';
 import type { Agenda, EstablishmentMembership } from '../../api/venue';
 import {
+  readPendingState,
   readPendingWithdrawals,
   savePendingWithdrawal,
   type PendingWithdrawal,
@@ -798,6 +799,44 @@ describe('ShiftsPage', () => {
     );
   });
 
+  it('rechaza fondos verificados con solo separadores y acepta cero explícito', async () => {
+    api.fetchShifts.mockResolvedValue([
+      closedShift({
+        closes: [
+          closeSnapshot({ countedCashMinor: null, cashDifferenceMinor: null }),
+        ],
+      }),
+    ]);
+    renderPage();
+    await screen.findByRole('button', { name: 'Reabrir turno' });
+    fireEvent.click(screen.getByRole('button', { name: 'Reabrir turno' }));
+    const dialog = screen.getByRole('alertdialog');
+    const input = within(dialog).getByLabelText(
+      'Fondo inicial verificado (pesos)',
+    ) as HTMLInputElement;
+    const confirm = within(dialog).getByRole('button', {
+      name: 'Reabrir turno',
+    });
+
+    for (const value of ['.', '...', ' . . ']) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(confirm);
+      expect(within(dialog).getByRole('alert').textContent).toContain(
+        'fondo inicial verificado',
+      );
+      expect(api.reopenShift).not.toHaveBeenCalled();
+    }
+
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(api.reopenShift).toHaveBeenCalledWith('est-1', 'shift-2', {
+        closeId: 'close-1',
+        verifiedOpeningCashMinor: 0,
+      }),
+    );
+  });
+
   it('recarga el historial ante SHIFT_CLOSE_CHANGED y usa el cierre nuevo', async () => {
     api.fetchShifts
       .mockResolvedValueOnce([
@@ -1190,7 +1229,68 @@ describe('ShiftsPage', () => {
     );
   });
 
-  it('distingue un retiro confirmado de una limpieza local fallida y reintenta solo la limpieza', async () => {
+  it('conserva la operación incierta ante 400 y 404 del reintento y solo la cierra al confirmar', async () => {
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    const created = {
+      id: 'w-1',
+      openingVersion: 2,
+      amountMinor: '1000000',
+      withdrawnAt: '2026-12-05T16:00:00.000Z',
+      recordedByUserId: 'user-ana',
+      withdrawnByUserId: null,
+      withdrawnByName: 'Caja',
+    };
+    api.createWithdrawal
+      .mockRejectedValueOnce(new Error('red perdida'))
+      .mockRejectedValueOnce(
+        new ApiError(400, {
+          status: 400,
+          code: 'VALIDATION_ERROR',
+          message: 'Validación del reintento.',
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError(404, {
+          status: 404,
+          code: 'SHIFT_NOT_FOUND',
+          message: 'Turno no encontrado en el reintento.',
+        }),
+      )
+      .mockResolvedValueOnce(created);
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Retiro (pesos)'), {
+      target: { value: '10.000' },
+    });
+    fireEvent.change(screen.getByLabelText('Quién retira'), {
+      target: { value: 'Caja' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar retiro' }));
+    await screen.findByText(/Retiro pendiente de confirmar/);
+    const firstCall = api.createWithdrawal.mock.calls[0];
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await screen.findByText(/Validación del reintento/);
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
+    expect(api.createWithdrawal.mock.calls[1]).toEqual(firstCall);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await screen.findByText(/Turno no encontrado en el reintento/);
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
+    expect(api.createWithdrawal.mock.calls[2]).toEqual(firstCall);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(4));
+    expect(api.createWithdrawal.mock.calls[3]).toEqual(firstCall);
+    await waitFor(() =>
+      expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]),
+    );
+  });
+
+  it('conserva el retiro confirmado tras recargar la página si falla la limpieza local', async () => {
     savePendingWithdrawal('est-1', 'shift-1', {
       key: 'key-pending',
       openingVersion: 2,
@@ -1203,7 +1303,7 @@ describe('ShiftsPage', () => {
       .mockImplementation(() => {
         throw new Error('almacenamiento bloqueado');
       });
-    renderPage();
+    const first = renderPage();
     await screen.findByText(/Retiro pendiente de confirmar/);
 
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
@@ -1211,12 +1311,24 @@ describe('ShiftsPage', () => {
     await screen.findByText(/no se pudo quitar del almacenamiento local/);
     expect(screen.getByText(/Retiro confirmado/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reintentar retiro' })).toBeNull();
-    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]);
+    expect(readPendingState('est-1', 'shift-1')?.cleanups).toHaveLength(1);
+
+    first.unmount();
+    renderPage();
+    await screen.findByText(/no se pudo quitar del almacenamiento local/);
+    expect(screen.getByText(/Retiro confirmado/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reintentar retiro' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reintentar limpieza' })).toBeTruthy();
+    expect(api.createWithdrawal).toHaveBeenCalledTimes(1);
 
     removeItem.mockRestore();
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar limpieza' }));
     await waitFor(() =>
-      expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]),
+      expect(readPendingState('est-1', 'shift-1')).toEqual({
+        pending: [],
+        cleanups: [],
+      }),
     );
     await waitFor(() =>
       expect(screen.queryByText(/Retiro confirmado/)).toBeNull(),
@@ -1224,41 +1336,57 @@ describe('ShiftsPage', () => {
     expect(api.createWithdrawal).toHaveBeenCalledTimes(1);
   });
 
-  it('gestiona la limpieza local fallida también cuando la API rechaza el retiro', async () => {
+  it('mantiene la recuperación de un retiro pendiente después de cerrar el turno', async () => {
     savePendingWithdrawal('est-1', 'shift-1', {
       key: 'key-pending',
       openingVersion: 2,
       amountMinor: 1_000_000,
       withdrawnByName: 'Caja',
     });
-    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
-    api.createWithdrawal.mockRejectedValue(
-      new ApiError(400, {
-        status: 400,
-        code: 'VALIDATION_ERROR',
-        message: 'Retiro inválido.',
-      }),
-    );
-    const removeItem = vi
-      .spyOn(Storage.prototype, 'removeItem')
-      .mockImplementation(() => {
-        throw new Error('almacenamiento bloqueado');
-      });
+    api.fetchShifts
+      .mockResolvedValueOnce([openShift({ id: 'shift-1', openingVersion: 2 })])
+      .mockResolvedValue([closedShift({ id: 'shift-1' })]);
+    api.createWithdrawal.mockResolvedValue({
+      id: 'w-1',
+      openingVersion: 2,
+      amountMinor: '1000000',
+      withdrawnAt: '2026-12-05T16:00:00.000Z',
+      recordedByUserId: 'user-ana',
+      withdrawnByUserId: null,
+      withdrawnByName: 'Caja',
+    });
     renderPage();
     await screen.findByText(/Retiro pendiente de confirmar/);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
-    await screen.findByText(/Retiro rechazado/);
-    expect(screen.getByText(/no se pudo quitar del almacenamiento local/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Reintentar retiro' })).toBeNull();
-    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
+    const dialog = screen.getByRole('alertdialog');
+    fireEvent.change(
+      within(dialog).getByLabelText('Efectivo contado (pesos)'),
+      { target: { value: '0' } },
+    );
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Cerrar turno' }),
+    );
+    await waitFor(() => expect(api.closeShift).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
 
-    removeItem.mockRestore();
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar limpieza' }));
+    await screen.findByText(/Retiro pendiente de confirmar/);
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await waitFor(() =>
+      expect(api.createWithdrawal).toHaveBeenCalledWith(
+        'est-1',
+        'shift-1',
+        {
+          openingVersion: 2,
+          amountMinor: 1_000_000,
+          withdrawnByName: 'Caja',
+        },
+        'key-pending',
+      ),
+    );
     await waitFor(() =>
       expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]),
     );
-    expect(api.createWithdrawal).toHaveBeenCalledTimes(1);
   });
 
   it('un éxito tardío del turno anterior no borra el formulario del turno nuevo', async () => {

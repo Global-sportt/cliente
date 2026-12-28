@@ -54,8 +54,9 @@ import {
 } from '../../operacion/shifts';
 import {
   clearPendingWithdrawal,
+  markPendingResolved,
   newWithdrawalKey,
-  readPendingWithdrawals,
+  readPendingState,
   savePendingWithdrawal,
   type PendingWithdrawal,
 } from '../../operacion/shiftPending';
@@ -82,6 +83,28 @@ interface WithdrawMutationInput {
   amountMinor: number;
   withdrawnByName: string;
   key: string;
+}
+
+function cleanupIdentity(item: PendingCleanupFailure): string {
+  return [
+    item.establishmentId,
+    item.shiftId,
+    item.key,
+    item.outcome,
+    item.item.openingVersion,
+    item.item.amountMinor,
+    item.item.withdrawnByName,
+  ].join('\u0000');
+}
+
+function sameCleanupFailures(
+  left: readonly PendingCleanupFailure[],
+  right: readonly PendingCleanupFailure[],
+): boolean {
+  if (left.length !== right.length) return false;
+  const leftIds = left.map(cleanupIdentity).sort();
+  const rightIds = right.map(cleanupIdentity).sort();
+  return leftIds.every((id, index) => id === rightIds[index]);
 }
 
 /**
@@ -263,7 +286,16 @@ export function ShiftsPage() {
 
   const loadPendingWithdrawals = useCallback(
     (establishment: string, shiftId: string) => {
-      const stored = readPendingWithdrawals(establishment, shiftId);
+      const stored = readPendingState(establishment, shiftId);
+      const resolvedKeys = new Set(
+        pendingCleanups
+          .filter(
+            (item) =>
+              item.establishmentId === establishment &&
+              item.shiftId === shiftId,
+          )
+          .map((item) => item.key),
+      );
       setPendingState((previous) => {
         const retained =
           previous.establishmentId === establishment &&
@@ -281,21 +313,47 @@ export function ShiftsPage() {
             items: retained,
           };
         }
-        const resolvedKeys = new Set(
-          pendingCleanups
-            .filter(
-              (item) =>
-                item.establishmentId === establishment &&
-                item.shiftId === shiftId,
-            )
-            .map((item) => item.key),
-        );
         return {
           establishmentId: establishment,
           shiftId,
           status: 'ready',
-          items: stored.filter((item) => !resolvedKeys.has(item.key)),
+          items: stored.pending.filter((item) => !resolvedKeys.has(item.key)),
         };
+      });
+      if (stored === null) return;
+      setPendingCleanups((current) => {
+        const others = current.filter(
+          (item) =>
+            !(
+              item.establishmentId === establishment &&
+              item.shiftId === shiftId
+            ),
+        );
+        const scoped = current.filter(
+          (item) =>
+            item.establishmentId === establishment &&
+            item.shiftId === shiftId,
+        );
+        const merged = new Map<string, PendingCleanupFailure>();
+        for (const cleanup of stored.cleanups) {
+          merged.set(cleanup.key, {
+            establishmentId: establishment,
+            shiftId,
+            key: cleanup.key,
+            item: {
+              key: cleanup.key,
+              openingVersion: cleanup.openingVersion,
+              amountMinor: cleanup.amountMinor,
+              withdrawnByName: cleanup.withdrawnByName,
+            },
+            outcome: cleanup.outcome,
+          });
+        }
+        for (const item of scoped) {
+          if (!merged.has(item.key)) merged.set(item.key, item);
+        }
+        const next = [...others, ...Array.from(merged.values())];
+        return sameCleanupFailures(current, next) ? current : next;
       });
     },
     [pendingCleanups],
@@ -395,6 +453,17 @@ export function ShiftsPage() {
         input.key,
       )
     ) {
+      markPendingResolved(
+        input.establishmentId,
+        input.shiftId,
+        {
+          key: input.key,
+          openingVersion: input.openingVersion,
+          amountMinor: input.amountMinor,
+          withdrawnByName: input.withdrawnByName,
+        },
+        outcome,
+      );
       registerCleanupFailure(input, outcome);
     }
   }
@@ -482,6 +551,11 @@ export function ShiftsPage() {
     },
   });
 
+  // Ningún error de la API descarta el pendiente: la API valida DTO y
+  // Idempotency-Key y ubica el turno antes de consultar la clave, así que un
+  // 400 o un 404 puede rechazar el reintento sin demostrar que el primer envío
+  // no se aplicó. Se conserva la clave hasta confirmación o reintento
+  // autoritativo con el mismo idempotente.
   const withdrawMutation = useMutation({
     mutationFn: (input: WithdrawMutationInput) =>
       createShiftWithdrawal(
@@ -506,15 +580,6 @@ export function ShiftsPage() {
         setShiftNotice(null);
       }
       await invalidate();
-    },
-    onError: (error, input) => {
-      const status = error instanceof ApiError ? error.status : null;
-      // Un 403 puede rechazar el reintento (autorización/CSRF) sin aclarar si
-      // el primer envío se aplicó: conservar la clave para conciliar con el
-      // mismo idempotente. Solo se descarta ante rechazo definitivo.
-      if (status === 400 || status === 404) {
-        settlePendingRemoval(input, 'rejected');
-      }
     },
   });
 
@@ -989,39 +1054,42 @@ export function ShiftsPage() {
                 autorizada debe contar por separado para confirmar el cierre.
               </p>
             )}
-            {selectedShift && !selectedClose && (
+            {selectedShift && (
               <>
-                <p className="dash-empty">
-                  Este turno sigue abierto: los ingresos por medio de pago aparecen
-                  cuando se cierre.
-                </p>
-                <div className="dash-report-stats">
-                  <article>
-                    <strong>{formatCashMinor(liveCashDisplay(selectedShift).expectedCashMinor)}</strong>
-                    <span>Efectivo esperado</span>
-                  </article>
-                  <article>
-                    <strong>{formatCashMinor(liveCashDisplay(selectedShift).profitMinor)}</strong>
-                    <span>Ganancia</span>
-                  </article>
-                  <article>
-                    <strong>{formatCashMinor(liveCashDisplay(selectedShift).withdrawalsTotalMinor)}</strong>
-                    <span>Retiros</span>
-                  </article>
-                </div>
-                {(selectedShift.withdrawals ?? []).length > 0 && (
-                  <ul className="dash-close-list">
-                    {(selectedShift.withdrawals ?? []).map((withdrawal) => (
-                      <li key={withdrawal.id}>
-                        <span>{formatMinor(withdrawal.amountMinor)}</span>
-                        <span>{withdrawalTaker(withdrawal)}</span>
-                      </li>
-                    ))}
-                  </ul>
+                {!selectedClose && (
+                  <>
+                    <p className="dash-empty">
+                      Este turno sigue abierto: los ingresos por medio de pago aparecen
+                      cuando se cierre.
+                    </p>
+                    <div className="dash-report-stats">
+                      <article>
+                        <strong>{formatCashMinor(liveCashDisplay(selectedShift).expectedCashMinor)}</strong>
+                        <span>Efectivo esperado</span>
+                      </article>
+                      <article>
+                        <strong>{formatCashMinor(liveCashDisplay(selectedShift).profitMinor)}</strong>
+                        <span>Ganancia</span>
+                      </article>
+                      <article>
+                        <strong>{formatCashMinor(liveCashDisplay(selectedShift).withdrawalsTotalMinor)}</strong>
+                        <span>Retiros</span>
+                      </article>
+                    </div>
+                    {(selectedShift.withdrawals ?? []).length > 0 && (
+                      <ul className="dash-close-list">
+                        {(selectedShift.withdrawals ?? []).map((withdrawal) => (
+                          <li key={withdrawal.id}>
+                            <span>{formatMinor(withdrawal.amountMinor)}</span>
+                            <span>{withdrawalTaker(withdrawal)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
                 )}
                 {canClose &&
                   canManageCash &&
-                  selectedShift.status === 'open' &&
                   pendingReadStatus === 'unknown' && (
                     <div className="dash-empty">
                       <p className="dash-form-error" role="alert">
@@ -1043,7 +1111,6 @@ export function ShiftsPage() {
                   )}
                 {canClose &&
                   canManageCash &&
-                  selectedShift.status === 'open' &&
                   pendingWithdrawals.length > 0 && (
                     <div className="dash-empty">
                       <p>
@@ -1094,7 +1161,6 @@ export function ShiftsPage() {
                   )}
                 {canClose &&
                   canManageCash &&
-                  selectedShift.status === 'open' &&
                   visiblePendingCleanups.length > 0 && (
                     <div className="dash-empty">
                       <p className="dash-form-error" role="alert">
@@ -1507,14 +1573,15 @@ export function ShiftsPage() {
           }
           let verifiedOpeningCashMinor: number | undefined;
           if (confirmAction.historical) {
-            if (verifiedOpening.trim() === '') {
-              setReopenError('Indica el fondo inicial verificado, incluso si es 0.');
-              return;
-            }
-            const parsed = pesosToMinor(verifiedOpening);
+            const normalizedOpening = verifiedOpening
+              .replace(/\./g, '')
+              .replace(/\s/g, '');
+            const parsed = /^\d+$/.test(normalizedOpening)
+              ? pesosToMinor(verifiedOpening)
+              : null;
             if (parsed == null) {
               setReopenError(
-                'El fondo inicial verificado debe ser un entero en pesos, sin centavos.',
+                'Indica un fondo inicial verificado entero en pesos, sin centavos, incluso si es 0.',
               );
               return;
             }
