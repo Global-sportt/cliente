@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -1055,6 +1056,11 @@ describe('ShiftsPage', () => {
     focusManager.setFocused(false);
     focusManager.setFocused(true);
     await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
+    await screen.findByText('Caja inicial: $ 123,45');
+    expect(keySpy).toHaveBeenCalled();
+    expect(
+      screen.getByText(/No se pudieron leer los retiros pendientes/),
+    ).toBeTruthy();
 
     expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
     expect(screen.getByText(/Retiro pendiente de confirmar/)).toBeTruthy();
@@ -1099,6 +1105,288 @@ describe('ShiftsPage', () => {
     );
     expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
     expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+  });
+
+  it('bloquea un retiro nuevo si falla la lectura inicial y recupera claves al reintentar', async () => {
+    savePendingWithdrawal('est-1', 'shift-1', {
+      key: 'key-a',
+      openingVersion: 2,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja',
+    });
+    const keySpy = vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
+      throw new Error('lectura bloqueada');
+    });
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    renderPage();
+    await screen.findByText(/Caja inicial: \$ 0/);
+    expect(
+      screen.getByText(/No se pudieron leer los retiros pendientes/),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Registrar retiro' })).toBeNull();
+    expect(screen.queryByLabelText('Retiro (pesos)')).toBeNull();
+
+    keySpy.mockRestore();
+    expect(screen.queryByRole('button', { name: 'Registrar retiro' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar lectura' }));
+
+    await screen.findByText(/Retiro pendiente de confirmar/);
+    expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Registrar retiro' })).toBeNull();
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+  });
+
+  it('conserva la clave si el reintento recibe 403 tras una respuesta perdida', async () => {
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    const created = {
+      id: 'w-1',
+      openingVersion: 2,
+      amountMinor: '1000000',
+      withdrawnAt: '2026-12-05T16:00:00.000Z',
+      recordedByUserId: 'user-ana',
+      withdrawnByUserId: null,
+      withdrawnByName: 'Caja',
+    };
+    api.createWithdrawal
+      .mockRejectedValueOnce(new Error('red perdida'))
+      .mockRejectedValueOnce(
+        new ApiError(403, {
+          status: 403,
+          code: 'SHIFT_WITHDRAWAL_FORBIDDEN',
+          message: 'Sin permiso para reintentar el retiro.',
+        }),
+      )
+      .mockResolvedValueOnce(created);
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Retiro (pesos)'), {
+      target: { value: '10.000' },
+    });
+    fireEvent.change(screen.getByLabelText('Quién retira'), {
+      target: { value: 'Caja' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar retiro' }));
+    await screen.findByText(/Retiro pendiente de confirmar/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    expect(
+      await screen.findByText(/Sin permiso para reintentar el retiro/),
+    ).toBeTruthy();
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
+    expect(api.createWithdrawal).toHaveBeenCalledTimes(2);
+    expect(api.createWithdrawal.mock.calls[1]).toEqual(
+      api.createWithdrawal.mock.calls[0],
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(3));
+    expect(api.createWithdrawal.mock.calls[2]).toEqual(
+      api.createWithdrawal.mock.calls[0],
+    );
+    await waitFor(() =>
+      expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]),
+    );
+  });
+
+  it('distingue un retiro confirmado de una limpieza local fallida y reintenta solo la limpieza', async () => {
+    savePendingWithdrawal('est-1', 'shift-1', {
+      key: 'key-pending',
+      openingVersion: 2,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja',
+    });
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    const removeItem = vi
+      .spyOn(Storage.prototype, 'removeItem')
+      .mockImplementation(() => {
+        throw new Error('almacenamiento bloqueado');
+      });
+    renderPage();
+    await screen.findByText(/Retiro pendiente de confirmar/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(1));
+    await screen.findByText(/no se pudo quitar del almacenamiento local/);
+    expect(screen.getByText(/Retiro confirmado/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reintentar retiro' })).toBeNull();
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+
+    removeItem.mockRestore();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar limpieza' }));
+    await waitFor(() =>
+      expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/Retiro confirmado/)).toBeNull(),
+    );
+    expect(api.createWithdrawal).toHaveBeenCalledTimes(1);
+  });
+
+  it('gestiona la limpieza local fallida también cuando la API rechaza el retiro', async () => {
+    savePendingWithdrawal('est-1', 'shift-1', {
+      key: 'key-pending',
+      openingVersion: 2,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja',
+    });
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
+    api.createWithdrawal.mockRejectedValue(
+      new ApiError(400, {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Retiro inválido.',
+      }),
+    );
+    const removeItem = vi
+      .spyOn(Storage.prototype, 'removeItem')
+      .mockImplementation(() => {
+        throw new Error('almacenamiento bloqueado');
+      });
+    renderPage();
+    await screen.findByText(/Retiro pendiente de confirmar/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await screen.findByText(/Retiro rechazado/);
+    expect(screen.getByText(/no se pudo quitar del almacenamiento local/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reintentar retiro' })).toBeNull();
+    expect(readPendingWithdrawals('est-1', 'shift-1')).toHaveLength(1);
+
+    removeItem.mockRestore();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar limpieza' }));
+    await waitFor(() =>
+      expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]),
+    );
+    expect(api.createWithdrawal).toHaveBeenCalledTimes(1);
+  });
+
+  it('un éxito tardío del turno anterior no borra el formulario del turno nuevo', async () => {
+    api.fetchShifts.mockResolvedValue([
+      openShift({
+        id: 'shift-1',
+        startsAt: '2026-12-05T13:00:00.000Z',
+        endsAt: '2026-12-05T14:00:00.000Z',
+        openingVersion: 2,
+      }),
+      openShift({
+        id: 'shift-2',
+        startsAt: '2026-12-05T15:00:00.000Z',
+        endsAt: '2026-12-05T16:00:00.000Z',
+        openingVersion: 2,
+      }),
+    ]);
+    let release: () => void = () => undefined;
+    api.createWithdrawal.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              id: 'w-1',
+              openingVersion: 2,
+              amountMinor: '1000000',
+              withdrawnAt: '2026-12-05T16:00:00.000Z',
+              recordedByUserId: 'user-ana',
+              withdrawnByUserId: null,
+              withdrawnByName: 'Caja',
+            });
+        }),
+    );
+    renderPage();
+    await screen.findByLabelText('Turno');
+    const shiftSelect = screen.getByLabelText('Turno') as HTMLSelectElement;
+    expect(shiftSelect.value).toBe('shift-1');
+
+    fireEvent.change(screen.getByLabelText('Retiro (pesos)'), {
+      target: { value: '10.000' },
+    });
+    fireEvent.change(screen.getByLabelText('Quién retira'), {
+      target: { value: 'Caja' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar retiro' }));
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(shiftSelect, { target: { value: 'shift-2' } });
+    const amountInput = (await screen.findByLabelText(
+      'Retiro (pesos)',
+    )) as HTMLInputElement;
+    fireEvent.change(amountInput, { target: { value: '55.000' } });
+    fireEvent.change(screen.getByLabelText('Quién retira'), {
+      target: { value: 'Otro' },
+    });
+
+    await act(async () => {
+      release();
+    });
+
+    await waitFor(() =>
+      expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]),
+    );
+    expect(
+      (screen.getByLabelText('Retiro (pesos)') as HTMLInputElement).value,
+    ).toBe('55.000');
+    expect(
+      (screen.getByLabelText('Quién retira') as HTMLInputElement).value,
+    ).toBe('Otro');
+  });
+
+  it('muestra en el diálogo de cierre los totales capturados al abrirlo', async () => {
+    api.fetchShifts.mockResolvedValue([
+      openShift({
+        openingVersion: 2,
+        cashSalesMinor: '5000000',
+        withdrawalsTotalMinor: '1000000',
+        expectedCashMinor: '4000000',
+        profitMinor: '5000000',
+      }),
+    ]);
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(
+      within(dialog).getByText(
+        /Efectivo esperado:\s*\$ 40\.000\s*·\s*Ganancia:\s*\$ 50\.000/,
+      ),
+    ).toBeTruthy();
+
+    api.fetchShifts.mockResolvedValue([
+      openShift({
+        openingVersion: 2,
+        cashSalesMinor: '9000000',
+        withdrawalsTotalMinor: '1000000',
+        expectedCashMinor: '9900000',
+        profitMinor: '9900000',
+      }),
+    ]);
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
+    await screen.findAllByText('$ 99.000');
+    const updatedDialog = screen.getByRole('alertdialog');
+    expect(
+      within(updatedDialog).getByText(
+        /Efectivo esperado:\s*\$ 40\.000\s*·\s*Ganancia:\s*\$ 50\.000/,
+      ),
+    ).toBeTruthy();
+    expect(within(updatedDialog).queryByText(/\$ 99\.000/)).toBeNull();
+
+    fireEvent.change(
+      within(updatedDialog).getByLabelText('Efectivo contado (pesos)'),
+      { target: { value: '40.000' } },
+    );
+    fireEvent.click(
+      within(updatedDialog).getByRole('button', { name: 'Cerrar turno' }),
+    );
+    await waitFor(() =>
+      expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
+        countedCashMinor: 4_000_000,
+        openingVersion: 2,
+        withdrawalsTotalMinor: '1000000',
+        cashSalesMinor: '5000000',
+      }),
+    );
   });
 
   it('oculta el registro de retiros al personal sin establishment:update', async () => {

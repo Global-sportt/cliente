@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, shouldRetry } from '../../api/client';
@@ -60,6 +60,30 @@ import {
   type PendingWithdrawal,
 } from '../../operacion/shiftPending';
 
+interface PendingScopeState {
+  establishmentId: string | null;
+  shiftId: string | null;
+  status: 'unknown' | 'ready';
+  items: PendingWithdrawal[];
+}
+
+interface PendingCleanupFailure {
+  establishmentId: string;
+  shiftId: string;
+  key: string;
+  item: PendingWithdrawal;
+  outcome: 'confirmed' | 'rejected';
+}
+
+interface WithdrawMutationInput {
+  establishmentId: string;
+  shiftId: string;
+  openingVersion: number;
+  amountMinor: number;
+  withdrawnByName: string;
+  key: string;
+}
+
 /**
  * Panel del dueño para la operación diaria.
  *
@@ -108,13 +132,21 @@ export function ShiftsPage() {
     withdrawalsTotalMinor: string;
     cashSalesMinor: string;
     cashCountId: string | null;
+    expectedCashMinor: string | null;
+    profitMinor: string | null;
   } | null>(null);
   const [countedCash, setCountedCash] = useState('');
   const [closeCashError, setCloseCashError] = useState<string | null>(null);
   const [verifiedOpening, setVerifiedOpening] = useState('');
   const [reopenError, setReopenError] = useState<string | null>(null);
   const [shiftNotice, setShiftNotice] = useState<string | null>(null);
-  const [pendingWithdrawals, setPendingWithdrawals] = useState<PendingWithdrawal[]>([]);
+  const [pendingState, setPendingState] = useState<PendingScopeState>({
+    establishmentId: null,
+    shiftId: null,
+    status: 'unknown',
+    items: [],
+  });
+  const [pendingCleanups, setPendingCleanups] = useState<PendingCleanupFailure[]>([]);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawName, setWithdrawName] = useState('');
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
@@ -137,7 +169,12 @@ export function ShiftsPage() {
     setVerifiedOpening('');
     setReopenError(null);
     setShiftNotice(null);
-    setPendingWithdrawals([]);
+    setPendingState({
+      establishmentId: establishmentId ?? null,
+      shiftId: null,
+      status: 'unknown',
+      items: [],
+    });
     setWithdrawAmount('');
     setWithdrawName('');
     setWithdrawError(null);
@@ -200,17 +237,87 @@ export function ShiftsPage() {
       ? latestSelectedClose
       : null;
 
-  useEffect(() => {
-    setPendingWithdrawals([]);
-  }, [establishmentId, today, selectedShift?.id]);
+  const activeScopeRef = useRef<string | null>(null);
+  const activeScopeKey =
+    establishmentId && selectedShift
+      ? `${establishmentId}:${selectedShift.id}`
+      : null;
+  activeScopeRef.current = activeScopeKey;
+  const pendingScopeMatches =
+    selectedShift != null &&
+    establishmentId != null &&
+    pendingState.establishmentId === establishmentId &&
+    pendingState.shiftId === selectedShift.id;
+  const pendingWithdrawals = pendingScopeMatches ? pendingState.items : [];
+  const pendingReadStatus: PendingScopeState['status'] = pendingScopeMatches
+    ? pendingState.status
+    : 'unknown';
+  const visiblePendingCleanups =
+    selectedShift && establishmentId
+      ? pendingCleanups.filter(
+          (item) =>
+            item.establishmentId === establishmentId &&
+            item.shiftId === selectedShift.id,
+        )
+      : [];
+
+  const loadPendingWithdrawals = useCallback(
+    (establishment: string, shiftId: string) => {
+      const stored = readPendingWithdrawals(establishment, shiftId);
+      setPendingState((previous) => {
+        const retained =
+          previous.establishmentId === establishment &&
+          previous.shiftId === shiftId
+            ? previous.items
+            : [];
+        if (stored === null) {
+          // Sin almacenamiento o con lectura fallida se conserva el respaldo
+          // en memoria, pero la lectura sigue desconocida y bloquea retiros
+          // nuevos hasta completarla.
+          return {
+            establishmentId: establishment,
+            shiftId,
+            status: 'unknown',
+            items: retained,
+          };
+        }
+        const resolvedKeys = new Set(
+          pendingCleanups
+            .filter(
+              (item) =>
+                item.establishmentId === establishment &&
+                item.shiftId === shiftId,
+            )
+            .map((item) => item.key),
+        );
+        return {
+          establishmentId: establishment,
+          shiftId,
+          status: 'ready',
+          items: stored.filter((item) => !resolvedKeys.has(item.key)),
+        };
+      });
+    },
+    [pendingCleanups],
+  );
 
   useEffect(() => {
-    if (!establishmentId || !selectedShift) return;
-    const stored = readPendingWithdrawals(establishmentId, selectedShift.id);
-    // Sin almacenamiento o con lectura fallida se conserva el respaldo en
-    // memoria; un refetch no debe hacer desaparecer la clave pendiente.
-    if (stored !== null) setPendingWithdrawals(stored);
-  }, [establishmentId, selectedShift, shiftsQuery.data]);
+    if (!establishmentId || !selectedShift) {
+      setPendingState({
+        establishmentId: establishmentId ?? null,
+        shiftId: null,
+        status: 'unknown',
+        items: [],
+      });
+      return;
+    }
+    loadPendingWithdrawals(establishmentId, selectedShift.id);
+  }, [
+    establishmentId,
+    selectedShift?.id,
+    shiftsQuery.data,
+    loadPendingWithdrawals,
+  ]);
   const closedTotal = todayShifts.reduce((total, shift) => {
     const close = latestClose(shift);
     return close ? total + closeTotals(close).totalMinor : total;
@@ -219,6 +326,106 @@ export function ShiftsPage() {
   // La operación diaria y las consultas de turnos usan rangos distintos.
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: shiftKeys.venue(establishmentId ?? 'none') });
+
+  function removePendingFromMemory(
+    establishment: string,
+    shiftId: string,
+    key: string,
+  ) {
+    setPendingState((previous) => {
+      if (
+        previous.establishmentId !== establishment ||
+        previous.shiftId !== shiftId
+      ) {
+        return previous;
+      }
+      return {
+        ...previous,
+        items: previous.items.filter((item) => item.key !== key),
+      };
+    });
+  }
+
+  function registerCleanupFailure(
+    input: WithdrawMutationInput,
+    outcome: PendingCleanupFailure['outcome'],
+  ) {
+    setPendingCleanups((current) => {
+      if (
+        current.some(
+          (item) =>
+            item.establishmentId === input.establishmentId &&
+            item.shiftId === input.shiftId &&
+            item.key === input.key,
+        )
+      ) {
+        return current;
+      }
+      return [
+        ...current,
+        {
+          establishmentId: input.establishmentId,
+          shiftId: input.shiftId,
+          key: input.key,
+          item: {
+            key: input.key,
+            openingVersion: input.openingVersion,
+            amountMinor: input.amountMinor,
+            withdrawnByName: input.withdrawnByName,
+          },
+          outcome,
+        },
+      ];
+    });
+  }
+
+  function settlePendingRemoval(
+    input: WithdrawMutationInput,
+    outcome: PendingCleanupFailure['outcome'],
+  ) {
+    removePendingFromMemory(
+      input.establishmentId,
+      input.shiftId,
+      input.key,
+    );
+    if (
+      !clearPendingWithdrawal(
+        input.establishmentId,
+        input.shiftId,
+        input.key,
+      )
+    ) {
+      registerCleanupFailure(input, outcome);
+    }
+  }
+
+  function retryPendingCleanup(failure: PendingCleanupFailure) {
+    if (
+      !clearPendingWithdrawal(
+        failure.establishmentId,
+        failure.shiftId,
+        failure.key,
+      )
+    ) {
+      return;
+    }
+    setPendingCleanups((current) =>
+      current.filter(
+        (item) =>
+          !(
+            item.establishmentId === failure.establishmentId &&
+            item.shiftId === failure.shiftId &&
+            item.key === failure.key
+          ),
+      ),
+    );
+  }
+
+  function retryPendingRead() {
+    if (!establishmentId || !selectedShift) return;
+    setWithdrawError(null);
+    loadPendingWithdrawals(establishmentId, selectedShift.id);
+  }
 
   const openMutation = useMutation({
     mutationFn: (input: CreateShiftInput) => openShift(establishmentId!, input),
@@ -276,15 +483,9 @@ export function ShiftsPage() {
   });
 
   const withdrawMutation = useMutation({
-    mutationFn: (input: {
-      shiftId: string;
-      openingVersion: number;
-      amountMinor: number;
-      withdrawnByName: string;
-      key: string;
-    }) =>
+    mutationFn: (input: WithdrawMutationInput) =>
       createShiftWithdrawal(
-        establishmentId!,
+        input.establishmentId,
         input.shiftId,
         {
           openingVersion: input.openingVersion,
@@ -294,23 +495,25 @@ export function ShiftsPage() {
         input.key,
       ),
     onSuccess: async (_result, input) => {
-      clearPendingWithdrawal(establishmentId!, input.shiftId, input.key);
-      setPendingWithdrawals((current) =>
-        current.filter((item) => item.key !== input.key),
-      );
-      setWithdrawAmount('');
-      setWithdrawName('');
-      setWithdrawError(null);
-      setShiftNotice(null);
+      settlePendingRemoval(input, 'confirmed');
+      if (
+        activeScopeRef.current ===
+        `${input.establishmentId}:${input.shiftId}`
+      ) {
+        setWithdrawAmount('');
+        setWithdrawName('');
+        setWithdrawError(null);
+        setShiftNotice(null);
+      }
       await invalidate();
     },
     onError: (error, input) => {
       const status = error instanceof ApiError ? error.status : null;
-      if (status === 400 || status === 403 || status === 404) {
-        clearPendingWithdrawal(establishmentId!, input.shiftId, input.key);
-        setPendingWithdrawals((current) =>
-          current.filter((item) => item.key !== input.key),
-        );
+      // Un 403 puede rechazar el reintento (autorización/CSRF) sin aclarar si
+      // el primer envío se aplicó: conservar la clave para conciliar con el
+      // mismo idempotente. Solo se descarta ante rechazo definitivo.
+      if (status === 400 || status === 404) {
+        settlePendingRemoval(input, 'rejected');
       }
     },
   });
@@ -380,6 +583,7 @@ export function ShiftsPage() {
       setShiftNotice('Recarga el turno antes de cerrar: faltan los datos de caja de la apertura.');
       return;
     }
+    const display = liveCashDisplay(shift);
     closeMutation.reset();
     setCountedCash('');
     setCloseCashError(null);
@@ -388,6 +592,8 @@ export function ShiftsPage() {
       withdrawalsTotalMinor: shift.withdrawalsTotalMinor,
       cashSalesMinor: shift.cashSalesMinor,
       cashCountId: shift.pendingCashCountId ?? null,
+      expectedCashMinor: display.expectedCashMinor,
+      profitMinor: display.profitMinor,
     });
     setConfirmAction({ kind: 'close', shiftId: shift.id });
   }
@@ -816,6 +1022,28 @@ export function ShiftsPage() {
                 {canClose &&
                   canManageCash &&
                   selectedShift.status === 'open' &&
+                  pendingReadStatus === 'unknown' && (
+                    <div className="dash-empty">
+                      <p className="dash-form-error" role="alert">
+                        No se pudieron leer los retiros pendientes de este turno.
+                        Para evitar duplicados, no se pueden registrar retiros
+                        nuevos hasta completar la lectura.
+                      </p>
+                      {withdrawError && (
+                        <p className="dash-form-error">{withdrawError}</p>
+                      )}
+                      <button
+                        type="button"
+                        className="button button-ghost"
+                        onClick={retryPendingRead}
+                      >
+                        Reintentar lectura
+                      </button>
+                    </div>
+                  )}
+                {canClose &&
+                  canManageCash &&
+                  selectedShift.status === 'open' &&
                   pendingWithdrawals.length > 0 && (
                     <div className="dash-empty">
                       <p>
@@ -836,6 +1064,7 @@ export function ShiftsPage() {
                               disabled={withdrawMutation.isPending}
                               onClick={() =>
                                 withdrawMutation.mutate({
+                                  establishmentId: establishmentId!,
                                   shiftId: selectedShift.id,
                                   openingVersion: pending.openingVersion,
                                   amountMinor: pending.amountMinor,
@@ -849,6 +1078,10 @@ export function ShiftsPage() {
                                 : 'Reintentar retiro'}
                             </button>
                             {withdrawMutation.isError &&
+                              withdrawMutation.variables?.establishmentId ===
+                                establishmentId &&
+                              withdrawMutation.variables?.shiftId ===
+                                selectedShift.id &&
                               withdrawMutation.variables?.key === pending.key && (
                                 <p className="dash-form-error" role="alert">
                                   {apiMessage(withdrawMutation.error)}
@@ -862,11 +1095,55 @@ export function ShiftsPage() {
                 {canClose &&
                   canManageCash &&
                   selectedShift.status === 'open' &&
+                  visiblePendingCleanups.length > 0 && (
+                    <div className="dash-empty">
+                      <p className="dash-form-error" role="alert">
+                        {visiblePendingCleanups.length === 1
+                          ? 'Un retiro ya resuelto no se pudo quitar del almacenamiento local de este navegador.'
+                          : 'Algunos retiros ya resueltos no se pudieron quitar del almacenamiento local de este navegador.'}
+                      </p>
+                      <ul>
+                        {visiblePendingCleanups.map((cleanup) => (
+                          <li key={`${cleanup.shiftId}:${cleanup.key}`}>
+                            <span>
+                              {cleanup.outcome === 'confirmed'
+                                ? 'Retiro confirmado'
+                                : 'Retiro rechazado'}{' '}
+                              ·{' '}
+                              {formatMinor(String(cleanup.item.amountMinor))} ·{' '}
+                              {cleanup.item.withdrawnByName}
+                            </span>{' '}
+                            <button
+                              type="button"
+                              className="button button-ghost"
+                              onClick={() => retryPendingCleanup(cleanup)}
+                            >
+                              Reintentar limpieza
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      <p>
+                        Reintentar la limpieza solo borra la clave local; no
+                        vuelve a registrar el retiro.
+                      </p>
+                    </div>
+                  )}
+                {canClose &&
+                  canManageCash &&
+                  selectedShift.status === 'open' &&
+                  pendingReadStatus === 'ready' &&
                   pendingWithdrawals.length === 0 && (
                   <form
                     className="movements-filters"
                     onSubmit={(event) => {
                       event.preventDefault();
+                      if (pendingReadStatus !== 'ready') {
+                        setWithdrawError(
+                          'Reintenta la lectura de retiros pendientes antes de registrar otro retiro.',
+                        );
+                        return;
+                      }
                       const amountMinor = pesosToMinor(withdrawAmount);
                       if (amountMinor == null || amountMinor < 1) {
                         setWithdrawError('El retiro debe ser un entero en pesos mayor que 0.');
@@ -899,12 +1176,26 @@ export function ShiftsPage() {
                         );
                         return;
                       }
-                      setPendingWithdrawals((current) => [
-                        ...current.filter((item) => item.key !== pending.key),
-                        pending,
-                      ]);
+                      setPendingState((current) => {
+                        if (
+                          current.establishmentId !== establishmentId ||
+                          current.shiftId !== selectedShift.id
+                        ) {
+                          return current;
+                        }
+                        return {
+                          ...current,
+                          items: [
+                            ...current.items.filter(
+                              (item) => item.key !== pending.key,
+                            ),
+                            pending,
+                          ],
+                        };
+                      });
                       setWithdrawError(null);
                       withdrawMutation.mutate({
+                        establishmentId: establishmentId!,
                         shiftId: selectedShift.id,
                         ...pending,
                       });
@@ -937,11 +1228,15 @@ export function ShiftsPage() {
                         {withdrawError}
                       </p>
                     )}
-                    {withdrawMutation.isError && (
-                      <p className="dash-form-error" role="alert">
-                        {apiMessage(withdrawMutation.error)}
-                      </p>
-                    )}
+                    {withdrawMutation.isError &&
+                      withdrawMutation.variables?.establishmentId ===
+                        establishmentId &&
+                      withdrawMutation.variables?.shiftId ===
+                        selectedShift.id && (
+                        <p className="dash-form-error" role="alert">
+                          {apiMessage(withdrawMutation.error)}
+                        </p>
+                      )}
                   </form>
                 )}
               </>
@@ -1250,12 +1545,14 @@ export function ShiftsPage() {
       >
         {confirmAction?.kind === 'close' && confirmShift && (
           <>
-            <p className="dash-empty">
-              Efectivo esperado:{' '}
-              {formatCashMinor(liveCashDisplay(confirmShift).expectedCashMinor)}
-              {' · '}
-              Ganancia: {formatCashMinor(liveCashDisplay(confirmShift).profitMinor)}
-            </p>
+            {closeBasis && (
+              <p className="dash-empty">
+                Efectivo esperado:{' '}
+                {formatCashMinor(closeBasis.expectedCashMinor)}
+                {' · '}
+                Ganancia: {formatCashMinor(closeBasis.profitMinor)}
+              </p>
+            )}
             {closeBasis && (
               <p className="dash-empty">
                 Versión {closeBasis.openingVersion} · efectivo de reservas{' '}
