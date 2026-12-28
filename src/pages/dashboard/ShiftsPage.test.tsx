@@ -1369,6 +1369,7 @@ describe('ShiftsPage', () => {
     );
     await waitFor(() => expect(api.closeShift).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
+    await screen.findByRole('button', { name: 'Reabrir turno' });
 
     await screen.findByText(/Retiro pendiente de confirmar/);
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
