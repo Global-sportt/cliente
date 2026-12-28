@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
@@ -302,6 +302,24 @@ describe('VenueDetailPage', () => {
       await screen.findByText(/Inicia sesión/),
     ).toBeTruthy();
     expect(api.fetchMyVenueReview).not.toHaveBeenCalled();
+  });
+
+  it('mantiene la ficha y la confirmación si falla la actualización del promedio', async () => {
+    api.auth.state = { status: 'authenticated' };
+    api.fetchPublicVenue.mockResolvedValueOnce(venueDetail()).mockRejectedValue(new Error('sin red'));
+    api.fetchMyVenueReview.mockResolvedValue({review:null,canReview:true});
+    api.saveVenueReview.mockResolvedValue({review:{rating:5,comment:null},canReview:true});
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button',{name:'Calificar con 5 estrellas'}));
+    fireEvent.click(screen.getByText('Publicar reseña'));
+    await screen.findByText(/quedó publicada/);
+    const retry = await screen.findByText('Reintentar actualización', {}, { timeout: 4000 });
+    api.fetchPublicVenue.mockResolvedValue(venueDetail());
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByText('Reintentar actualización')).toBeNull());
+    expect(screen.getByRole('heading',{name:'Sede Norte'})).toBeTruthy();
+    expect(screen.getByText(/quedó publicada/)).toBeTruthy();
+    expect(api.saveVenueReview).toHaveBeenCalledTimes(1);
   });
 
   it('con sesión y reserva completada ofrece el formulario de calificación', async () => {

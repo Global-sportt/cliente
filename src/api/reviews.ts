@@ -1,4 +1,4 @@
-import { request, requestForCurrentSession } from './client';
+import { ApiError, request, requestForCurrentSession } from './client';
 
 /**
  * Contrato de calificaciones y reseñas de sede.
@@ -44,7 +44,6 @@ export interface SaveVenueReviewInput {
 }
 
 export const VENUE_REVIEWS_PAGE_SIZE = 10;
-export const VENUE_REVIEW_MAX_COMMENT = 1000;
 const FALLBACK_AUTHOR_NAME = 'Cliente de Global Sport';
 
 function isFiniteNumber(value: unknown): value is number {
@@ -122,31 +121,41 @@ export function normalizeMyVenueReview(payload: unknown): MyVenueReview {
   };
 }
 
+// Durante un despliegue gradual el servidor puede no publicar estas dos rutas.
+async function readReviews<T>(response: Promise<unknown>, normalize: (value: unknown) => T) {
+  try {
+    return normalize(await response);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 /** Reseñas públicas de una sede. Solo `limit` y `cursor` viajan al servicio. */
 export async function fetchVenueReviews(
   slug: string,
   params: { limit?: number; cursor?: string | null } = {},
-): Promise<VenueReviewPage> {
+): Promise<VenueReviewPage | null> {
   const query: Record<string, string | number> = {
     limit: params.limit ?? VENUE_REVIEWS_PAGE_SIZE,
   };
   if (params.cursor) query.cursor = params.cursor;
 
-  const payload = await request<unknown>(
+  const payload = request<unknown>(
     `/public/establishments/${encodeURIComponent(slug)}/reviews`,
     { params: query },
   );
-  return normalizeVenueReviewPage(payload);
+  return readReviews(payload, normalizeVenueReviewPage);
 }
 
 /** Reseña propia y si la persona ya puede calificar la sede. */
 export async function fetchMyVenueReview(
   establishmentId: string,
-): Promise<MyVenueReview> {
-  const payload = await requestForCurrentSession<unknown>(
+): Promise<MyVenueReview | null> {
+  const payload = requestForCurrentSession<unknown>(
     `/me/establishments/${encodeURIComponent(establishmentId)}/review`,
   );
-  return normalizeMyVenueReview(payload);
+  return readReviews(payload, normalizeMyVenueReview);
 }
 
 /**

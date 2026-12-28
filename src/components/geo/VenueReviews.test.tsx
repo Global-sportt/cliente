@@ -182,6 +182,61 @@ describe('VenueReviews', () => {
     ).toBe('Muy bien');
   });
 
+  it('no sobrescribe cambios posteriores al envío ni confirma un borrador distinto', async () => {
+    api.auth.state = { status: 'authenticated' };
+    api.fetchMyVenueReview.mockResolvedValue({review:null,canReview:true});
+    let complete!: () => void;
+    api.saveVenueReview.mockImplementationOnce(() => new Promise(resolve => {
+      complete = () => resolve({review:REVIEW,canReview:true});
+    }));
+    renderReviews();
+    fireEvent.click(await screen.findByRole('button', {name:'Calificar con 5 estrellas'}));
+    fireEvent.click(screen.getByText('Publicar reseña'));
+    await screen.findByText('Guardando…');
+    fireEvent.change(screen.getByRole('textbox'), {target:{value:'Edición posterior'}});
+    fireEvent.click(screen.getByRole('button', {name:'Calificar con 3 estrellas'}));
+    complete();
+    await screen.findByText('Actualizar reseña');
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Edición posterior');
+    expect(screen.getByRole('button',{name:'Calificar con 3 estrellas'}).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText(/quedó publicada/)).toBeNull();
+    expect(api.saveVenueReview).toHaveBeenCalledTimes(1);
+  });
+
+  it('reinicia el borrador y la confirmación entre dos sedes en caché', async () => {
+    api.auth.state = { status: 'authenticated' };
+    api.fetchMyVenueReview.mockResolvedValue({review:null,canReview:true});
+    const client = new QueryClient({defaultOptions:{queries:{staleTime:Infinity}}});
+    const view = (id:string) => (
+      <MemoryRouter><QueryClientProvider client={client}>
+        <VenueReviews slug={id} establishmentId={id} ratingAverage={null} ratingCount={0} />
+      </QueryClientProvider></MemoryRouter>
+    );
+    const {rerender} = render(view('sur'));
+    await screen.findByRole('textbox');
+    rerender(view('norte'));
+    fireEvent.click(await screen.findByRole('button',{name:'Calificar con 4 estrellas'}));
+    fireEvent.change(screen.getByRole('textbox'),{target:{value:'Muy bien'}});
+    fireEvent.click(screen.getByText('Publicar reseña'));
+    await screen.findByText(/quedó publicada/);
+    rerender(view('sur'));
+    expect(screen.queryByText(/quedó publicada/)).toBeNull();
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByText('Publicar reseña') as HTMLButtonElement).disabled).toBe(true);
+    expect(api.saveVenueReview).toHaveBeenCalledTimes(1);
+  });
+
+  it('muestra el límite junto al comentario y evita publicar si se supera', async () => {
+    api.auth.state = { status: 'authenticated' };
+    api.fetchMyVenueReview.mockResolvedValue({ review: null, canReview: true });
+    renderReviews();
+    fireEvent.click(await screen.findByRole('button', { name: 'Calificar con 4 estrellas' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'a'.repeat(1001) } });
+    fireEvent.click(screen.getByText('Publicar reseña'));
+    await screen.findByText(/no puede superar los 1000 caracteres/);
+    expect(api.saveVenueReview).not.toHaveBeenCalled();
+  });
+
   it('pide la página siguiente con el cursor del servicio', async () => {
     api.fetchVenueReviews
       .mockResolvedValueOnce(page({ hasMore: true, nextCursor: 'cursor-2' }))

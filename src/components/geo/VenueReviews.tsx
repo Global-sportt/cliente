@@ -1,4 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import {
+  venueReviewSchema,
+  type ReviewFields,
+  VENUE_REVIEW_MAX_COMMENT,
+  VENUE_REVIEW_STARS,
+} from '../../lib/schemas';
 import {
   useInfiniteQuery,
   useMutation,
@@ -11,15 +19,12 @@ import {
   fetchVenueReviews,
   saveVenueReview,
   VENUE_REVIEWS_PAGE_SIZE,
-  VENUE_REVIEW_MAX_COMMENT,
-  type SaveVenueReviewInput,
+  type VenueReview,
 } from '../../api/reviews';
 import { useOptionalAuth } from '../../auth/AuthProvider';
 import { normalizeSlug } from '../../lib/geo';
 import { Alert } from '../Alert';
 import { StarRating } from './StarRating';
-
-const STARS = [1, 2, 3, 4, 5] as const;
 
 /** Fecha legible de la reseña; un valor inválido no rompe la lista. */
 function formatReviewDate(value: string): string {
@@ -57,11 +62,7 @@ export function VenueReviews({
 }: VenueReviewsProps) {
   const auth = useOptionalAuth();
   const authenticated = auth?.status === 'authenticated';
-  const queryClient = useQueryClient();
-
-  const [rating, setRating] = useState(0);
-  const [comment, setComment] = useState('');
-  const [saved, setSaved] = useState(false);
+  const myReviewKey = ['my-venue-review', establishmentId, auth?.user?.id] as const;
 
   const reviewsQuery = useInfiniteQuery({
     queryKey: ['venue-reviews', slug],
@@ -72,53 +73,23 @@ export function VenueReviews({
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) =>
-      lastPage.hasMore && lastPage.nextCursor ? lastPage.nextCursor : undefined,
+      lastPage?.hasMore && lastPage.nextCursor ? lastPage.nextCursor : undefined,
     retry: 1,
   });
 
   const myReviewQuery = useQuery({
-    queryKey: ['my-venue-review', establishmentId],
+    queryKey: myReviewKey,
     queryFn: () => fetchMyVenueReview(establishmentId),
     enabled: authenticated && Boolean(establishmentId),
     retry: false,
   });
 
-  const myReview = myReviewQuery.data?.review ?? null;
-
-  useEffect(() => {
-    if (!myReview) return;
-    setRating(myReview.rating);
-    setComment(myReview.comment ?? '');
-  }, [myReview]);
-
-  const saveMutation = useMutation({
-    mutationFn: (input: SaveVenueReviewInput) =>
-      saveVenueReview(establishmentId, input),
-    onSuccess: (result) => {
-      setSaved(true);
-      queryClient.setQueryData(['my-venue-review', establishmentId], result);
-      void queryClient.invalidateQueries({ queryKey: ['venue-reviews', slug] });
-      void queryClient.invalidateQueries({
-        queryKey: ['public-venue', normalizeSlug(slug)],
-      });
-    },
-  });
-
-  const reviews = reviewsQuery.data?.pages.flatMap((page) => page.items) ?? [];
+  const pages = reviewsQuery.data?.pages;
+  if (pages?.includes(null) || (authenticated && myReviewQuery.data === null)) return null;
+  const reviews = pages?.flatMap((page) => page?.items ?? []) ?? [];
   const average =
     reviewsQuery.data?.pages[0]?.ratingAverage ?? ratingAverage ?? null;
   const count = reviewsQuery.data?.pages[0]?.ratingCount ?? ratingCount ?? 0;
-
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (rating < 1) return;
-    saveMutation.mutate({ rating, comment });
-  };
-
-  const pickRating = (value: number) => {
-    setRating(value);
-    setSaved(false);
-  };
 
   return (
     <section aria-labelledby="geo-detail-reviews">
@@ -152,60 +123,13 @@ export function VenueReviews({
       {authenticated &&
         myReviewQuery.data &&
         (myReviewQuery.data.canReview ? (
-          <form className="geo-review-form" onSubmit={submit}>
-            <fieldset className="geo-review-fieldset">
-              <legend>
-                {myReview ? 'Tu calificación' : 'Califica esta sede'}
-              </legend>
-              <div className="geo-review-picker">
-                {STARS.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={`geo-review-star${value <= rating ? ' geo-review-star--on' : ''}`}
-                    aria-label={`Calificar con ${value} ${value === 1 ? 'estrella' : 'estrellas'}`}
-                    aria-pressed={rating === value}
-                    onClick={() => pickRating(value)}
-                  >
-                    ★
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            <label className="geo-review-comment">
-              <span>Comentario (opcional)</span>
-              <textarea
-                value={comment}
-                rows={3}
-                maxLength={VENUE_REVIEW_MAX_COMMENT}
-                placeholder="Cuenta cómo te fue en esta sede"
-                onChange={(event) => {
-                  setComment(event.target.value);
-                  setSaved(false);
-                }}
-              />
-            </label>
-
-            {saveMutation.isError && <Alert error={saveMutation.error} />}
-            {saved && (
-              <p className="geo-review-saved" role="status">
-                ¡Gracias! Tu reseña quedó publicada.
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="button button-primary"
-              disabled={rating < 1 || saveMutation.isPending}
-            >
-              {saveMutation.isPending
-                ? 'Guardando…'
-                : myReview
-                  ? 'Actualizar reseña'
-                  : 'Publicar reseña'}
-            </button>
-          </form>
+          <VenueReviewEditor
+            key={JSON.stringify(myReviewKey)}
+            establishmentId={establishmentId}
+            slug={slug}
+            myReview={myReviewQuery.data.review}
+            myReviewKey={myReviewKey}
+          />
         ) : (
           <p className="geo-muted">
             Podrás calificar esta sede cuando completes una reserva en ella.
@@ -272,5 +196,122 @@ export function VenueReviews({
         </nav>
       )}
     </section>
+  );
+}
+
+function reviewValues(review: VenueReview | null): ReviewFields {
+  return { rating: review?.rating ?? 0, comment: review?.comment ?? '' };
+}
+
+function VenueReviewEditor({
+  slug, establishmentId, myReview, myReviewKey,
+}: {
+  slug: string;
+  establishmentId: string;
+  myReview: VenueReview | null;
+  myReviewKey: readonly unknown[];
+}) {
+  const queryClient = useQueryClient();
+  const [saved, setSaved] = useState(false);
+  const dirty = useRef(false);
+  const {
+    register, handleSubmit, watch, setValue, getValues, reset,
+    formState: { errors },
+  } = useForm<ReviewFields>({
+    resolver: zodResolver(venueReviewSchema),
+    defaultValues: reviewValues(myReview),
+  });
+  const rating = watch('rating');
+
+  useEffect(() => {
+    if (!dirty.current) reset(reviewValues(myReview));
+  }, [myReview, reset]);
+
+  const saveMutation = useMutation({
+    mutationFn: (input: ReviewFields) => saveVenueReview(establishmentId, input),
+    retry: false,
+    onSuccess: (result, submitted) => {
+      const current = getValues();
+      const unchanged = current.rating === submitted.rating && current.comment === submitted.comment;
+      dirty.current = !unchanged;
+      if (unchanged) reset(reviewValues(result.review));
+      setSaved(unchanged);
+      queryClient.setQueryData(myReviewKey, result);
+      void queryClient.invalidateQueries({ queryKey: ['venue-reviews', slug] });
+      void queryClient.invalidateQueries({ queryKey: ['public-venue', normalizeSlug(slug)] });
+    },
+  });
+
+  const edited = () => {
+    dirty.current = true;
+    setSaved(false);
+  };
+  const submit = handleSubmit((input) => {
+    if (!saveMutation.isPending) saveMutation.mutate(input);
+  });
+  const pickRating = (value: number) => {
+    setValue('rating', value, { shouldValidate: true });
+    edited();
+  };
+
+  return (
+    <form className="geo-review-form" onSubmit={submit}>
+      <fieldset
+        className="geo-review-fieldset"
+        aria-invalid={!!errors.rating}
+        aria-describedby={errors.rating ? 'review-rating-error' : undefined}
+      >
+        <legend>
+          {myReview ? 'Tu calificación' : 'Califica esta sede'}
+        </legend>
+        <div className="geo-review-picker">
+          {VENUE_REVIEW_STARS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`geo-review-star${value <= rating ? ' geo-review-star--on' : ''}`}
+              aria-label={`Calificar con ${value} ${value === 1 ? 'estrella' : 'estrellas'}`}
+              aria-pressed={rating === value}
+              onClick={() => pickRating(value)}
+            >
+              ★
+            </button>
+          ))}
+        </div>
+        {errors.rating && <p id="review-rating-error" role="alert">{errors.rating.message}</p>}
+      </fieldset>
+
+      <label className="geo-review-comment">
+        <span>Comentario (opcional)</span>
+        <textarea
+          {...register('comment', { onChange: edited })}
+          aria-invalid={!!errors.comment}
+          aria-describedby={errors.comment ? 'review-comment-error' : undefined}
+          rows={3}
+          maxLength={VENUE_REVIEW_MAX_COMMENT}
+          placeholder="Cuenta cómo te fue en esta sede"
+        />
+      </label>
+      {errors.comment && <p id="review-comment-error" role="alert">{errors.comment.message}</p>}
+
+      {saveMutation.isError && <Alert error={saveMutation.error} />}
+      {saved && (
+        <p className="geo-review-saved" role="status">
+          ¡Gracias! Tu reseña quedó publicada.
+        </p>
+      )}
+
+      <button
+        type="submit"
+        className="button button-primary"
+        disabled={!rating || saveMutation.isPending}
+      >
+        {saveMutation.isPending
+          ? 'Guardando…'
+          : myReview
+            ? 'Actualizar reseña'
+            : 'Publicar reseña'}
+      </button>
+    </form>
   );
 }

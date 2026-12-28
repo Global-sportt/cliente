@@ -10979,6 +10979,7 @@ a.odash-action:hover {
 }
 
 .geo-review {
+  overflow-wrap: anywhere;
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 14px;

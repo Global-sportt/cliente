@@ -117,7 +117,7 @@ export function VenueDetailPage() {
     );
   }
 
-  if (query.isError || !venue) {
+  if (!venue) {
     return (
       <GeoLayout>
         <div className="geo-error">
@@ -158,6 +158,19 @@ export function VenueDetailPage() {
 
   return (
     <GeoLayout>
+      {query.isRefetchError && (
+        <div className="geo-error">
+          <p role="status">No pudimos actualizar la ficha. Mostramos la última versión disponible.</p>
+          <button
+            type="button"
+            className="button button-ghost"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            Reintentar actualización
+          </button>
+        </div>
+      )}
       <article
         className="geo-detail"
         style={
@@ -259,6 +272,7 @@ export function VenueDetailPage() {
             )}
 
             <VenueReviews
+              key={venue.id}
               slug={venue.slug}
               establishmentId={venue.id}
               ratingAverage={venue.ratingAverage ?? null}
