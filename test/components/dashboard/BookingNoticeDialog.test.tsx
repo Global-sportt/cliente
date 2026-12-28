@@ -1,0 +1,145 @@
+/** @vitest-environment jsdom */
+import {
+  notice,
+  mockEstablishmentId,
+  makeConfirmedStatus,
+  makeCancelledStatus,
+  makeHttp200Booking,
+  makeCancelledStatus2,
+} from './mocks/BookingNoticeDialog.mock';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { installTransport } from '../../api/mocks/testTransport.mock';
+import { ToastProvider } from '../../../src/components/ToastProvider';
+import { BookingNoticeDialog } from '../../../src/components/dashboard/BookingNoticeDialog';
+
+const permissions = vi.hoisted(() => ({ canConfirm: true, canCancel: true }));
+
+vi.mock('../../../src/auth/usePermissions', () => ({
+  usePermissions: () => ({
+    requirePermission: (code: string) =>
+      code === 'booking:confirm'
+        ? permissions.canConfirm
+        : code === 'booking:cancel'
+          ? permissions.canCancel
+          : true,
+  }),
+}));
+
+afterEach(cleanup);
+
+let transport: ReturnType<typeof installTransport>;
+
+function renderDialog(onClose = vi.fn()) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <MemoryRouter>
+          <BookingNoticeDialog
+            notice={notice}
+            establishmentId={mockEstablishmentId}
+            timeZone="America/Bogota"
+            onClose={onClose}
+          />
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  return { onClose };
+}
+
+describe('BookingNoticeDialog', () => {
+  beforeEach(() => {
+    permissions.canConfirm = true;
+    permissions.canCancel = true;
+    vi.stubEnv('VITE_PAYMENT_FLOW_MOCK', '0');
+    document.cookie = 'reservas_csrf=csrf-1';
+    transport = installTransport((config) => {
+      if (config.method === 'post' && config.url?.endsWith('/approve')) {
+        return makeConfirmedStatus();
+      }
+      if (config.method === 'post' && config.url?.endsWith('/deny')) {
+        return makeCancelledStatus();
+      }
+      return makeHttp200Booking();
+    });
+  });
+
+  afterEach(() => {
+    transport.restore();
+    vi.unstubAllEnvs();
+  });
+
+  it('muestra el aviso y aprueba la reserva pendiente', async () => {
+    const { onClose } = renderDialog();
+
+    expect(await screen.findByText('Cancha 1')).toBeTruthy();
+    expect(await screen.findByText('Pendiente de pago')).toBeTruthy();
+    expect(screen.getByText('Ana')).toBeTruthy();
+    expect(screen.getByText('BK-1', { exact: false })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Aprobar reserva' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const approveRequest = transport.requests.find((request) =>
+      request.url?.endsWith('/approve'),
+    );
+    expect(approveRequest?.url).toBe('/establishments/est-1/bookings/bk-1/approve');
+    expect(approveRequest?.method).toBe('post');
+    expect(await screen.findByText(/Reserva confirmada/)).toBeTruthy();
+  });
+
+  it('deniega una reserva confirmada y libera el horario', async () => {
+    transport.setHandler((config) => {
+      if (config.method === 'post' && config.url?.endsWith('/deny')) {
+        return makeCancelledStatus();
+      }
+      return makeConfirmedStatus();
+    });
+    const { onClose } = renderDialog();
+
+    await screen.findByText('Confirmada');
+    expect(screen.queryByRole('button', { name: 'Aprobar reserva' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Denegar reserva' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(
+      transport.requests.some((request) =>
+        request.url?.endsWith('/bookings/bk-1/deny'),
+      ),
+    ).toBe(true);
+    expect(await screen.findByText(/horario volvió a quedar libre/)).toBeTruthy();
+  });
+
+  it('no ofrece acciones cuando la reserva ya está cancelada', async () => {
+    transport.setHandler(() => (makeCancelledStatus2()));
+    renderDialog();
+
+    expect(await screen.findByText('Cancelada')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Aprobar reserva' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Denegar reserva' })).toBeNull();
+    expect(
+      screen.getByText('La reserva ya no admite aprobar ni denegar.'),
+    ).toBeTruthy();
+  });
+
+  it('oculta las acciones cuando el grupo no tiene la clave', async () => {
+    permissions.canConfirm = false;
+    permissions.canCancel = false;
+    renderDialog();
+
+    expect(await screen.findByText('Pendiente de pago')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Aprobar reserva' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Denegar reserva' })).toBeNull();
+    expect(
+      screen.getByText('Tu grupo no puede aprobar ni denegar esta reserva.'),
+    ).toBeTruthy();
+  });
+});

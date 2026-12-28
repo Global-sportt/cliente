@@ -9,6 +9,7 @@ import {
   venueSportLabel,
   venueSports,
 } from '../../lib/geo';
+import { StarRating } from './StarRating';
 
 function initials(name: string): string {
   return name
@@ -69,6 +70,13 @@ export function VenueCard({ venue }: { venue: PublicVenueSummary }) {
           <p className="geo-venue-place">
             {venue.city ?? 'Ciudad por confirmar'}
           </p>
+          {(venue.ratingCount ?? 0) > 0 && (
+            <StarRating
+              average={venue.ratingAverage ?? null}
+              count={venue.ratingCount}
+              className="geo-venue-rating"
+            />
+          )}
           {sports.length > 0 && (
             <ul className="geo-chips" aria-label="Deportes">
               {sports.map((sport) => (
