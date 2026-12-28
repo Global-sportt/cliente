@@ -9,6 +9,7 @@ import {
 } from '../../lib/schemas';
 import {
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -227,7 +228,11 @@ function VenueReviewEditor({
     if (!dirty.current) reset(reviewValues(myReview));
   }, [myReview, reset]);
 
+  // El guardado sigue en la caché de mutaciones al navegar a otra sede y volver.
+  const saveFilter = { mutationKey: myReviewKey, exact: true };
+  const saving = useIsMutating(saveFilter) > 0;
   const saveMutation = useMutation({
+    mutationKey: myReviewKey,
     mutationFn: (input: ReviewFields) => saveVenueReview(establishmentId, input),
     retry: false,
     onSuccess: (result, submitted) => {
@@ -236,6 +241,8 @@ function VenueReviewEditor({
       dirty.current = !unchanged;
       if (unchanged) reset(reviewValues(result.review));
       setSaved(unchanged);
+      // Descarta lecturas de la reseña iniciadas antes de confirmar este guardado.
+      void queryClient.cancelQueries({ queryKey: myReviewKey, exact: true });
       queryClient.setQueryData(myReviewKey, result);
       void queryClient.invalidateQueries({ queryKey: ['venue-reviews', slug] });
       void queryClient.invalidateQueries({ queryKey: ['public-venue', normalizeSlug(slug)] });
@@ -243,11 +250,12 @@ function VenueReviewEditor({
   });
 
   const edited = () => {
+    if (saveMutation.isError) saveMutation.reset();
     dirty.current = true;
     setSaved(false);
   };
   const submit = handleSubmit((input) => {
-    if (!saveMutation.isPending) saveMutation.mutate(input);
+    if (queryClient.isMutating(saveFilter) === 0) saveMutation.mutate(input);
   });
   const pickRating = (value: number) => {
     setValue('rating', value, { shouldValidate: true });
@@ -304,9 +312,9 @@ function VenueReviewEditor({
       <button
         type="submit"
         className="button button-primary"
-        disabled={!rating || saveMutation.isPending}
+        disabled={!rating || saving}
       >
-        {saveMutation.isPending
+        {saving
           ? 'Guardando…'
           : myReview
             ? 'Actualizar reseña'

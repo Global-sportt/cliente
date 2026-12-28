@@ -45,7 +45,7 @@ Con CI activo y automático apagado, el análisis fiable es el del **workflow** 
 - CI: mismo comando en `sonarcloud.yml` antes del scan.
 - Sonar: `sonar.javascript.lcov.reportPaths=./coverage/lcov.info` en `sonar-project.properties`.
 
-Sonar **no** ejecuta los tests; solo importa el LCOV generado en el job. El quality gate *Coverage on New Code* solo cubre líneas de `src/` presentes en ese informe (añade `*.test.ts` junto al código que muevas).
+Sonar **no** ejecuta los tests; solo importa el LCOV generado en el job. El quality gate *Coverage on New Code* solo cubre líneas de `src/` presentes en ese informe (añade `*.test.ts` en el módulo correspondiente de test/).
 
 ## Cobertura en GitHub vs SonarCloud
 

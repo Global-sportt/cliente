@@ -102,7 +102,7 @@ reviews:
         no disparen queries sin establecimiento, que las dependencias de
         `useEffect`/`useMemo` sean correctas y que los cálculos de agenda y
         disponibilidad cubran bordes (cruces, slots contiguos, cambio de día).
-    - path: "src/**/*.test.*"
+    - path: "test/**/*.test.*"
       instructions: >-
         Vitest: prueba comportamiento, no implementación. Señala aserciones
         débiles (`toBeTruthy`, snapshots sin intención), mocks que esconden el
