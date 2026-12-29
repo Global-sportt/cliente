@@ -163,13 +163,17 @@ function evaluateStepCondition(expression: string | undefined, jobSuccess: boole
   throw new Error(`Condición if no soportada: ${expression}`);
 }
 
-function simulateSteps(steps: WorkflowStep[], failingSteps: string[] = []) {
+function simulateSteps(
+  steps: WorkflowStep[],
+  outcomes: Record<string, { ok: boolean }> = {},
+) {
   let jobSuccess = true;
   const executed: string[] = [];
   for (const step of steps) {
     if (!evaluateStepCondition(step.if, jobSuccess)) continue;
     executed.push(step.name);
-    if (failingSteps.includes(step.name)) {
+    const outcome = outcomes[step.name];
+    if (outcome && !outcome.ok) {
       if (!parseBoolean(step.continueOnError)) jobSuccess = false;
     }
   }
@@ -188,6 +192,43 @@ function setupWorkflowEnv() {
     { mode: 0o755 },
   );
   return { root, binDir };
+}
+
+function runGateRun(gateRun: string, npmExitCode: number) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cliente-gate-'));
+  tempDirs.push(root);
+  const binDir = path.join(root, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const argsFile = path.join(root, 'npm-args.bin');
+  const callsFile = path.join(root, 'npm-calls.txt');
+  fs.writeFileSync(
+    path.join(binDir, 'npm'),
+    `#!/bin/sh
+printf '%s\\0' "$@" > "$FAKE_NPM_ARGS_FILE"
+printf 'called\\n' >> "$FAKE_NPM_CALLS_FILE"
+exit "$FAKE_NPM_EXIT_CODE"
+`,
+    { mode: 0o755 },
+  );
+  const result = spawnSync('bash', ['-c', gateRun], {
+    encoding: 'utf8',
+    cwd: root,
+    env: {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      HOME: root,
+      FAKE_NPM_ARGS_FILE: argsFile,
+      FAKE_NPM_CALLS_FILE: callsFile,
+      FAKE_NPM_EXIT_CODE: String(npmExitCode),
+    },
+  });
+  const calls = fs.existsSync(callsFile)
+    ? fs.readFileSync(callsFile, 'utf8')
+    : '';
+  const args = fs.existsSync(argsFile)
+    ? fs.readFileSync(argsFile, 'utf8').split('\0').slice(0, -1)
+    : [];
+  return { result, calls, args };
 }
 
 afterEach(() => {
@@ -211,7 +252,7 @@ describe('workflow Deploy dev', () => {
     expect(workflow).not.toContain('name: Revertir si fallo el despliegue');
   });
 
-  it('si falla el gate no ejecuta build ni SSH y con éxito sí se ejecutan (control)', () => {
+  it('ejecuta el gate real y bloquea build/SSH si falla y deja pasar si tiene éxito', () => {
     const steps = parseDeploySteps(workflow);
     const gateName = 'Verificar contrato de caja del portal';
     const gate = steps.find((step) => step.name === gateName);
@@ -227,7 +268,16 @@ describe('workflow Deploy dev', () => {
       'Desplegar, comprobar salud y revertir',
     ];
 
-    const failedExecution = simulateSteps(steps, [gateName]);
+    const failedRun = runGateRun(gate?.run ?? '', 1);
+    expect(
+      failedRun.result.status,
+      `el gate debe propagar el fallo real de npm: ${failedRun.result.stderr}`,
+    ).not.toBe(0);
+    expect(failedRun.calls).toBe('called\n');
+    expect(failedRun.args).toEqual(['run', 'test:shift-contract']);
+    const failedExecution = simulateSteps(steps, {
+      [gateName]: { ok: failedRun.result.status === 0 },
+    });
     expect(failedExecution).toContain(gateName);
     for (const stepName of blockedByGate) {
       expect(
@@ -236,7 +286,13 @@ describe('workflow Deploy dev', () => {
       ).not.toContain(stepName);
     }
 
-    const successExecution = simulateSteps(steps, []);
+    const successRun = runGateRun(gate?.run ?? '', 0);
+    expect(successRun.result.status, successRun.result.stderr).toBe(0);
+    expect(successRun.calls).toBe('called\n');
+    expect(successRun.args).toEqual(['run', 'test:shift-contract']);
+    const successExecution = simulateSteps(steps, {
+      [gateName]: { ok: successRun.result.status === 0 },
+    });
     for (const stepName of blockedByGate) {
       expect(successExecution).toContain(stepName);
     }

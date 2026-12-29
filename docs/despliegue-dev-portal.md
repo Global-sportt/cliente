@@ -142,10 +142,16 @@ fi
 ```
 
 **2. Validar marcador e IDs antes de mutar nada.** El `run_id` debe coincidir
-con el nombre del marcador. Si `status=preparando` y faltan `old_image` u
-`old_sha`, fue una interrupción antes de tener IDs: **no toques `web/dist`,
-etiquetas ni `site`**, solo diagnostica el servicio activo y detente. En
-cualquier caso valida el formato y la identidad real de `OLD_IMAGE`:
+con el nombre del marcador. En `preparando` o `reemplazando` exige que la
+captura haya terminado: las líneas `old_image=` y `old_sha=` deben existir y
+`OLD_IMAGE` no puede estar vacío. Un `old_sha=` vacío es válido y significa que
+el portal anterior no tenía `deploy-sha`; no es una captura incompleta. Si
+faltan campos, **no toques `web/dist`, etiquetas ni `site`**, solo diagnostica
+el servicio activo y detente. En cualquier caso valida el formato y la identidad
+real de `OLD_IMAGE`; si `OLD_SHA` no está vacío debe ser un commit de 40 hex
+exactos. Define también el criterio único que se reutiliza para el `dist`
+activo, el respaldo y la salud HTTP: con SHA exige la marca exacta; sin SHA
+exige `id="root"` y ausencia total de `deploy-sha`:
 
 ```bash
 MARKER=".deploy-portal-site-<run-id>-<attempt>"
@@ -157,34 +163,47 @@ OLD_SHA=$(sed -n 's/^old_sha=//p' "$MARKER")
 test -n "$RUN_ID"
 test "$(basename "$MARKER")" = ".deploy-portal-site-$RUN_ID"
 case "$STATUS" in
-  preparando)
-    if [ -z "$OLD_IMAGE" ] || [ -z "$OLD_SHA" ]; then
-      echo "Interrupción antes de tener IDs: no tocar dist, etiquetas ni site." >&2
+  preparando|reemplazando)
+    if ! grep -q '^old_image=' "$MARKER" ||
+      ! grep -q '^old_sha=' "$MARKER" ||
+      [ -z "$OLD_IMAGE" ]; then
+      echo "Captura de IDs incompleta: no tocar dist, etiquetas ni site." >&2
       exit 1
     fi
     ;;
-  reemplazando) ;;
   *)
     echo "Estado de marcador no válido para reversión manual: $STATUS" >&2
     exit 1
     ;;
 esac
 [[ "$OLD_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
-[[ "$OLD_SHA" =~ ^[0-9a-f]{40}$ ]]
 test "$(docker image inspect -f '{{.Id}}' "$OLD_IMAGE")" = "$OLD_IMAGE"
+if [ -n "$OLD_SHA" ]; then
+  [[ "$OLD_SHA" =~ ^[0-9a-f]{40}$ ]]
+fi
+
+coincide_portal() {
+  local html=$1
+  if [ -n "$OLD_SHA" ]; then
+    [[ "$html" == *"name=\"deploy-sha\" content=\"$OLD_SHA\""* ]]
+  else
+    [[ "$html" == *'id="root"'* && "$html" != *'deploy-sha'* ]]
+  fi
+}
 ```
 
 **3. Restaurar `dist` solo con respaldo del despliegue fallido.** No borres el
-activo con eliminación recursiva. Si `web/dist` ya contiene `OLD_SHA`, no lo
-cambies; si hay que cambiarlo, exige que `web.dist.prev/index.html` contenga
-exactamente `OLD_SHA`, aparta el activo sin borrarlo y restáuralo si falla el
-segundo `mv`. Si falta o no coincide el respaldo, no toques `dist` ni las
-etiquetas:
+activo con eliminación recursiva. Usa el mismo criterio `coincide_portal` para
+comprobar el activo: si `web/dist/index.html` ya coincide (marca exacta si hay
+`OLD_SHA`, o `id="root"` sin `deploy-sha` si está vacío), no lo cambies; si hay
+que cambiarlo, exige que `web.dist.prev/index.html` exista y cumpla el mismo
+criterio, aparta el activo sin borrarlo y restáuralo si falla el segundo `mv`.
+Si falta o no coincide el respaldo, no toques `dist` ni las etiquetas:
 
 ```bash
-if ! grep -Fq "name=\"deploy-sha\" content=\"$OLD_SHA\"" web/dist/index.html 2>/dev/null; then
+if [ ! -f web/dist/index.html ] || ! coincide_portal "$(cat web/dist/index.html)"; then
   test -f web.dist.prev/index.html
-  grep -Fq "name=\"deploy-sha\" content=\"$OLD_SHA\"" web.dist.prev/index.html
+  coincide_portal "$(cat web.dist.prev/index.html)"
   ACTIVE_SAVE=""
   if [ -e web/dist ]; then
     ACTIVE_SAVE="web.dist.active-manual-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -200,17 +219,45 @@ if ! grep -Fq "name=\"deploy-sha\" content=\"$OLD_SHA\"" web/dist/index.html 2>/
 fi
 ```
 
-**4. Imagen y etiqueta canónica.** Exige un único contenedor `site` y valida su
-imagen actual; resuelve la etiqueta canónica real como en
-`scripts/deploy/deploy-dev-site.sh` (`services.site.image` de
+**4. Imagen y etiqueta canónica.** Ejecuta `docker compose ps -q site` sin
+`mapfile` ni sustitución de procesos para no perder su código de salida. Si el
+comando falla o devuelve varios IDs, aborta antes de mutar etiquetas o
+contenedores. Con 0 IDs (no hay `site` activo), recrea el servicio desde
+`OLD_IMAGE`; con 1 ID inspecciona su imagen, estado y salud, y solo recrea si no
+está ejecutándose sano con `OLD_IMAGE`. Resuelve la etiqueta canónica real como
+en `scripts/deploy/deploy-dev-site.sh` (`services.site.image` de
 `docker compose config --format json` o `{name}-site:latest` si no está
 definida), etiqueta `OLD_IMAGE` también con ella y conserva la etiqueta de
-reversión. Solo recrea `site` si el contenedor activo no usa ya `OLD_IMAGE`:
+reversión:
 
 ```bash
-mapfile -t SITE_IDS < <(docker compose ps -q site)
-[ "${#SITE_IDS[@]}" -eq 1 ]
-CURRENT_IMAGE=$(docker inspect -f '{{.Image}}' "${SITE_IDS[0]}")
+if ! PS_OUTPUT=$(docker compose ps -q site); then
+  echo "No se pudo listar el servicio site; no mutar." >&2
+  exit 1
+fi
+SITE_IDS=()
+while IFS= read -r id; do
+  if [ -n "$id" ]; then
+    SITE_IDS+=("$id")
+  fi
+done <<< "$PS_OUTPUT"
+if [ "${#SITE_IDS[@]}" -gt 1 ]; then
+  echo "Hay varios contenedores site; no mutar." >&2
+  exit 1
+fi
+RECREATE_SITE=1
+if [ "${#SITE_IDS[@]}" -eq 1 ]; then
+  [[ "${SITE_IDS[0]}" =~ ^[0-9a-f]{12,64}$ ]]
+  CURRENT_IMAGE=$(docker inspect -f '{{.Image}}' "${SITE_IDS[0]}")
+  [[ "$CURRENT_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
+  CURRENT_RUNNING=$(docker inspect -f '{{.State.Running}}' "${SITE_IDS[0]}")
+  CURRENT_HEALTH=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "${SITE_IDS[0]}")
+  if [ "$CURRENT_IMAGE" = "$OLD_IMAGE" ] &&
+    [ "$CURRENT_RUNNING" = "true" ] &&
+    { [ -z "$CURRENT_HEALTH" ] || [ "$CURRENT_HEALTH" = "healthy" ]; }; then
+    RECREATE_SITE=0
+  fi
+fi
 SITE_IMAGE=$(docker compose config --format json | python3 -c '
 import json
 import sys
@@ -226,7 +273,7 @@ print(image.strip())
 ')
 docker tag "$OLD_IMAGE" "$SITE_IMAGE"
 docker tag "$OLD_IMAGE" portal-dev-site:rollback-manual
-if [ "$CURRENT_IMAGE" != "$OLD_IMAGE" ]; then
+if [ "$RECREATE_SITE" -eq 1 ]; then
   cat > .portal-compose-rollback.yml <<'YAML'
 services:
   site:
@@ -239,11 +286,55 @@ fi
 ```
 
 **5. Salud con el lock aún abierto.** Sin cerrar el descriptor del lock (fd 9),
-comprueba que el único contenedor `site` usa `OLD_IMAGE`, que
-`docker image inspect -f '{{.Id}}' "$SITE_IMAGE"` coincide con `$OLD_IMAGE` y
-que el HTML público contiene exactamente el `deploy-sha` esperado (`$OLD_SHA`).
-Después se puede cerrar la shell para liberar el lock. No borrar
-`.shift-recovery-pair`, `.deploy-rollback-*` ni otros marcadores ajenos.
+exige que `docker compose ps -q site` termine bien y devuelva exactamente un
+contenedor, que esté ejecutándose, sano (sin healthcheck o `healthy`), con
+imagen `OLD_IMAGE`, y que `docker image inspect -f '{{.Id}}' "$SITE_IMAGE"`
+coincida con `$OLD_IMAGE`. La comprobación HTTP solo es válida si `curl` termina
+con éxito y el HTML cumple el mismo criterio `coincide_portal`: marca exacta si
+`OLD_SHA` está presente, o `id="root"` y ausencia de `deploy-sha` si está vacío.
+No aceptes HTML parcial de un `curl` fallido. Después se puede cerrar la shell
+para liberar el lock. No borrar `.shift-recovery-pair`, `.deploy-rollback-*` ni
+otros marcadores ajenos:
+
+```bash
+if ! FINAL_PS_OUTPUT=$(docker compose ps -q site); then
+  echo "No se pudo comprobar site; no liberar el lock." >&2
+  exit 1
+fi
+FINAL_SITE_IDS=()
+while IFS= read -r id; do
+  if [ -n "$id" ]; then
+    FINAL_SITE_IDS+=("$id")
+  fi
+done <<< "$FINAL_PS_OUTPUT"
+[ "${#FINAL_SITE_IDS[@]}" -eq 1 ]
+[[ "${FINAL_SITE_IDS[0]}" =~ ^[0-9a-f]{12,64}$ ]]
+FINAL_ID=${FINAL_SITE_IDS[0]}
+FINAL_IMAGE=$(docker inspect -f '{{.Image}}' "$FINAL_ID")
+[ "$FINAL_IMAGE" = "$OLD_IMAGE" ]
+FINAL_RUNNING=$(docker inspect -f '{{.State.Running}}' "$FINAL_ID")
+[ "$FINAL_RUNNING" = "true" ]
+[ "$(docker image inspect -f '{{.Id}}' "$SITE_IMAGE")" = "$OLD_IMAGE" ]
+
+ready=0
+for intento in $(seq 1 20); do
+  FINAL_RUNNING=$(docker inspect -f '{{.State.Running}}' "$FINAL_ID")
+  FINAL_HEALTH=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$FINAL_ID")
+  if [ "$FINAL_RUNNING" = "true" ] &&
+    { [ -z "$FINAL_HEALTH" ] || [ "$FINAL_HEALTH" = "healthy" ]; }; then
+    if html=$(curl -fsS -m 10 "$SITE_URL"); then
+      if coincide_portal "$html"; then
+        ready=1
+        break
+      fi
+    fi
+  fi
+  if [ "$intento" -lt 20 ]; then
+    sleep 5
+  fi
+done
+[ "$ready" -eq 1 ]
+```
 
 ## Pruebas automatizadas
 
@@ -257,9 +348,11 @@ Después se puede cerrar la shell para liberar el lock. No borrar
   comprobación HTTP con `curl` real contra un servidor local efímero (200
   válido, 401/403 con la misma marca HTML, fallo de conexión y timeout con HTML
   parcial).
-- `test/deploy/deployWorkflow.test.ts`: orden y bloqueo efectivo del gate
-  (fallo sin `continue-on-error` impide build y SSH, con control positivo) y
-  transporte de argumentos por SSH con URL que contiene `&` y espacios.
+- `test/deploy/deployWorkflow.test.ts`: ejecuta el `run` real del gate con un
+  `npm` doble temporal (valida argumentos y que se invocó) y alimenta la
+  simulación con su resultado real, tanto en error como en éxito; comprueba que
+  build y SSH quedan bloqueados sin `|| true` ni `continue-on-error`, y el
+  transporte de argumentos por SSH con URL que contiene `&`, espacios y comillas.
 - `npm run test:shift-contract`: gate funcional del PR #38; falla en `develop`
   (4/4 pruebas) y pasa cuando se superponen los archivos del gate sobre una
   copia temporal de la rama `fix/caja-contrato-recuperacion` (4/4), sin
