@@ -1374,6 +1374,53 @@ describe('ShiftsPage', () => {
     );
   });
 
+  it('oculta un retiro externo ya confirmado si fallan el borrado y el guardado de la resolución', async () => {
+    savePendingWithdrawal('est-1', 'shift-old', {
+      key: 'key-pending',
+      openingVersion: 1,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja vieja',
+    });
+    venue.today = '2027-01-02';
+    api.fetchShifts.mockResolvedValue([]);
+    const removeItem = vi
+      .spyOn(Storage.prototype, 'removeItem')
+      .mockImplementation(() => {
+        throw new Error('borrado bloqueado');
+      });
+    const setItem = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('escritura bloqueada');
+      });
+    renderPage();
+
+    await screen.findByText('Turno shift-old');
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(1));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Reintentar retiro' })).toBeNull(),
+    );
+    expect(screen.getByText(/Retiro confirmado/)).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Reintentar limpieza' }),
+    ).toBeTruthy();
+
+    removeItem.mockRestore();
+    setItem.mockRestore();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reintentar limpieza' }),
+    );
+    await waitFor(() =>
+      expect(readPendingState('est-1', 'shift-old')).toEqual({
+        pending: [],
+        cleanups: [],
+      }),
+    );
+    expect(api.createWithdrawal).toHaveBeenCalledTimes(1);
+  });
+
   it('un éxito tardío del turno anterior no borra el formulario del turno nuevo', async () => {
     api.fetchShifts.mockResolvedValue([
       openShift({

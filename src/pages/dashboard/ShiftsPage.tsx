@@ -292,11 +292,16 @@ export function ShiftsPage() {
   const externalRecoveryScopes = establishmentId
     ? storedScopes
         .filter((scope) => scope.shiftId !== selectedShift?.id)
-        .map((scope) => ({
-          shiftId: scope.shiftId,
-          pending: scope.pending,
-          cleanups: scope.cleanups.map(
-            (cleanup): PendingCleanupFailure => ({
+        .map((scope) => {
+          const memoryCleanups = pendingCleanups.filter(
+            (item) =>
+              item.establishmentId === establishmentId &&
+              item.shiftId === scope.shiftId,
+          );
+          const cleanupKeys = new Set(memoryCleanups.map((item) => item.key));
+          const cleanupsByKey = new Map<string, PendingCleanupFailure>();
+          for (const cleanup of scope.cleanups) {
+            cleanupsByKey.set(cleanup.key, {
               establishmentId,
               shiftId: scope.shiftId,
               key: cleanup.key,
@@ -307,9 +312,19 @@ export function ShiftsPage() {
                 withdrawnByName: cleanup.withdrawnByName,
               },
               outcome: cleanup.outcome,
-            }),
-          ),
-        }))
+            });
+          }
+          for (const cleanup of memoryCleanups) {
+            cleanupsByKey.set(cleanup.key, cleanup);
+          }
+          return {
+            shiftId: scope.shiftId,
+            pending: scope.pending.filter(
+              (item) => !cleanupKeys.has(item.key),
+            ),
+            cleanups: Array.from(cleanupsByKey.values()),
+          };
+        })
         .filter(
           (scope) => scope.pending.length > 0 || scope.cleanups.length > 0,
         )
