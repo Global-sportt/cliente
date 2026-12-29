@@ -124,8 +124,9 @@ ejecutar en local con `npm run test:shift-contract`.
 La reversión automática cubre fallos dentro de la sesión SSH, incluidas las
 señales `TERM`, `HUP` e `INT`. Si el proceso se interrumpe o la propia reversión
 falla, puede quedar el marcador `.deploy-portal-site-<run-id>-<attempt>` en
-`$DEPLOY_PATH`. No toques el manifiesto de la API, `.shift-recovery-pair`,
-`.deploy-rollback-*` ni otros marcadores ajenos.
+`$DEPLOY_PATH`. Define `SITE_URL` en la misma shell con el valor del secret
+`DEPLOY_SITE_URL` (sin imprimirlo) antes de empezar. No toques el manifiesto de
+la API, `.shift-recovery-pair`, `.deploy-rollback-*` ni otros marcadores ajenos.
 
 **1. Lock con fallo cerrado.** Ejecuta el procedimiento en una misma shell y
 detente si el lock no se obtiene; no ejecutes los pasos siguientes en ese caso.
