@@ -1,7 +1,9 @@
 // @ts-nocheck -- prueba de Node sin @types/node en el tsconfig del cliente.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 const repoRoot = process.cwd();
 const workflow = fs.readFileSync(
@@ -12,6 +14,187 @@ const deployScript = fs.readFileSync(
   path.join(repoRoot, 'scripts/deploy/deploy-dev-site.sh'),
   'utf8',
 );
+const fakeSsh = path.join(repoRoot, 'test/deploy/fake-ssh.mjs');
+const tempDirs: string[] = [];
+
+interface WorkflowStep {
+  name: string;
+  id?: string;
+  if?: string;
+  continueOnError?: string;
+  run?: string;
+}
+
+function parseScalar(value: string) {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function setStepProperty(step: WorkflowStep, key: string, value: string) {
+  if (key === 'continue-on-error') step.continueOnError = value;
+  else if (key === 'name' || key === 'id' || key === 'if' || key === 'run') {
+    step[key] = value;
+  }
+}
+
+function parseDeploySteps(source: string): WorkflowStep[] {
+  const lines = source.split(/\r?\n/);
+  let inJobs = false;
+  let inDeploy = false;
+  let stepsStart = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^jobs:\s*$/.test(line)) {
+      inJobs = true;
+      continue;
+    }
+    if (inJobs && /^  deploy:\s*$/.test(line)) {
+      inDeploy = true;
+      continue;
+    }
+    if (inDeploy && /^    steps:\s*$/.test(line)) {
+      stepsStart = i + 1;
+      break;
+    }
+  }
+  if (stepsStart === -1) throw new Error('No se encontró jobs.deploy.steps');
+
+  const steps: WorkflowStep[] = [];
+  let i = stepsStart;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.trim() === '') {
+      i += 1;
+      continue;
+    }
+    const indent = line.match(/^ */)[0].length;
+    if (indent < 6) break;
+    if (indent !== 6 || !line.slice(indent).startsWith('- ')) {
+      i += 1;
+      continue;
+    }
+
+    const step: WorkflowStep = { name: '' };
+    const first = line.slice(indent + 2).match(/^([A-Za-z0-9_-]+):(?:\s+(.*))?$/);
+    if (!first) throw new Error(`Paso de workflow no reconocido: ${line}`);
+    setStepProperty(step, first[1], parseScalar(first[2] ?? ''));
+    i += 1;
+
+    while (i < lines.length) {
+      const current = lines[i];
+      if (current.trim() === '') {
+        i += 1;
+        continue;
+      }
+      const currentIndent = current.match(/^ */)[0].length;
+      if (currentIndent <= 6) break;
+      if (currentIndent !== 8) {
+        i += 1;
+        continue;
+      }
+      const match = current
+        .slice(currentIndent)
+        .match(/^([A-Za-z0-9_-]+):(?:\s+(.*))?$/);
+      if (!match) {
+        i += 1;
+        continue;
+      }
+      const key = match[1];
+      const value = (match[2] ?? '').trim();
+      if (key === 'run' && /^[|>][-+]?\d*$/.test(value)) {
+        let j = i + 1;
+        const blockLines: string[] = [];
+        let blockIndent: number | null = null;
+        while (j < lines.length) {
+          const blockLine = lines[j];
+          if (blockLine.trim() === '') {
+            blockLines.push('');
+            j += 1;
+            continue;
+          }
+          const blockIndentLine = blockLine.match(/^ */)[0].length;
+          if (blockIndentLine <= 8) break;
+          if (blockIndent === null) blockIndent = blockIndentLine;
+          blockLines.push(blockLine.slice(blockIndent));
+          j += 1;
+        }
+        while (blockLines.length > 0 && blockLines[blockLines.length - 1] === '') {
+          blockLines.pop();
+        }
+        setStepProperty(step, 'run', `${blockLines.join('\n')}\n`);
+        i = j;
+        continue;
+      }
+      setStepProperty(step, key, parseScalar(value));
+      i += 1;
+    }
+    steps.push(step);
+  }
+  return steps;
+}
+
+function stripExpression(value: string) {
+  const match = value.trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/);
+  return (match ? match[1] : value).trim();
+}
+
+function parseBoolean(value: string | undefined) {
+  if (value === undefined || value.trim() === '') return false;
+  const normalized = stripExpression(value).toLowerCase();
+  if (['true', '1', 'yes'].includes(normalized)) return true;
+  if (['false', '0', 'no'].includes(normalized)) return false;
+  throw new Error(`Valor booleano no soportado: ${value}`);
+}
+
+function evaluateStepCondition(expression: string | undefined, jobSuccess: boolean) {
+  if (expression === undefined || expression.trim() === '') return jobSuccess;
+  const condition = stripExpression(expression);
+  if (condition === 'success()') return jobSuccess;
+  if (condition === 'failure()') return !jobSuccess;
+  if (condition === 'always()') return true;
+  if (condition === 'cancelled()') return false;
+  throw new Error(`Condición if no soportada: ${expression}`);
+}
+
+function simulateSteps(steps: WorkflowStep[], failingSteps: string[] = []) {
+  let jobSuccess = true;
+  const executed: string[] = [];
+  for (const step of steps) {
+    if (!evaluateStepCondition(step.if, jobSuccess)) continue;
+    executed.push(step.name);
+    if (failingSteps.includes(step.name)) {
+      if (!parseBoolean(step.continueOnError)) jobSuccess = false;
+    }
+  }
+  return executed;
+}
+
+function setupWorkflowEnv() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cliente-workflow-'));
+  tempDirs.push(root);
+  const binDir = path.join(root, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const quotedNode = `"${process.execPath.replaceAll('"', '\\"')}"`;
+  fs.writeFileSync(
+    path.join(binDir, 'ssh'),
+    `#!/bin/sh\nexec ${quotedNode} "${fakeSsh}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  return { root, binDir };
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe('workflow Deploy dev', () => {
   it('ejecuta el gate funcional antes del build y del único SSH de despliegue', () => {
@@ -28,6 +211,99 @@ describe('workflow Deploy dev', () => {
     expect(workflow).not.toContain('name: Revertir si fallo el despliegue');
   });
 
+  it('si falla el gate no ejecuta build ni SSH y con éxito sí se ejecutan (control)', () => {
+    const steps = parseDeploySteps(workflow);
+    const gateName = 'Verificar contrato de caja del portal';
+    const gate = steps.find((step) => step.name === gateName);
+    expect(gate?.run).toContain('npm run test:shift-contract');
+    expect(parseBoolean(gate?.continueOnError)).toBe(false);
+
+    const blockedByGate = [
+      'Typecheck y build',
+      'Preparar SSH',
+      'Autorizar SSH del runner',
+      'Despertar la instancia',
+      'Copiar el paquete y el script',
+      'Desplegar, comprobar salud y revertir',
+    ];
+
+    const failedExecution = simulateSteps(steps, [gateName]);
+    expect(failedExecution).toContain(gateName);
+    for (const stepName of blockedByGate) {
+      expect(
+        failedExecution,
+        `no debe ejecutarse "${stepName}" cuando falla el gate`,
+      ).not.toContain(stepName);
+    }
+
+    const successExecution = simulateSteps(steps, []);
+    for (const stepName of blockedByGate) {
+      expect(successExecution).toContain(stepName);
+    }
+    expect(successExecution.indexOf('Typecheck y build')).toBeGreaterThan(
+      successExecution.indexOf(gateName),
+    );
+    expect(successExecution.indexOf('Desplegar, comprobar salud y revertir')).toBeGreaterThan(
+      successExecution.indexOf('Typecheck y build'),
+    );
+  });
+
+  it('transporta por SSH argumentos con &, espacios y comillas sin reinterpretarlos', () => {
+    const steps = parseDeploySteps(workflow);
+    const step = steps.find((item) => item.name === 'Desplegar, comprobar salud y revertir');
+    expect(step?.run).toContain('remote_quote');
+    const { root, binDir } = setupWorkflowEnv();
+
+    const runId = `9${process.pid}`;
+    const sha = 'a'.repeat(40);
+    const scriptPath = `/tmp/portal-deploy-${runId}-1.sh`;
+    const argsFile = path.join(root, 'remote-args.bin');
+    fs.writeFileSync(
+      scriptPath,
+      '#!/usr/bin/env bash\nprintf \'%s\\0\' "$@" > "$REMOTE_ARGS_FILE"\n',
+      { mode: 0o700 },
+    );
+
+    const deployPath = '/data/portal dev con espacios';
+    const siteUrl =
+      "https://portal.example.test/?a=1&b=2&next=3&q=hola mundo&x=it's";
+    try {
+      const result = spawnSync('bash', ['-c', step.run], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? ''}`,
+          HOME: root,
+          GITHUB_RUN_ID: runId,
+          GITHUB_RUN_ATTEMPT: '1',
+          GITHUB_SHA: sha,
+          DEPLOY_PATH: deployPath,
+          DEPLOY_USER: 'deploy',
+          DEPLOY_HOST: 'host.example.test',
+          SITE_URL: siteUrl,
+          REMOTE_ARGS_FILE: argsFile,
+        },
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      const received = fs
+        .readFileSync(argsFile, 'utf8')
+        .split('\0')
+        .slice(0, -1);
+      expect(received).toEqual([
+        deployPath,
+        sha,
+        `${runId}-1`,
+        'cash-v1',
+        siteUrl,
+        `/tmp/web-${sha}.tar.gz`,
+      ]);
+      expect(fs.existsSync(scriptPath)).toBe(false);
+    } finally {
+      fs.rmSync(scriptPath, { force: true });
+    }
+  });
+
   it('no usa hook, manifiesto ni GHCR y el script mantiene lock, site aislado y label', () => {
     expect(workflow).not.toContain('.dev-recovery/site-hook');
     expect(workflow).not.toContain('.shift-recovery-pair');
@@ -40,5 +316,8 @@ describe('workflow Deploy dev', () => {
     expect(deployScript).not.toContain('rm -f .deploy-rollback-*');
     expect(deployScript).not.toContain('.dev-recovery');
     expect(deployScript).not.toContain('.shift-recovery-pair');
+    expect(deployScript).toContain("trap 'exit 143' TERM HUP INT");
+    expect(deployScript).toContain("trap '' TERM HUP INT");
+    expect(deployScript).not.toMatch(/curl .*\|\|\s*true/);
   });
 });

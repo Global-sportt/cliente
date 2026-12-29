@@ -1,6 +1,7 @@
 // @ts-nocheck -- prueba de Node sin @types/node en el tsconfig del cliente.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -38,7 +39,10 @@ interface FakeState {
   [key: string]: unknown;
 }
 
-function setupFixture(overrides: Record<string, unknown> = {}): Fixture {
+function setupFixture(
+  overrides: Record<string, unknown> = {},
+  options: { realCurl?: boolean } = {},
+): Fixture {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cliente-deploy-'));
   tempDirs.push(root);
   const deployDir = path.join(root, 'deploy');
@@ -72,11 +76,13 @@ function setupFixture(overrides: Record<string, unknown> = {}): Fixture {
     `#!/bin/sh\nexec ${quotedNode} "${fakeDocker}" "$@"\n`,
     { mode: 0o755 },
   );
-  fs.writeFileSync(
-    path.join(binDir, 'curl'),
-    `#!/bin/sh\nexec ${quotedNode} "${fakeCurl}" "$@"\n`,
-    { mode: 0o755 },
-  );
+  if (!options.realCurl) {
+    fs.writeFileSync(
+      path.join(binDir, 'curl'),
+      `#!/bin/sh\nexec ${quotedNode} "${fakeCurl}" "$@"\n`,
+      { mode: 0o755 },
+    );
+  }
 
   fs.writeFileSync(path.join(deployDir, '.deploy-rollback-999'), 'ajeno\n');
   fs.writeFileSync(path.join(deployDir, '.deploy-rollback-otro'), 'no borrar\n');
@@ -137,6 +143,7 @@ function runDeploy(
   fixture: Fixture,
   runId = 'run-100-1',
   env: Record<string, string> = {},
+  siteUrl = 'https://portal.example.test',
 ) {
   return spawnSync(
     'bash',
@@ -146,7 +153,7 @@ function runDeploy(
       fixture.newSha,
       runId,
       'cash-v1',
-      'https://portal.example.test',
+      siteUrl,
       fixture.archive,
     ],
     {
@@ -154,6 +161,86 @@ function runDeploy(
       env: deployEnv(fixture, env),
     },
   );
+}
+
+function runDeployAsync(
+  fixture: Fixture,
+  runId = 'run-100-1',
+  env: Record<string, string> = {},
+  siteUrl = 'https://portal.example.test',
+) {
+  const child = spawn(
+    'bash',
+    [
+      scriptPath,
+      fixture.deployDir,
+      fixture.newSha,
+      runId,
+      'cash-v1',
+      siteUrl,
+      fixture.archive,
+    ],
+    {
+      env: deployEnv(fixture, env),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => {
+    stdout += String(chunk);
+  });
+  child.stderr.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+  const result = new Promise((resolve) =>
+    child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr })),
+  );
+  return { child, result };
+}
+
+function writeMvWrapper(fixture: Fixture, body: string) {
+  const realMv = spawnSync('bash', ['-c', 'command -v mv'], {
+    encoding: 'utf8',
+  }).stdout.trim();
+  const wrapper = path.join(fixture.binDir, 'mv');
+  fs.writeFileSync(
+    wrapper,
+    `#!/bin/sh\nREAL_MV="${realMv}"\n${body}\n`,
+    { mode: 0o755 },
+  );
+}
+
+async function startServer(
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+) {
+  const server = http.createServer(handler);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  return {
+    server,
+    url: `http://127.0.0.1:${port}/`,
+    async stop() {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+async function closedLocalUrl() {
+  const server = http.createServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  await new Promise((resolve) => server.close(() => resolve()));
+  return `http://127.0.0.1:${port}/`;
 }
 
 function readState(fixture: Fixture): FakeState {
@@ -415,4 +502,286 @@ describe('deploy-dev-site.sh', () => {
     },
     15000,
   );
+
+  it('si falla el segundo mv del dist restaura el árbol anterior', () => {
+    const fixture = setupFixture();
+    writeMvWrapper(
+      fixture,
+      [
+        'if [ "$2" = "web/dist" ]; then',
+        '  case "$1" in',
+        '    .portal-dist-*) exit 1 ;;',
+        '  esac',
+        'fi',
+        'exec "$REAL_MV" "$@"',
+      ].join('\n'),
+    );
+    const result = runDeploy(fixture);
+
+    expect(result.status).not.toBe(0);
+    expect(fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8')).toBe(
+      fixture.oldHtml,
+    );
+    expect(fs.existsSync(path.join(fixture.deployDir, 'web.dist.prev'))).toBe(false);
+    const state = readState(fixture);
+    expect(state.container_image).toBe(fixture.oldImage);
+    expect(state.tags['portalproj-site:local']).toBe(fixture.oldImage);
+    expect(state.log.some((item) => item.event === 'up')).toBe(false);
+    expect(fs.existsSync(markerPath(fixture, 'run-100-1'))).toBe(false);
+    expect(fs.existsSync(fixture.archive)).toBe(false);
+  });
+
+  it('si falla el primer mv no retira el dist activo', () => {
+    const fixture = setupFixture();
+    writeMvWrapper(
+      fixture,
+      [
+        'if [ "$1" = "web/dist" ] && [ "$2" = "web.dist.prev" ]; then',
+        '  exit 1',
+        'fi',
+        'exec "$REAL_MV" "$@"',
+      ].join('\n'),
+    );
+    const result = runDeploy(fixture);
+
+    expect(result.status).not.toBe(0);
+    expect(fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8')).toBe(
+      fixture.oldHtml,
+    );
+    expect(fs.existsSync(path.join(fixture.deployDir, 'web.dist.prev'))).toBe(false);
+    const state = readState(fixture);
+    expect(state.container_image).toBe(fixture.oldImage);
+    expect(state.log.some((item) => item.event === 'up')).toBe(false);
+    expect(fs.existsSync(markerPath(fixture, 'run-100-1'))).toBe(false);
+  });
+
+  it('una señal entre el primer y el segundo mv restaura el dist anterior', () => {
+    const fixture = setupFixture();
+    writeMvWrapper(
+      fixture,
+      [
+        'if [ "$1" = "web/dist" ] && [ "$2" = "web.dist.prev" ]; then',
+        '  "$REAL_MV" "$@" || exit $?',
+        '  kill -TERM "$PPID"',
+        '  exit 0',
+        'fi',
+        'exec "$REAL_MV" "$@"',
+      ].join('\n'),
+    );
+    const result = runDeploy(fixture);
+
+    expect(result.status).toBe(143);
+    expect(fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8')).toBe(
+      fixture.oldHtml,
+    );
+    expect(fs.existsSync(path.join(fixture.deployDir, 'web.dist.prev'))).toBe(false);
+    const state = readState(fixture);
+    expect(state.container_image).toBe(fixture.oldImage);
+    expect(state.log.some((item) => item.event === 'build')).toBe(false);
+    expect(state.log.some((item) => item.event === 'up')).toBe(false);
+    expect(fs.existsSync(markerPath(fixture, 'run-100-1'))).toBe(false);
+  });
+
+  it.each(['SIGTERM', 'SIGHUP', 'SIGINT'])(
+    'la señal %s durante el despliegue termina con error y revierte',
+    (signal) => {
+      const fixture = setupFixture({
+        signal_parent: { event: 'upped', up_index: 1, signal },
+      });
+      const result = runDeploy(fixture);
+
+      expect(result.status).toBe(143);
+      expect(fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8')).toBe(
+        fixture.oldHtml,
+      );
+      expect(fs.existsSync(path.join(fixture.deployDir, 'web.dist.prev'))).toBe(false);
+      const state = readState(fixture);
+      expect(state.container_image).toBe(fixture.oldImage);
+      expect(state.tags['portalproj-site:local']).toBe(fixture.oldImage);
+      const upCalls = state.log.filter((item) => item.event === 'up');
+      expect(upCalls).toHaveLength(2);
+      expect(upCalls.every((item) => item.args.includes('--no-deps'))).toBe(true);
+      expect(fs.existsSync(markerPath(fixture, 'run-100-1'))).toBe(false);
+    },
+  );
+
+  it('ignora señales durante cleanup y completa la reversión', () => {
+    const fixture = setupFixture({
+      signal_parent: [
+        { event: 'upped', up_index: 1, signal: 'SIGTERM' },
+        { event: 'upped', up_index: 2, signal: 'SIGTERM' },
+      ],
+    });
+    const result = runDeploy(fixture);
+
+    expect(result.status).toBe(143);
+    expect(fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8')).toBe(
+      fixture.oldHtml,
+    );
+    const state = readState(fixture);
+    expect(state.container_image).toBe(fixture.oldImage);
+    expect(state.tags['portalproj-site:local']).toBe(fixture.oldImage);
+    expect(fs.existsSync(markerPath(fixture, 'run-100-1'))).toBe(false);
+  });
+
+  it('si llega una señal tras mover la etiqueta canónica restaura imagen y etiqueta', () => {
+    const fixture = setupFixture({
+      signal_parent: {
+        event: 'tag',
+        destination: 'portalproj-site:local',
+        signal: 'SIGTERM',
+      },
+    });
+    const result = runDeploy(fixture);
+
+    expect(result.status).toBe(143);
+    const state = readState(fixture);
+    expect(state.container_image).toBe(fixture.oldImage);
+    expect(state.tags['portalproj-site:local']).toBe(fixture.oldImage);
+    expect(fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8')).toBe(
+      fixture.oldHtml,
+    );
+    expect(fs.existsSync(markerPath(fixture, 'run-100-1'))).toBe(false);
+  });
+
+  it('rechaza HTML parcial cuando curl falla tras recibir la marca', () => {
+    const fixture = setupFixture({ partial_timeout_times: 2 });
+    const result = runDeploy(fixture);
+
+    expect(result.status).not.toBe(0);
+    const state = readState(fixture);
+    expect(state.container_image).toBe(fixture.oldImage);
+    expect(state.tags['portalproj-site:local']).toBe(fixture.oldImage);
+    expect(fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8')).toBe(
+      fixture.oldHtml,
+    );
+    expect(fs.existsSync(markerPath(fixture, 'run-100-1'))).toBe(false);
+  });
+
+  it('si una señal coincide con una reversión fallida conserva el marcador', () => {
+    const fixture = setupFixture({
+      signal_parent: { event: 'upped', up_index: 1, signal: 'SIGTERM' },
+      fail_curl_times: 10,
+    });
+    const result = runDeploy(fixture);
+
+    expect(result.status).not.toBe(0);
+    const state = readState(fixture);
+    expect(state.container_image).toBe(fixture.oldImage);
+    expect(fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8')).toBe(
+      fixture.oldHtml,
+    );
+    const marker = markerPath(fixture, 'run-100-1');
+    expect(fs.existsSync(marker)).toBe(true);
+    const content = fs.readFileSync(marker, 'utf8');
+    expect(content).toContain(`old_image=${fixture.oldImage}`);
+    expect(content).toContain(`old_sha=${fixture.oldSha}`);
+  });
+
+  it('acepta salud HTTP real 200 con la marca esperada', async () => {
+    const fixture = setupFixture({}, { realCurl: true });
+    let requests = 0;
+    const server = await startServer((_req, res) => {
+      requests += 1;
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(fixture.newHtml);
+    });
+    try {
+      const { result } = runDeployAsync(fixture, 'run-http-200-1', {}, server.url);
+      const outcome = await result;
+      expect(outcome.status, outcome.stderr).toBe(0);
+      expect(requests).toBeGreaterThan(0);
+      const state = readState(fixture);
+      expect(state.container_image).not.toBe(fixture.oldImage);
+      expect(state.tags['portalproj-site:local']).toBe(state.container_image);
+      expect(fs.existsSync(markerPath(fixture, 'run-http-200-1'))).toBe(false);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it.each([401, 403])(
+    'rechaza salud HTTP real %i aunque el HTML contenga la marca y revierte',
+    async (statusCode) => {
+      const fixture = setupFixture({}, { realCurl: true });
+      let requests = 0;
+      const server = await startServer((_req, res) => {
+        requests += 1;
+        if (requests <= 2) {
+          res.writeHead(statusCode, { 'Content-Type': 'text/html' });
+          res.end(fixture.newHtml);
+        } else {
+          res.writeHead(200, { 'Content-Type': 'text/html' });
+          res.end(fixture.oldHtml);
+        }
+      });
+      try {
+        const runId = `run-http-${statusCode}-1`;
+        const { result } = runDeployAsync(fixture, runId, {}, server.url);
+        const outcome = await result;
+        expect(outcome.status).not.toBe(0);
+        expect(requests).toBe(3);
+        const state = readState(fixture);
+        expect(state.container_image).toBe(fixture.oldImage);
+        expect(state.tags['portalproj-site:local']).toBe(fixture.oldImage);
+        expect(
+          fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8'),
+        ).toBe(fixture.oldHtml);
+        expect(fs.existsSync(markerPath(fixture, runId))).toBe(false);
+      } finally {
+        await server.stop();
+      }
+    },
+  );
+
+  it('falla la salud HTTP real si la conexión se rechaza', async () => {
+    const fixture = setupFixture({}, { realCurl: true });
+    const url = await closedLocalUrl();
+    const { result } = runDeployAsync(fixture, 'run-http-refused-1', {}, url);
+    const outcome = await result;
+
+    expect(outcome.status).not.toBe(0);
+    const state = readState(fixture);
+    expect(state.container_image).toBe(fixture.oldImage);
+    expect(fs.existsSync(markerPath(fixture, 'run-http-refused-1'))).toBe(true);
+  });
+
+  it('rechaza HTML parcial si curl real agota el timeout sin terminar', async () => {
+    const fixture = setupFixture({}, { realCurl: true });
+    let requests = 0;
+    const server = await startServer((_req, res) => {
+      requests += 1;
+      if (requests === 1) {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.write(fixture.newHtml);
+        // No se llama a end(): curl recibe la marca pero debe fallar por timeout.
+      } else {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(fixture.oldHtml);
+      }
+    });
+    try {
+      const started = Date.now();
+      const { result } = runDeployAsync(
+        fixture,
+        'run-http-timeout-1',
+        { DEPLOY_READINESS_ATTEMPTS: '1', DEPLOY_HTTP_TIMEOUT: '0.25' },
+        server.url,
+      );
+      const outcome = await result;
+      const elapsed = Date.now() - started;
+
+      expect(outcome.status).not.toBe(0);
+      expect(requests).toBe(2);
+      expect(elapsed).toBeLessThan(5000);
+      const state = readState(fixture);
+      expect(state.container_image).toBe(fixture.oldImage);
+      expect(
+        fs.readFileSync(path.join(fixture.deployDir, 'web/dist/index.html'), 'utf8'),
+      ).toBe(fixture.oldHtml);
+      expect(fs.existsSync(markerPath(fixture, 'run-http-timeout-1'))).toBe(false);
+    } finally {
+      await server.stop();
+    }
+  });
 });

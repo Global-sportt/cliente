@@ -159,9 +159,19 @@ jobs:
         run: |
           set -euo pipefail
           RUN_ID="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          remote_quote() {
+            local escaped
+            escaped=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+            printf "'%s'" "$escaped"
+          }
+          remote_command="bash -s --"
+          for arg in \
+            "$DEPLOY_PATH" "$GITHUB_SHA" "$RUN_ID" "cash-v1" "$SITE_URL" \
+            "/tmp/web-$GITHUB_SHA.tar.gz" "/tmp/portal-deploy-$RUN_ID.sh"; do
+            remote_command+=" $(remote_quote "$arg")"
+          done
           ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$RUN_ID" "cash-v1" "$SITE_URL" \
-              "/tmp/web-$GITHUB_SHA.tar.gz" "/tmp/portal-deploy-$RUN_ID.sh" <<'REMOTE'
+            "$remote_command" <<'REMOTE'
           set -uo pipefail
           script="$7"
           bash "$script" "$1" "$2" "$3" "$4" "$5" "$6" </dev/null

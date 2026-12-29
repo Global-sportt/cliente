@@ -69,6 +69,7 @@ keep_marker=0
 
 readiness_attempts="${DEPLOY_READINESS_ATTEMPTS:-20}"
 readiness_interval="${DEPLOY_READINESS_INTERVAL:-5}"
+http_timeout="${DEPLOY_HTTP_TIMEOUT:-10}"
 [[ $readiness_attempts =~ ^[1-9][0-9]*$ ]] || {
   echo "::error::DEPLOY_READINESS_ATTEMPTS debe ser un entero positivo." >&2
   exit 2
@@ -77,6 +78,11 @@ readiness_interval="${DEPLOY_READINESS_INTERVAL:-5}"
   echo "::error::DEPLOY_READINESS_INTERVAL debe ser un entero no negativo." >&2
   exit 2
 }
+if [[ ! $http_timeout =~ ^[0-9]+(\.[0-9]+)?$ ]] ||
+  [[ $http_timeout =~ ^0+(\.0+)?$ ]]; then
+  echo "::error::DEPLOY_HTTP_TIMEOUT debe ser un número positivo de segundos." >&2
+  exit 2
+fi
 
 # Un único lock compartido con el despliegue de la API. Se mantiene abierto
 # (fd 9) hasta que termina esta sesión SSH, incluida la reversión.
@@ -99,15 +105,16 @@ wait_ready() {
       running=$(docker inspect -f '{{.State.Running}}' "$container_id" </dev/null 2>/dev/null || true)
       health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container_id" </dev/null 2>/dev/null || true)
       if [[ $image == "$expected_image" && $running == "true" && ( -z $health || $health == "healthy" ) ]]; then
-        html=$(curl -fsS -m 10 "$site_url" </dev/null 2>/dev/null || true)
-        if [[ -n $expected_sha ]]; then
-          if [[ $html == *"name=\"deploy-sha\" content=\"$expected_sha\""* ]]; then
+        if html=$(curl -fsS -m "$http_timeout" "$site_url" </dev/null 2>/dev/null); then
+          if [[ -n $expected_sha ]]; then
+            if [[ $html == *"name=\"deploy-sha\" content=\"$expected_sha\""* ]]; then
+              ok=1
+              break
+            fi
+          elif [[ $html == *'id="root"'* ]]; then
             ok=1
             break
           fi
-        elif [[ $html == *'id="root"'* ]]; then
-          ok=1
-          break
         fi
       fi
     fi
@@ -129,9 +136,16 @@ rollback() {
   echo "::error::Fallo el despliegue; iniciando reversión exacta..." >&2
 
   if (( dist_swapped )); then
-    rm -rf web/dist
-    if ! mv web.dist.prev web/dist; then
-      echo "::error::No se pudo restaurar web.dist.prev en web/dist." >&2
+    if [[ -f web.dist.prev/index.html ]]; then
+      if ! rm -rf web/dist; then
+        echo "::error::No se pudo retirar web/dist antes de restaurar el respaldo." >&2
+        rollback_ok=1
+      elif ! mv web.dist.prev web/dist; then
+        echo "::error::No se pudo restaurar web.dist.prev en web/dist." >&2
+        rollback_ok=1
+      fi
+    elif [[ ! -f web/dist/index.html ]]; then
+      echo "::error::No hay respaldo web.dist.prev ni web/dist activo que restaurar." >&2
       rollback_ok=1
     fi
   fi
@@ -169,6 +183,7 @@ cleanup() {
   local rc=$?
   set +e
   trap - EXIT
+  trap '' TERM HUP INT
 
   if (( rc != 0 )) && (( site_changed || dist_swapped )); then
     if ! rollback; then
@@ -186,6 +201,7 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 143' TERM HUP INT
 
 # Marcador exclusivo por ejecución: no se sobrescribe ni se borra uno ajeno.
 if ! ( set -o noclobber; printf 'run_id=%s\nsha=%s\nstatus=preparando\n' "$run_id" "$sha" > "$marker" ) 2>/dev/null; then
@@ -254,6 +270,8 @@ fi
 }
 old_sha=$(grep -oE 'name="deploy-sha" content="[0-9a-f]{40}"' web/dist/index.html |
   head -n1 | sed -E 's/.*content="([0-9a-f]{40})".*/\1/' || true)
+printf 'run_id=%s\nsha=%s\nstatus=preparando\nold_image=%s\nold_sha=%s\n' \
+  "$run_id" "$sha" "$old_image" "$old_sha" > "$marker"
 
 # Prepara el dist nuevo en un directorio exclusivo y valida su marca antes de
 # tocar el dist activo.
@@ -272,12 +290,13 @@ grep -Fq "name=\"deploy-sha\" content=\"$sha\"" "$stage_dir/dist/index.html" || 
   exit 1
 }
 
-# Conserva el dist activo anterior y coloca el nuevo.
+# Conserva el dist activo anterior y coloca el nuevo. La intención se marca
+# antes del primer mv; la reversión solo retira web/dist si existe el respaldo.
 rm -rf web.dist.prev
+dist_swapped=1
 mv web/dist web.dist.prev
 mv "$stage_dir/dist" web/dist
 rmdir "$stage_dir" 2>/dev/null || rm -rf "$stage_dir"
-dist_swapped=1
 
 cat > "$override_build" <<YAML
 services:
@@ -319,8 +338,8 @@ wait_ready "$new_image" "$sha"
 # Conserva la imagen anterior bajo una etiqueta estable `...:previous` y
 # actualiza la etiqueta canónica solo cuando el servicio nuevo ya está sano.
 docker tag "$old_image" "$previous_image_ref" </dev/null
-docker tag "$new_image" "$site_image" </dev/null
 canonical_retagged=1
+docker tag "$new_image" "$site_image" </dev/null
 [[ $(docker image inspect -f '{{.Id}}' "$site_image" </dev/null) == "$new_image" ]] || {
   echo "::error::La etiqueta canónica de site no apunta a la imagen nueva." >&2
   exit 1

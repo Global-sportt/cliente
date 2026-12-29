@@ -68,6 +68,23 @@ const record = (extra = {}) => {
   state.log.push({ at: Date.now(), args, ...extra });
 };
 
+const maybeSignalParent = (event, details = {}) => {
+  const raw = state.signal_parent;
+  if (!raw) return;
+  const rules = Array.isArray(raw) ? raw : [raw];
+  for (const rule of rules) {
+    if (!rule || rule.event !== event) continue;
+    if (rule.up_index !== undefined && rule.up_index !== details.upIndex) continue;
+    if (rule.destination !== undefined && rule.destination !== details.destination) continue;
+    if (rule.source !== undefined && rule.source !== details.source) continue;
+    try {
+      process.kill(process.ppid, rule.signal || 'SIGTERM');
+    } catch {
+      // El proceso padre pudo terminar; la prueba fallará por otro lado.
+    }
+  }
+};
+
 if (args[0] === 'compose') {
   const { files, rest } = composeFiles(args.slice(1));
   const subcommand = rest[0];
@@ -127,10 +144,13 @@ if (args[0] === 'compose') {
     state.tags[image] = imageId;
     record({ event: 'built', image, imageId, label });
     writeState(state);
+    maybeSignalParent('built', { image, imageId, label });
     process.exit(0);
   }
   if (subcommand === 'up') {
-    record({ event: 'up' });
+    const upNumber = (state.up_count || 0) + 1;
+    state.up_count = upNumber;
+    record({ event: 'up', upNumber });
     if (!rest.includes('--no-deps')) state.up_without_no_deps = true;
     const { image } = imageFromFiles(files, state.site_image_ref);
     const imageId = resolveImage(image);
@@ -150,8 +170,9 @@ if (args[0] === 'compose') {
     state.container_image = imageId;
     state.container_running = true;
     state.current_site_tag = image;
-    record({ event: 'upped', image, imageId });
+    record({ event: 'upped', image, imageId, upNumber });
     writeState(state);
+    maybeSignalParent('upped', { image, imageId, upIndex: upNumber });
     process.exit(0);
   }
   console.error(`Compose no soportado: ${args.join(' ')}`);
@@ -224,6 +245,7 @@ if (args[0] === 'tag') {
   state.tags[destination] = imageId;
   record({ event: 'tag', source, destination, imageId });
   writeState(state);
+  maybeSignalParent('tag', { source, destination, imageId });
   process.exit(0);
 }
 

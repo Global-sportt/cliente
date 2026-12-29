@@ -8,6 +8,16 @@ if (!stateDir) process.exit(2);
 const stateFile = path.join(stateDir, 'state.json');
 const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 
+if ((state.partial_timeout_times || 0) > 0) {
+  const tmp = `${stateFile}.${process.pid}.tmp`;
+  state.partial_timeout_times -= 1;
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+  fs.renameSync(tmp, stateFile);
+  const html = state.images?.[state.container_image]?.html || '';
+  process.stdout.write(html);
+  process.exit(28);
+}
+
 if ((state.fail_curl_times || 0) > 0) {
   const tmp = `${stateFile}.${process.pid}.tmp`;
   state.fail_curl_times -= 1;
