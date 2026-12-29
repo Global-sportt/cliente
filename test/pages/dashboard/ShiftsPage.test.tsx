@@ -1396,6 +1396,11 @@ describe('ShiftsPage', () => {
     renderPage();
 
     await screen.findByText('Turno shift-old');
+    const keySpy = vi
+      .spyOn(Storage.prototype, 'key')
+      .mockImplementation(() => {
+        throw new Error('lectura bloqueada');
+      });
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
     await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(1));
 
@@ -1406,7 +1411,11 @@ describe('ShiftsPage', () => {
     expect(
       screen.getByRole('button', { name: 'Reintentar limpieza' }),
     ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Reintentar lectura de otros turnos' }),
+    ).toBeTruthy();
 
+    keySpy.mockRestore();
     removeItem.mockRestore();
     setItem.mockRestore();
     fireEvent.click(
@@ -1419,6 +1428,115 @@ describe('ShiftsPage', () => {
       }),
     );
     expect(api.createWithdrawal).toHaveBeenCalledTimes(1);
+  });
+
+  it('conserva las recuperaciones conocidas y permite reintentar si falla la lectura', async () => {
+    savePendingWithdrawal('est-1', 'shift-old', {
+      key: 'key-old',
+      openingVersion: 1,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja vieja',
+    });
+    venue.today = '2027-01-02';
+    api.fetchShifts.mockResolvedValue([]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ShiftsPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await screen.findByText('Turno shift-old');
+    expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
+
+    const keySpy = vi
+      .spyOn(Storage.prototype, 'key')
+      .mockImplementation(() => {
+        throw new Error('lectura bloqueada');
+      });
+    venue.today = '2027-01-03';
+    view.rerender(tree());
+
+    await screen.findByText(/No se pudieron leer los retiros guardados/);
+    expect(screen.getByText('Turno shift-old')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reintentar retiro' })).toBeTruthy();
+
+    savePendingWithdrawal('est-1', 'shift-new', {
+      key: 'key-new',
+      openingVersion: 2,
+      amountMinor: 2_000_000,
+      withdrawnByName: 'Caja nueva',
+    });
+    keySpy.mockRestore();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reintentar lectura de otros turnos' }),
+    );
+    await screen.findByText('Turno shift-new');
+    expect(
+      screen.queryByText(/No se pudieron leer los retiros guardados/),
+    ).toBeNull();
+    expect(screen.getByText('Turno shift-old')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Reintentar retiro' })).toHaveLength(2);
+  });
+
+  it('no reemplaza las recuperaciones de la sede activa si termina un retiro de otra sede', async () => {
+    savePendingWithdrawal('est-1', 'shift-1', {
+      key: 'key-a',
+      openingVersion: 2,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja A',
+    });
+    savePendingWithdrawal('est-2', 'shift-b-old', {
+      key: 'key-b',
+      openingVersion: 1,
+      amountMinor: 2_000_000,
+      withdrawnByName: 'Caja B',
+    });
+    api.fetchShifts.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === 'est-1' ? [openShift({ id: 'shift-1', openingVersion: 2 })] : [],
+      ),
+    );
+    let release: () => void = () => undefined;
+    api.createWithdrawal.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(makeWithdrawalResponse());
+        }),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ShiftsPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await screen.findByText(/Retiro pendiente de confirmar/);
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar retiro' }));
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(1));
+
+    venue.establishmentId = 'est-2';
+    view.rerender(tree());
+    await screen.findByText('Turno shift-b-old');
+    expect(screen.getByText('Retiro pendiente de confirmar:')).toBeTruthy();
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() =>
+      expect(readPendingWithdrawals('est-1', 'shift-1')).toEqual([]),
+    );
+    expect(screen.getByText('Turno shift-b-old')).toBeTruthy();
+    await screen.findByRole('button', { name: 'Reintentar retiro' });
+    expect(readPendingWithdrawals('est-2', 'shift-b-old')).toHaveLength(1);
   });
 
   it('un éxito tardío del turno anterior no borra el formulario del turno nuevo', async () => {

@@ -70,6 +70,12 @@ interface PendingScopeState {
   items: PendingWithdrawal[];
 }
 
+interface StoredRecoveryState {
+  establishmentId: string | null;
+  status: 'unknown' | 'ready';
+  scopes: PendingScope[];
+}
+
 interface PendingCleanupFailure {
   establishmentId: string;
   shiftId: string;
@@ -139,6 +145,10 @@ export function ShiftsPage() {
   const today = data.today;
   const timeZone = data.timeZone;
 
+  const establishedId = establishmentId ?? null;
+  const activeEstablishmentRef = useRef<string | null>(establishedId);
+  activeEstablishmentRef.current = establishedId;
+
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [openStart, setOpenStart] = useState('08:00');
@@ -172,7 +182,11 @@ export function ShiftsPage() {
     items: [],
   });
   const [pendingCleanups, setPendingCleanups] = useState<PendingCleanupFailure[]>([]);
-  const [storedScopes, setStoredScopes] = useState<PendingScope[]>([]);
+  const [storedRecovery, setStoredRecovery] = useState<StoredRecoveryState>({
+    establishmentId: null,
+    status: 'unknown',
+    scopes: [],
+  });
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawName, setWithdrawName] = useState('');
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
@@ -201,9 +215,23 @@ export function ShiftsPage() {
       status: 'unknown',
       items: [],
     });
-    setStoredScopes(
-      establishmentId ? (readPendingScopes(establishmentId) ?? []) : [],
-    );
+    const loadedScopes = establishmentId
+      ? readPendingScopes(establishmentId)
+      : [];
+    setStoredRecovery((previous) => {
+      if (!establishmentId) {
+        return { establishmentId: null, status: 'ready', scopes: [] };
+      }
+      if (loadedScopes === null) {
+        return {
+          establishmentId,
+          status: 'unknown',
+          scopes:
+            previous.establishmentId === establishmentId ? previous.scopes : [],
+        };
+      }
+      return { establishmentId, status: 'ready', scopes: loadedScopes };
+    });
     setWithdrawAmount('');
     setWithdrawName('');
     setWithdrawError(null);
@@ -289,19 +317,33 @@ export function ShiftsPage() {
             item.shiftId === selectedShift.id,
         )
       : [];
-  const externalRecoveryScopes = establishmentId
-    ? storedScopes
-        .filter((scope) => scope.shiftId !== selectedShift?.id)
-        .map((scope) => {
-          const memoryCleanups = pendingCleanups.filter(
-            (item) =>
-              item.establishmentId === establishmentId &&
-              item.shiftId === scope.shiftId,
-          );
-          const cleanupKeys = new Set(memoryCleanups.map((item) => item.key));
-          const cleanupsByKey = new Map<string, PendingCleanupFailure>();
-          for (const cleanup of scope.cleanups) {
-            cleanupsByKey.set(cleanup.key, {
+  const storedScopesForCurrent =
+    storedRecovery.establishmentId === establishmentId
+      ? storedRecovery.scopes
+      : [];
+  const storedScopesUnknown =
+    establishmentId != null &&
+    storedRecovery.establishmentId === establishmentId &&
+    storedRecovery.status === 'unknown';
+  const externalRecoveryScopes = (() => {
+    const scopes = new Map<
+      string,
+      {
+        shiftId: string;
+        pending: PendingWithdrawal[];
+        cleanups: Map<string, PendingCleanupFailure>;
+      }
+    >();
+    if (!establishmentId) return [];
+    for (const scope of storedScopesForCurrent) {
+      if (scope.shiftId === selectedShift?.id) continue;
+      scopes.set(scope.shiftId, {
+        shiftId: scope.shiftId,
+        pending: scope.pending,
+        cleanups: new Map(
+          scope.cleanups.map((cleanup) => [
+            cleanup.key,
+            {
               establishmentId,
               shiftId: scope.shiftId,
               key: cleanup.key,
@@ -312,23 +354,38 @@ export function ShiftsPage() {
                 withdrawnByName: cleanup.withdrawnByName,
               },
               outcome: cleanup.outcome,
-            });
-          }
-          for (const cleanup of memoryCleanups) {
-            cleanupsByKey.set(cleanup.key, cleanup);
-          }
-          return {
-            shiftId: scope.shiftId,
-            pending: scope.pending.filter(
-              (item) => !cleanupKeys.has(item.key),
-            ),
-            cleanups: Array.from(cleanupsByKey.values()),
-          };
-        })
-        .filter(
-          (scope) => scope.pending.length > 0 || scope.cleanups.length > 0,
-        )
-    : [];
+            },
+          ]),
+        ),
+      });
+    }
+    for (const cleanup of pendingCleanups) {
+      if (cleanup.establishmentId !== establishmentId) continue;
+      if (cleanup.shiftId === selectedShift?.id) continue;
+      let scope = scopes.get(cleanup.shiftId);
+      if (!scope) {
+        scope = {
+          shiftId: cleanup.shiftId,
+          pending: [],
+          cleanups: new Map(),
+        };
+        scopes.set(cleanup.shiftId, scope);
+      }
+      scope.pending = scope.pending.filter(
+        (item) => item.key !== cleanup.key,
+      );
+      scope.cleanups.set(cleanup.key, cleanup);
+    }
+    return Array.from(scopes.values())
+      .map((scope) => ({
+        shiftId: scope.shiftId,
+        pending: scope.pending,
+        cleanups: Array.from(scope.cleanups.values()),
+      }))
+      .filter(
+        (scope) => scope.pending.length > 0 || scope.cleanups.length > 0,
+      );
+  })();
 
   const loadPendingWithdrawals = useCallback(
     (establishment: string, shiftId: string) => {
@@ -432,7 +489,23 @@ export function ShiftsPage() {
     queryClient.invalidateQueries({ queryKey: shiftKeys.venue(establishmentId ?? 'none') });
 
   function refreshStoredScopes(establishment: string) {
-    setStoredScopes(readPendingScopes(establishment) ?? []);
+    if (activeEstablishmentRef.current !== establishment) return;
+    const loadedScopes = readPendingScopes(establishment);
+    setStoredRecovery((previous) => {
+      if (loadedScopes === null) {
+        return {
+          establishmentId: establishment,
+          status: 'unknown',
+          scopes:
+            previous.establishmentId === establishment ? previous.scopes : [],
+        };
+      }
+      return { establishmentId: establishment, status: 'ready', scopes: loadedScopes };
+    });
+  }
+
+  function retryStoredScopes() {
+    if (establishmentId) refreshStoredScopes(establishmentId);
   }
 
   function removePendingFromMemory(
@@ -1366,7 +1439,7 @@ export function ShiftsPage() {
           {canClose &&
             canManageCash &&
             !shiftsQuery.isPending &&
-            externalRecoveryScopes.length > 0 && (
+            (storedScopesUnknown || externalRecoveryScopes.length > 0) && (
               <section
                 className="dash-card"
                 aria-labelledby="stored-recovery-title"
@@ -1376,11 +1449,29 @@ export function ShiftsPage() {
                     Retiros pendientes de otros turnos
                   </h2>
                 </div>
-                <p>
-                  Estos registros siguen guardados en este navegador aunque el
-                  turno ya no aparezca en la lista del día. Reintentar usa la
-                  misma clave; no registra un retiro nuevo.
-                </p>
+                {storedScopesUnknown && (
+                  <div className="dash-empty">
+                    <p className="dash-form-error" role="alert">
+                      No se pudieron leer los retiros guardados de otros turnos
+                      en este navegador. Los que ya se conocían siguen visibles;
+                      vuelve a intentar la lectura para actualizarlos.
+                    </p>
+                    <button
+                      type="button"
+                      className="button button-ghost"
+                      onClick={retryStoredScopes}
+                    >
+                      Reintentar lectura de otros turnos
+                    </button>
+                  </div>
+                )}
+                {externalRecoveryScopes.length > 0 && (
+                  <p>
+                    Estos registros siguen guardados en este navegador aunque el
+                    turno ya no aparezca en la lista del día. Reintentar usa la
+                    misma clave; no registra un retiro nuevo.
+                  </p>
+                )}
                 {externalRecoveryScopes.map((scope) => (
                   <div key={scope.shiftId} className="dash-empty">
                     <p>Turno {scope.shiftId}</p>
