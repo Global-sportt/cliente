@@ -8,17 +8,9 @@ import {
   mockFetchShifts3,
   makeHttp201Shift,
   makeOpenShift,
-  makeClosedStatus,
-  makeCloseShift,
-  makeCloseShift2,
-  makeHttp200Response2,
   mockFetchShiftWithdrawals,
   mockFetchShiftWithdrawals2,
-  makeHttp201Id,
-  makeShiftWithdrawalInput,
-  makeHttp200Shift,
   makeRunLateSessionSwitch,
-  makeRunLateSessionSwitch2,
 } from './mocks/shifts.mock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -75,54 +67,124 @@ describe('turnos', () => {
     expect(bodyOf(transport.requests[0].data)).toMatchObject({ responsibleUserId: 'u1' });
   });
 
-  it('cierra un turno con el efectivo contado', async () => {
-    transport.setHandler(() => (makeClosedStatus()));
+  it('cierra un turno con la versión y los totales observados al contar', async () => {
+    transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
 
-    await closeShift(sampleData.e1Id, sampleData.s1, makeCloseShift());
+    await closeShift('e1', 's 1', {
+      countedCashMinor: 0,
+      openingVersion: 3,
+      withdrawalsTotalMinor: '1000000',
+      cashSalesMinor: '5000000',
+    });
 
     expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s%201/close');
     expect(transport.requests[0].method).toBe('post');
-    expect(bodyOf(transport.requests[0].data)).toEqual({ countedCashMinor: 0 });
+    expect(bodyOf(transport.requests[0].data)).toEqual({
+      countedCashMinor: 0,
+      openingVersion: 3,
+      withdrawalsTotalMinor: '1000000',
+      cashSalesMinor: '5000000',
+    });
   });
 
-  it('envía los ajustes del cierre', async () => {
-    transport.setHandler(() => (makeClosedStatus()));
+  it('envía los ajustes y la declaración pendiente al cerrar', async () => {
+    transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
 
-    await closeShift(sampleData.e1Id, sampleData.s1Id, makeCloseShift2());
+    await closeShift('e1', 's1', {
+      countedCashMinor: 4_500_000,
+      openingVersion: 1,
+      withdrawalsTotalMinor: '0',
+      cashSalesMinor: '7500000',
+      cashCountId: 'count-1',
+      adjustments: [{ paymentMethod: 'cash', amountMinor: 5000, reason: 'Propina' }],
+    });
 
     expect(bodyOf(transport.requests[0].data)).toMatchObject({
       countedCashMinor: 4_500_000,
+      openingVersion: 1,
+      withdrawalsTotalMinor: '0',
+      cashSalesMinor: '7500000',
+      cashCountId: 'count-1',
       adjustments: [{ paymentMethod: 'cash', amountMinor: 5000, reason: 'Propina' }],
     });
   });
 
-  it('lista y registra retiros de caja del turno', async () => {
-    transport.setHandler(() => (makeHttp200Response2()));
+  it('conserva una cadena decimal exacta para conteos fuera del rango seguro', async () => {
+    transport.setHandler(() => ({ status: 200, data: { ...shift, status: 'closed' } }));
+
+    await closeShift('e1', 's1', {
+      countedCashMinor: '9223372036854775807',
+      openingVersion: 1,
+      withdrawalsTotalMinor: '0',
+      cashSalesMinor: '0',
+    });
+
+    expect(bodyOf(transport.requests[0].data)).toMatchObject({
+      countedCashMinor: '9223372036854775807',
+    });
+  });
+
+  it('lista y registra retiros con clave de idempotencia y versión', async () => {
+    transport.setHandler(() => ({ status: 200, data: [] }));
 
     await fetchShiftWithdrawals(mockFetchShiftWithdrawals, mockFetchShiftWithdrawals2);
     expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s1/withdrawals');
     expect(transport.requests[0].method).toBe('get');
 
-    transport.setHandler(() => (makeHttp201Id()));
-    await createShiftWithdrawal(mockFetchShiftWithdrawals, mockFetchShiftWithdrawals2, makeShiftWithdrawalInput());
+    transport.setHandler(() => ({
+      status: 201,
+      data: {
+        id: 'w1',
+        openingVersion: 2,
+        amountMinor: '1000000',
+        withdrawnAt: '2026-12-13T16:00:00.000Z',
+        recordedByUserId: 'u1',
+        withdrawnByUserId: null,
+        withdrawnByName: 'Caja',
+      },
+    }));
+    await createShiftWithdrawal(
+      'e1',
+      's1',
+      {
+        openingVersion: 2,
+        amountMinor: 1_000_000,
+        withdrawnByName: 'Caja',
+      },
+      'retiro-key-1',
+    );
     expect(transport.requests[1].method).toBe('post');
+    expect(transport.requests[1].headers?.['Idempotency-Key']).toBe('retiro-key-1');
     expect(bodyOf(transport.requests[1].data)).toMatchObject({
+      openingVersion: 2,
       amountMinor: 1_000_000,
       withdrawnByName: 'Caja',
     });
   });
 
-  it('reapertura y reasignación usan sus rutas dedicadas', async () => {
-    transport.setHandler(() => (makeHttp200Shift()));
+  it('reapertura envía el cierre elegido y la reasignación la versión', async () => {
+    transport.setHandler(() => ({ status: 200, data: shift }));
 
-    await reopenShift(sampleData.e1Id, sampleData.s1Id);
-    await reassignShiftResponsible(sampleData.e1Id, sampleData.s1Id, sampleData.u2Id);
+    await reopenShift('e1', 's1', { closeId: 'close-1' });
+    await reopenShift('e1', 's1', { closeId: 'close-1', verifiedOpeningCashMinor: 0 });
+    await reassignShiftResponsible('e1', 's1', {
+      openingVersion: 4,
+      responsibleUserId: 'u2',
+    });
 
     expect(transport.requests[0].url).toBe('/establishments/e1/shifts/s1/reopen');
     expect(transport.requests[0].method).toBe('post');
-    expect(transport.requests[1].url).toBe('/establishments/e1/shifts/s1/responsible');
-    expect(transport.requests[1].method).toBe('patch');
-    expect(bodyOf(transport.requests[1].data)).toEqual({ responsibleUserId: 'u2' });
+    expect(bodyOf(transport.requests[0].data)).toEqual({ closeId: 'close-1' });
+    expect(bodyOf(transport.requests[1].data)).toEqual({
+      closeId: 'close-1',
+      verifiedOpeningCashMinor: 0,
+    });
+    expect(transport.requests[2].url).toBe('/establishments/e1/shifts/s1/responsible');
+    expect(transport.requests[2].method).toBe('patch');
+    expect(bodyOf(transport.requests[2].data)).toEqual({
+      openingVersion: 4,
+      responsibleUserId: 'u2',
+    });
   });
 
   it('expone la clave de caché por sede y rango', () => {
@@ -143,8 +205,14 @@ describe('turnos', () => {
   it('no reenvía el cierre del turno bajo otra sesión tras un 401 tardío', async () => {
     const { error, urls } = await runLateSessionSwitch(
       transport,
-      () => closeShift(sampleData.e1Id, sampleData.s1Id, makeCloseShift()),
-      makeRunLateSessionSwitch2(),
+      () =>
+        closeShift('e1', 's1', {
+          countedCashMinor: 0,
+          openingVersion: 1,
+          withdrawalsTotalMinor: '0',
+          cashSalesMinor: '0',
+        }),
+      { url: '/establishments/e1/shifts/s1/close', method: 'post' },
     );
 
     expect((error as { code?: string }).code).toBe('SESSION_CHANGED');

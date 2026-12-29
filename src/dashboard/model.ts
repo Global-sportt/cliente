@@ -30,7 +30,11 @@ export function formatMinor(minor: string | number | bigint): string {
   const absolute = negative ? -value : value;
   const major = absolute / 100n;
   const cents = absolute % 100n;
-  const formatted = new Intl.NumberFormat('es-CO').format(Number(major));
+  // Intl formatea BigInt sin pasar por Number: una diferencia fuera de
+  // 2^53 se muestra exacta en el detalle y en el histórico.
+  const formatter = new Intl.NumberFormat('es-CO');
+  const formatted =
+    typeof formatter.format === 'function' ? formatter.format(major) : major.toString();
   const text = cents === 0n ? formatted : `${formatted},${cents.toString().padStart(2, '0')}`;
   return `${negative ? '-' : ''}$ ${text}`;
 }
