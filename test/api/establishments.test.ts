@@ -41,11 +41,13 @@ import {
   apiMessage,
   createSpace,
   createMyEstablishment,
+  fetchAdminEstablishments,
   fetchEstablishment,
   fetchMyEstablishments,
   fetchSpaceAvailability,
   fetchSpaces,
   rotateTransferKey,
+  updateAdminEstablishmentStatus,
   updateEstablishment,
   updateSpace,
 } from '../../src/api/establishments';
@@ -283,6 +285,23 @@ describe('establishments API client', () => {
     expect(
       urls.filter((url) => url === '/establishments/e1/transfer-key'),
     ).toHaveLength(1);
+  });
+
+  it('lista las sedes de plataforma para el Maestro', async () => {
+    await fetchAdminEstablishments();
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/admin/establishments');
+    expect(request.method).toBe('get');
+  });
+
+  it('cambia el estado de una sede por el endpoint de plataforma', async () => {
+    await updateAdminEstablishmentStatus('e1', 'suspended');
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/admin/establishments/e1/status');
+    expect(request.method).toBe('patch');
+    expect(request.data).toBe(JSON.stringify({ status: 'suspended' }));
   });
 });
 

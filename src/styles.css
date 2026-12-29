@@ -12881,3 +12881,96 @@ a.odash-action:hover {
   }
 }
 
+
+/* Mis establecimientos (Maestro) */
+
+.master-venues {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.master-venue-card {
+  display: grid;
+  gap: 12px;
+}
+
+.master-venue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.master-venue-head h3 {
+  margin: 0;
+  color: var(--blue-deep);
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.master-venue-status {
+  display: inline-flex;
+  margin-top: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.master-venue-status.is-active {
+  background: var(--lime-active);
+  color: var(--blue-deep);
+}
+
+.master-venue-status.is-suspended {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.master-venue-status.is-pending {
+  background: #eef2f6;
+  color: #60758c;
+}
+
+.master-venue-description {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.master-venue-description.is-empty,
+.master-venue-note {
+  color: #8aa0b8;
+  font-size: 13px;
+}
+
+.master-venue-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 18px;
+  margin: 0;
+}
+
+.master-venue-facts dt {
+  margin: 0 0 3px;
+  color: #8aa0b8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.master-venue-facts dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+

@@ -5,6 +5,8 @@ export { accessErrorMessage, apiMessage };
 
 export type MembershipStatus = 'invited' | 'active' | 'suspended' | 'removed';
 export type EstablishmentStatus = 'pending' | 'active' | 'suspended';
+/** Estados que acepta el ciclo de vida de plataforma (`PATCH .../status`). */
+export type EstablishmentLifecycleStatus = 'active' | 'suspended';
 export type SpaceStatus = 'active' | 'inactive' | 'maintenance';
 
 /** Membership of the authenticated user, scoped to one establishment. */
@@ -25,6 +27,10 @@ export interface EstablishmentDetail {
   status: EstablishmentStatus;
   address?: string | null;
   city?: string | null;
+  description?: string | null;
+  /** Coordenadas del geocoding; `null` si la dirección aún no se resolvió. */
+  latitude?: number | null;
+  longitude?: number | null;
   contactPhone?: string | null;
   contactEmail?: string | null;
   cancellationPolicy?: string | null;
@@ -140,6 +146,24 @@ export function fetchMyEstablishments(): Promise<MyEstablishment[]> {
  */
 export function fetchAdminEstablishments(): Promise<EstablishmentDetail[]> {
   return requestForCurrentSession<EstablishmentDetail[]>('/admin/establishments');
+}
+
+/**
+ * Activa o suspende un establecimiento (`PATCH /admin/establishments/:id/status`).
+ *
+ * Solo plataforma (`establishment:suspend`). La API solo permite
+ * `active -> suspended` y `suspended -> active`; `pending` es un estado de
+ * aprovisionamiento y responde 409 INVALID_STATE. Suspender no borra canchas,
+ * horarios ni reservas.
+ */
+export function updateAdminEstablishmentStatus(
+  establishmentId: string,
+  status: EstablishmentLifecycleStatus,
+): Promise<EstablishmentDetail> {
+  return requestForCurrentSession<EstablishmentDetail>(
+    `/admin/establishments/${encodeURIComponent(establishmentId)}/status`,
+    { method: 'PATCH', data: { status } },
+  );
 }
 
 export interface CreatedEstablishmentDefaultSpace {

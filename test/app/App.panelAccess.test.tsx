@@ -73,6 +73,9 @@ vi.mock('../../src/pages/dashboard/PasswordsPage', () => ({
 vi.mock('../../src/pages/dashboard/MasterPlansPage', () => ({
   MasterPlansPage: () => <p>pantalla de planes del maestro</p>,
 }));
+vi.mock('../../src/pages/dashboard/MasterEstablishmentsPage', () => ({
+  MasterEstablishmentsPage: () => <p>pantalla de establecimientos del maestro</p>,
+}));
 
 import App from '../../src/App';
 import { AuthProvider } from '../../src/auth/AuthProvider';
@@ -359,6 +362,16 @@ describe('rutas de sesión', () => {
     renderAt(mockRenderAt7);
 
     expect(await screen.findByText('pantalla de planes del maestro')).toBeTruthy();
+  });
+
+  it('monta /panel/admin/establecimientos solo con sesión, sin clave ni capacidad de sede', async () => {
+    state.permissions = {};
+
+    renderAt('/panel/admin/establecimientos');
+
+    expect(
+      await screen.findByText('pantalla de establecimientos del maestro'),
+    ).toBeTruthy();
   });
 
   it('una ruta desconocida del panel muestra el 404 dentro del layout', async () => {
