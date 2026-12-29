@@ -1415,12 +1415,16 @@ describe('ShiftsPage', () => {
       screen.getByRole('button', { name: 'Reintentar lectura de otros turnos' }),
     ).toBeTruthy();
 
-    keySpy.mockRestore();
     removeItem.mockRestore();
     setItem.mockRestore();
     fireEvent.click(
       screen.getByRole('button', { name: 'Reintentar limpieza' }),
     );
+    await waitFor(() =>
+      expect(screen.queryByText('Turno shift-old')).toBeNull(),
+    );
+    expect(screen.queryByText(/Retiro confirmado/)).toBeNull();
+    keySpy.mockRestore();
     await waitFor(() =>
       expect(readPendingState('est-1', 'shift-old')).toEqual({
         pending: [],
@@ -1428,6 +1432,59 @@ describe('ShiftsPage', () => {
       }),
     );
     expect(api.createWithdrawal).toHaveBeenCalledTimes(1);
+  });
+
+  it('retira del respaldo la clave confirmada aunque falle la lectura al refrescar', async () => {
+    savePendingWithdrawal('est-1', 'shift-old', {
+      key: 'key-a',
+      openingVersion: 1,
+      amountMinor: 1_000_000,
+      withdrawnByName: 'Caja A',
+    });
+    savePendingWithdrawal('est-1', 'shift-old', {
+      key: 'key-b',
+      openingVersion: 1,
+      amountMinor: 2_000_000,
+      withdrawnByName: 'Caja B',
+    });
+    venue.today = '2027-01-02';
+    api.fetchShifts.mockResolvedValue([]);
+    renderPage();
+
+    await screen.findByText('Turno shift-old');
+    expect(
+      screen.getAllByRole('button', { name: 'Reintentar retiro' }),
+    ).toHaveLength(2);
+    const keySpy = vi
+      .spyOn(Storage.prototype, 'key')
+      .mockImplementation(() => {
+        throw new Error('lectura bloqueada');
+      });
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Reintentar retiro' })[0],
+    );
+    await waitFor(() => expect(api.createWithdrawal).toHaveBeenCalledTimes(1));
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'Reintentar retiro' }),
+      ).toHaveLength(1),
+    );
+    expect(screen.queryByText(/Caja A/)).toBeNull();
+    expect(screen.getByText(/Caja B/)).toBeTruthy();
+    expect(screen.getByText('Retiro pendiente de confirmar:')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Reintentar lectura de otros turnos' }),
+    ).toBeTruthy();
+    keySpy.mockRestore();
+    expect(readPendingWithdrawals('est-1', 'shift-old')).toEqual([
+      {
+        key: 'key-b',
+        openingVersion: 1,
+        amountMinor: 2_000_000,
+        withdrawnByName: 'Caja B',
+      },
+    ]);
   });
 
   it('conserva las recuperaciones conocidas y permite reintentar si falla la lectura', async () => {

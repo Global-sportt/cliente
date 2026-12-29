@@ -508,6 +508,33 @@ export function ShiftsPage() {
     if (establishmentId) refreshStoredScopes(establishmentId);
   }
 
+  function removeStoredRecord(
+    establishment: string,
+    shiftId: string,
+    key: string,
+  ) {
+    setStoredRecovery((previous) => {
+      if (previous.establishmentId !== establishment) return previous;
+      let changed = false;
+      const scopes = previous.scopes
+        .map((scope) => {
+          if (scope.shiftId !== shiftId) return scope;
+          const pending = scope.pending.filter((item) => item.key !== key);
+          const cleanups = scope.cleanups.filter((item) => item.key !== key);
+          if (
+            pending.length === scope.pending.length &&
+            cleanups.length === scope.cleanups.length
+          ) {
+            return scope;
+          }
+          changed = true;
+          return { ...scope, pending, cleanups };
+        })
+        .filter((scope) => scope.pending.length > 0 || scope.cleanups.length > 0);
+      return changed ? { ...previous, scopes } : previous;
+    });
+  }
+
   function removePendingFromMemory(
     establishment: string,
     shiftId: string,
@@ -588,6 +615,8 @@ export function ShiftsPage() {
         outcome,
       );
       registerCleanupFailure(input, outcome);
+    } else {
+      removeStoredRecord(input.establishmentId, input.shiftId, input.key);
     }
     refreshStoredScopes(input.establishmentId);
   }
@@ -602,6 +631,11 @@ export function ShiftsPage() {
     ) {
       return;
     }
+    removeStoredRecord(
+      failure.establishmentId,
+      failure.shiftId,
+      failure.key,
+    );
     setPendingCleanups((current) =>
       current.filter(
         (item) =>
