@@ -11,6 +11,7 @@
     "check:dist": "node scripts/check-dist-mocks.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:shift-contract": "vitest run --config vitest.shift-contract.config.ts",
     "test:coverage": "vitest run --coverage",
     "smoke:booking-payment": "node test/smoke/bookingPayment.smoke.mjs",
     "coverage:sonar": "vitest run --coverage && node scripts/fix-lcov-for-sonar.mjs"
