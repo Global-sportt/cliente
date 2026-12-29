@@ -3,6 +3,7 @@ import {
   clearPendingWithdrawal,
   markPendingResolved,
   newWithdrawalKey,
+  readPendingScopes,
   readPendingState,
   readPendingWithdrawals,
   savePendingWithdrawal,
@@ -75,6 +76,54 @@ describe('retiro pendiente', () => {
     savePendingWithdrawal('est-10', 'shift-1', pending('key-3'), storage);
 
     expect(readPendingWithdrawals('est-1', 'shift-1', storage)).toEqual([own]);
+  });
+
+  it('agrupa todos los ámbitos guardados de la sede sin depender del turno actual', () => {
+    const storage = memoryStorage();
+    const oldPending = pending('key-1');
+    const oldCleanup = pending('key-2');
+    savePendingWithdrawal('est-1', 'shift-old', oldPending, storage);
+    savePendingWithdrawal('est-1', 'shift-other', pending('key-3'), storage);
+    markPendingResolved('est-1', 'shift-old', oldCleanup, 'confirmed', storage);
+    savePendingWithdrawal('est-2', 'shift-old', pending('key-4'), storage);
+
+    expect(readPendingScopes('est-1', storage)).toEqual([
+      {
+        shiftId: 'shift-old',
+        pending: [oldPending],
+        cleanups: [{ ...oldCleanup, outcome: 'confirmed' }],
+      },
+      {
+        shiftId: 'shift-other',
+        pending: [pending('key-3')],
+        cleanups: [],
+      },
+    ]);
+  });
+
+  it('ignora ámbitos rotos o corruptos y devuelve null ante fallos de lectura', () => {
+    const storage = memoryStorage();
+    storage.setItem('reservas:shift-withdrawal-pending:est-1:shift-sin-clave', '{}');
+    storage.setItem(
+      'reservas:shift-withdrawal-pending:est-1:shift-roto:key-bad',
+      '{',
+    );
+    storage.setItem(
+      'reservas:shift-withdrawal-pending:est-1:%E0%A4%A:key-bad',
+      JSON.stringify(pending('key-bad')),
+    );
+    expect(readPendingScopes('est-1', storage)).toEqual([]);
+    expect(readPendingScopes('est-1', null)).toBeNull();
+
+    const broken = memoryStorage();
+    broken.setItem(
+      'reservas:shift-withdrawal-pending:est-1:shift-1:key-1',
+      JSON.stringify(pending('key-1')),
+    );
+    broken.key = () => {
+      throw new Error('lectura bloqueada');
+    };
+    expect(readPendingScopes('est-1', broken)).toBeNull();
   });
 
   it('ignora un pendiente corrupto, incompleto o con clave ajena', () => {

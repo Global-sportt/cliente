@@ -163,6 +163,76 @@ export function readPendingState(
   }
 }
 
+export interface PendingScope {
+  shiftId: string;
+  pending: PendingWithdrawal[];
+  cleanups: ResolvedPendingWithdrawal[];
+}
+
+/**
+ * Devuelve todos los ámbitos con registros guardados para una sede.
+ *
+ * La recuperación no depende de que el turno siga apareciendo en el listado
+ * diario o mensual: el ámbito se reconstruye desde el prefijo persistido.
+ * `null` indica que el almacenamiento no está disponible o falló la lectura.
+ */
+export function readPendingScopes(
+  establishmentId: string,
+  storage: Storage | null = defaultStorage(),
+): PendingScope[] | null {
+  if (!storage) return null;
+  try {
+    const prefix = `${PENDING_PREFIX}${encodeURIComponent(establishmentId)}:`;
+    const scopes = new Map<string, PendingScope>();
+    for (let index = 0; index < storage.length; index += 1) {
+      const keyName = storage.key(index);
+      if (!keyName || !keyName.startsWith(prefix)) continue;
+      const remainder = keyName.slice(prefix.length);
+      const separator = remainder.indexOf(':');
+      if (separator <= 0) continue;
+      const encodedShiftId = remainder.slice(0, separator);
+      const encodedKey = remainder.slice(separator + 1);
+      if (!encodedKey) continue;
+      let shiftId: string;
+      let decodedKey: string;
+      try {
+        shiftId = decodeURIComponent(encodedShiftId);
+        decodedKey = decodeURIComponent(encodedKey);
+      } catch {
+        continue;
+      }
+      if (!shiftId) continue;
+      const raw = storage.getItem(keyName);
+      if (!raw) continue;
+      const parsed = parsePending(raw, decodedKey);
+      if (!parsed) continue;
+      let scope = scopes.get(shiftId);
+      if (!scope) {
+        scope = { shiftId, pending: [], cleanups: [] };
+        scopes.set(shiftId, scope);
+      }
+      if (parsed.outcome === null) {
+        scope.pending.push(parsed.item);
+      } else {
+        scope.cleanups.push({ ...parsed.item, outcome: parsed.outcome });
+      }
+    }
+    return Array.from(scopes.values())
+      .map((scope) => ({
+        ...scope,
+        pending: scope.pending.sort((left, right) =>
+          left.key.localeCompare(right.key),
+        ),
+        cleanups: scope.cleanups.sort((left, right) =>
+          left.key.localeCompare(right.key),
+        ),
+      }))
+      .sort((left, right) => left.shiftId.localeCompare(right.shiftId));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Devuelve todos los pendientes del turno ordenados por clave.
  *

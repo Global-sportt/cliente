@@ -56,8 +56,10 @@ import {
   clearPendingWithdrawal,
   markPendingResolved,
   newWithdrawalKey,
+  readPendingScopes,
   readPendingState,
   savePendingWithdrawal,
+  type PendingScope,
   type PendingWithdrawal,
 } from '../../operacion/shiftPending';
 
@@ -170,6 +172,7 @@ export function ShiftsPage() {
     items: [],
   });
   const [pendingCleanups, setPendingCleanups] = useState<PendingCleanupFailure[]>([]);
+  const [storedScopes, setStoredScopes] = useState<PendingScope[]>([]);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawName, setWithdrawName] = useState('');
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
@@ -198,6 +201,9 @@ export function ShiftsPage() {
       status: 'unknown',
       items: [],
     });
+    setStoredScopes(
+      establishmentId ? (readPendingScopes(establishmentId) ?? []) : [],
+    );
     setWithdrawAmount('');
     setWithdrawName('');
     setWithdrawError(null);
@@ -283,6 +289,31 @@ export function ShiftsPage() {
             item.shiftId === selectedShift.id,
         )
       : [];
+  const externalRecoveryScopes = establishmentId
+    ? storedScopes
+        .filter((scope) => scope.shiftId !== selectedShift?.id)
+        .map((scope) => ({
+          shiftId: scope.shiftId,
+          pending: scope.pending,
+          cleanups: scope.cleanups.map(
+            (cleanup): PendingCleanupFailure => ({
+              establishmentId,
+              shiftId: scope.shiftId,
+              key: cleanup.key,
+              item: {
+                key: cleanup.key,
+                openingVersion: cleanup.openingVersion,
+                amountMinor: cleanup.amountMinor,
+                withdrawnByName: cleanup.withdrawnByName,
+              },
+              outcome: cleanup.outcome,
+            }),
+          ),
+        }))
+        .filter(
+          (scope) => scope.pending.length > 0 || scope.cleanups.length > 0,
+        )
+    : [];
 
   const loadPendingWithdrawals = useCallback(
     (establishment: string, shiftId: string) => {
@@ -385,6 +416,10 @@ export function ShiftsPage() {
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: shiftKeys.venue(establishmentId ?? 'none') });
 
+  function refreshStoredScopes(establishment: string) {
+    setStoredScopes(readPendingScopes(establishment) ?? []);
+  }
+
   function removePendingFromMemory(
     establishment: string,
     shiftId: string,
@@ -466,6 +501,7 @@ export function ShiftsPage() {
       );
       registerCleanupFailure(input, outcome);
     }
+    refreshStoredScopes(input.establishmentId);
   }
 
   function retryPendingCleanup(failure: PendingCleanupFailure) {
@@ -488,6 +524,7 @@ export function ShiftsPage() {
           ),
       ),
     );
+    refreshStoredScopes(failure.establishmentId);
   }
 
   function retryPendingRead() {
@@ -1242,6 +1279,7 @@ export function ShiftsPage() {
                         );
                         return;
                       }
+                      refreshStoredScopes(establishmentId!);
                       setPendingState((current) => {
                         if (
                           current.establishmentId !== establishmentId ||
@@ -1309,6 +1347,115 @@ export function ShiftsPage() {
             )}
             {selectedClose && <ShiftCloseSummary close={selectedClose} timeZone={timeZone} />}
           </section>
+
+          {canClose &&
+            canManageCash &&
+            !shiftsQuery.isPending &&
+            externalRecoveryScopes.length > 0 && (
+              <section
+                className="dash-card"
+                aria-labelledby="stored-recovery-title"
+              >
+                <div className="dash-card-head">
+                  <h2 id="stored-recovery-title">
+                    Retiros pendientes de otros turnos
+                  </h2>
+                </div>
+                <p>
+                  Estos registros siguen guardados en este navegador aunque el
+                  turno ya no aparezca en la lista del día. Reintentar usa la
+                  misma clave; no registra un retiro nuevo.
+                </p>
+                {externalRecoveryScopes.map((scope) => (
+                  <div key={scope.shiftId} className="dash-empty">
+                    <p>Turno {scope.shiftId}</p>
+                    {scope.pending.length > 0 && (
+                      <>
+                        <p>
+                          {scope.pending.length === 1
+                            ? 'Retiro pendiente de confirmar:'
+                            : 'Retiros pendientes de confirmar:'}
+                        </p>
+                        <ul>
+                          {scope.pending.map((pending) => (
+                            <li key={pending.key}>
+                              <span>
+                                {formatMinor(String(pending.amountMinor))} ·{' '}
+                                {pending.withdrawnByName}
+                              </span>{' '}
+                              <button
+                                type="button"
+                                className="button button-ghost"
+                                disabled={withdrawMutation.isPending}
+                                onClick={() =>
+                                  withdrawMutation.mutate({
+                                    establishmentId: establishmentId!,
+                                    shiftId: scope.shiftId,
+                                    openingVersion: pending.openingVersion,
+                                    amountMinor: pending.amountMinor,
+                                    withdrawnByName: pending.withdrawnByName,
+                                    key: pending.key,
+                                  })
+                                }
+                              >
+                                {withdrawMutation.isPending
+                                  ? 'Reintentando…'
+                                  : 'Reintentar retiro'}
+                              </button>
+                              {withdrawMutation.isError &&
+                                withdrawMutation.variables?.establishmentId ===
+                                  establishmentId &&
+                                withdrawMutation.variables?.shiftId ===
+                                  scope.shiftId &&
+                                withdrawMutation.variables?.key ===
+                                  pending.key && (
+                                  <p className="dash-form-error" role="alert">
+                                    {apiMessage(withdrawMutation.error)}
+                                  </p>
+                                )}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                    {scope.cleanups.length > 0 && (
+                      <>
+                        <p className="dash-form-error" role="alert">
+                          {scope.cleanups.length === 1
+                            ? 'Un retiro ya resuelto no se pudo quitar del almacenamiento local de este navegador.'
+                            : 'Algunos retiros ya resueltos no se pudieron quitar del almacenamiento local de este navegador.'}
+                        </p>
+                        <ul>
+                          {scope.cleanups.map((cleanup) => (
+                            <li key={`${cleanup.shiftId}:${cleanup.key}`}>
+                              <span>
+                                {cleanup.outcome === 'confirmed'
+                                  ? 'Retiro confirmado'
+                                  : 'Retiro rechazado'}{' '}
+                                ·{' '}
+                                {formatMinor(String(cleanup.item.amountMinor))} ·{' '}
+                                {cleanup.item.withdrawnByName}
+                              </span>
+                              <button
+                                type="button"
+                                className="button button-ghost"
+                                onClick={() => retryPendingCleanup(cleanup)}
+                              >
+                                Reintentar limpieza
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                        <p>
+                          Reintentar la limpieza solo borra la clave local; no
+                          vuelve a registrar el retiro.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </section>
+            )}
 
           <section className="dash-card" aria-labelledby="reservas-title">
             <div className="dash-card-head">
