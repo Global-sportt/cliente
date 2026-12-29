@@ -38,18 +38,28 @@ export function lifecycleToggle(status: string): LifecycleToggle | null {
   return null;
 }
 
-/** Dirección y ciudad sin repetir la ciudad si ya viene dentro de la dirección. */
+/**
+ * Dirección y ciudad sin repetir la ciudad cuando ya es uno de los componentes
+ * de la dirección (separados por comas). Se compara el componente completo para
+ * no confundir «Calle Calixto 10» con la ciudad «Cali».
+ */
 export function venueLocation(
   venue: Pick<EstablishmentDetail, 'address' | 'city'>,
 ): string | null {
   const address = venue.address?.trim() ?? '';
   const city = venue.city?.trim() ?? '';
-  if (address && city) {
-    return address.toLowerCase().includes(city.toLowerCase())
-      ? address
-      : `${address}, ${city}`;
-  }
-  return address || city || null;
+  if (!address) return city || null;
+  if (!city) return address;
+  const parts = address
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return city;
+  const normalizedCity = city.toLocaleLowerCase();
+  const hasCity = parts.some(
+    (part) => part.toLocaleLowerCase() === normalizedCity,
+  );
+  return hasCity ? parts.join(', ') : `${parts.join(', ')}, ${city}`;
 }
 
 export interface VenueOwner {

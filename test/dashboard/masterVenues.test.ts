@@ -58,9 +58,18 @@ describe('venueLocation', () => {
     );
   });
 
-  it('no repite la ciudad si ya viene en la dirección', () => {
+  it('no omite la ciudad cuando solo coincide con parte de la dirección', () => {
+    expect(venueLocation({ address: 'Calle Calixto 10', city: 'Cali' })).toBe(
+      'Calle Calixto 10, Cali',
+    );
+  });
+
+  it('no repite la ciudad si ya viene como componente de la dirección', () => {
     expect(venueLocation({ address: 'Carrera 5, Barranquilla', city: 'barranquilla' })).toBe(
       'Carrera 5, Barranquilla',
+    );
+    expect(venueLocation({ address: 'Calle Calixto 10, Cali', city: 'Cali' })).toBe(
+      'Calle Calixto 10, Cali',
     );
   });
 

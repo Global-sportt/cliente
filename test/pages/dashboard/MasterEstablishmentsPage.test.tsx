@@ -14,6 +14,7 @@ import type {
   EstablishmentDetail,
   EstablishmentLifecycleStatus,
 } from '../../../src/api/establishments';
+import { establishmentKeys } from '../../../src/api/establishments';
 import type { EstablishmentMembership } from '../../../src/api/venue';
 
 const master = vi.hoisted(() => ({
@@ -130,6 +131,7 @@ function renderPage() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 function cardFor(name: string): HTMLElement {
@@ -211,9 +213,11 @@ describe('MasterEstablishmentsPage', () => {
   });
 
   it('desactiva una sede activa tras confirmar en el diálogo', async () => {
-    renderPage();
+    const client = renderPage();
 
     await screen.findByRole('heading', { name: 'Sede Norte' });
+    client.setQueryData(establishmentKeys.detail('e1'), { ...baseVenue });
+    expect(api.fetchAdminEstablishments).toHaveBeenCalledTimes(1);
     fireEvent.click(
       within(cardFor('Sede Norte')).getByRole('button', { name: 'Desactivar' }),
     );
@@ -229,6 +233,12 @@ describe('MasterEstablishmentsPage', () => {
       ),
     );
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() =>
+      expect(api.fetchAdminEstablishments).toHaveBeenCalledTimes(2),
+    );
+    expect(
+      client.getQueryState(establishmentKeys.detail('e1'))?.isInvalidated,
+    ).toBe(true);
 
     const activa = cardFor('Sede Norte');
     expect(await within(activa).findByRole('button', { name: 'Activar' })).toBeTruthy();

@@ -68,6 +68,7 @@ export function MasterEstablishmentsPage() {
       queryKey: venueKeys.memberships(venue.id),
       queryFn: () => fetchMemberships(venue.id),
       retry: shouldRetry,
+      enabled: isMaster,
     })),
   });
 
@@ -77,7 +78,8 @@ export function MasterEstablishmentsPage() {
     onSuccess: async (updated) => {
       setPendingChange(null);
       // El selector de sede del Maestro comparte esta caché: se actualiza la
-      // fila con la respuesta y se revalida el listado completo.
+      // fila con la respuesta y se revalidan el listado y el detalle de la sede
+      // (su estado también alimenta el aviso de sede suspendida de Canchas).
       queryClient.setQueryData<EstablishmentDetail[]>(
         establishmentKeys.adminList,
         (current) =>
@@ -85,7 +87,12 @@ export function MasterEstablishmentsPage() {
             venue.id === updated.id ? { ...venue, ...updated } : venue,
           ),
       );
-      await queryClient.invalidateQueries({ queryKey: establishmentKeys.adminList });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: establishmentKeys.adminList }),
+        queryClient.invalidateQueries({
+          queryKey: establishmentKeys.detail(updated.id),
+        }),
+      ]);
     },
   });
 
