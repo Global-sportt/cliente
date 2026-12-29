@@ -122,67 +122,128 @@ ejecutar en local con `npm run test:shift-contract`.
 ## Reversión manual
 
 La reversión automática cubre fallos dentro de la sesión SSH, incluidas las
-señales `TERM`, `HUP` e `INT`. Si el proceso se interrumpe de forma abrupta o la
-propia reversión falla, puede quedar el marcador
-`.deploy-portal-site-<run-id>-<attempt>` en `$DEPLOY_PATH` con los IDs
-`old_image`, `new_image` y `old_sha`. Para intervenir manualmente, sin tocar el
-manifiesto de la API, toma primero el lock compartido y mantenlo abierto (fd 9)
-durante todo el procedimiento, incluida la comprobación de salud:
+señales `TERM`, `HUP` e `INT`. Si el proceso se interrumpe o la propia reversión
+falla, puede quedar el marcador `.deploy-portal-site-<run-id>-<attempt>` en
+`$DEPLOY_PATH`. No toques el manifiesto de la API, `.shift-recovery-pair`,
+`.deploy-rollback-*` ni otros marcadores ajenos.
+
+**1. Lock con fallo cerrado.** Ejecuta el procedimiento en una misma shell y
+detente si el lock no se obtiene; no ejecutes los pasos siguientes en ese caso.
+Mantén el descriptor `9` abierto hasta terminar la comprobación de salud:
 
 ```bash
+set -euo pipefail
 cd "$DEPLOY_PATH"
 exec 9>>.deploy-dev.lock
-flock -w 900 9
+if ! flock -w 900 9; then
+  echo "No se pudo tomar .deploy-dev.lock; no hacer cambios." >&2
+  exit 1
+fi
 ```
 
-1. Revisa el marcador y, si existe `web.dist.prev/index.html`, restaura el
-   dist anterior con `mv` atómico (`rm -rf web/dist && mv web.dist.prev web/dist`).
-   Carga los IDs del marcador para los pasos siguientes:
+**2. Validar marcador e IDs antes de mutar nada.** El `run_id` debe coincidir
+con el nombre del marcador. Si `status=preparando` y faltan `old_image` u
+`old_sha`, fue una interrupción antes de tener IDs: **no toques `web/dist`,
+etiquetas ni `site`**, solo diagnostica el servicio activo y detente. En
+cualquier caso valida el formato y la identidad real de `OLD_IMAGE`:
 
-   ```bash
-   MARKER=".deploy-portal-site-<run-id>-<attempt>"
-   OLD_IMAGE=$(sed -n 's/^old_image=//p' "$MARKER")
-   OLD_SHA=$(sed -n 's/^old_sha=//p' "$MARKER")
-   ```
+```bash
+MARKER=".deploy-portal-site-<run-id>-<attempt>"
+test -f "$MARKER"
+RUN_ID=$(sed -n 's/^run_id=//p' "$MARKER")
+STATUS=$(sed -n 's/^status=//p' "$MARKER")
+OLD_IMAGE=$(sed -n 's/^old_image=//p' "$MARKER")
+OLD_SHA=$(sed -n 's/^old_sha=//p' "$MARKER")
+test -n "$RUN_ID"
+test "$(basename "$MARKER")" = ".deploy-portal-site-$RUN_ID"
+case "$STATUS" in
+  preparando)
+    if [ -z "$OLD_IMAGE" ] || [ -z "$OLD_SHA" ]; then
+      echo "Interrupción antes de tener IDs: no tocar dist, etiquetas ni site." >&2
+      exit 1
+    fi
+    ;;
+  reemplazando) ;;
+  *)
+    echo "Estado de marcador no válido para reversión manual: $STATUS" >&2
+    exit 1
+    ;;
+esac
+[[ "$OLD_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
+[[ "$OLD_SHA" =~ ^[0-9a-f]{40}$ ]]
+test "$(docker image inspect -f '{{.Id}}' "$OLD_IMAGE")" = "$OLD_IMAGE"
+```
 
-2. Resuelve la etiqueta canónica real de `site` como en
-   `scripts/deploy/deploy-dev-site.sh` (`services.site.image` de
-   `docker compose config --format json` o `{name}-site:latest` si no está
-   definida), etiqueta `OLD_IMAGE` también con ella antes de recrear `site` y
-   conserva la etiqueta de reversión:
+**3. Restaurar `dist` solo con respaldo del despliegue fallido.** No borres el
+activo con eliminación recursiva. Si `web/dist` ya contiene `OLD_SHA`, no lo
+cambies; si hay que cambiarlo, exige que `web.dist.prev/index.html` contenga
+exactamente `OLD_SHA`, aparta el activo sin borrarlo y restáuralo si falla el
+segundo `mv`. Si falta o no coincide el respaldo, no toques `dist` ni las
+etiquetas:
 
-   ```bash
-   SITE_IMAGE=$(docker compose config --format json | python3 -c '
-   import json
-   import sys
+```bash
+if ! grep -Fq "name=\"deploy-sha\" content=\"$OLD_SHA\"" web/dist/index.html 2>/dev/null; then
+  test -f web.dist.prev/index.html
+  grep -Fq "name=\"deploy-sha\" content=\"$OLD_SHA\"" web.dist.prev/index.html
+  ACTIVE_SAVE=""
+  if [ -e web/dist ]; then
+    ACTIVE_SAVE="web.dist.active-manual-$(date -u +%Y%m%dT%H%M%SZ)"
+    test ! -e "$ACTIVE_SAVE"
+    mv web/dist "$ACTIVE_SAVE"
+  fi
+  if ! mv web.dist.prev web/dist; then
+    if [ -n "$ACTIVE_SAVE" ]; then
+      mv "$ACTIVE_SAVE" web/dist
+    fi
+    exit 1
+  fi
+fi
+```
 
-   config = json.load(sys.stdin)
-   image = ((config.get("services") or {}).get("site") or {}).get("image")
-   if not isinstance(image, str) or not image.strip():
-       name = config.get("name") or ""
-       if not name:
-           sys.exit(1)
-       image = f"{name}-site:latest"
-   print(image.strip())
-   ')
-   docker tag "$OLD_IMAGE" "$SITE_IMAGE"
-   docker tag "$OLD_IMAGE" portal-dev-site:rollback-manual
-   cat > .portal-compose-rollback.yml <<'YAML'
-   services:
-     site:
-       image: portal-dev-site:rollback-manual
-   YAML
-   docker compose -f docker-compose.yml -f .portal-compose-rollback.yml up -d \
-     --no-build --no-deps --pull never --force-recreate site
-   rm -f .portal-compose-rollback.yml
-   ```
+**4. Imagen y etiqueta canónica.** Exige un único contenedor `site` y valida su
+imagen actual; resuelve la etiqueta canónica real como en
+`scripts/deploy/deploy-dev-site.sh` (`services.site.image` de
+`docker compose config --format json` o `{name}-site:latest` si no está
+definida), etiqueta `OLD_IMAGE` también con ella y conserva la etiqueta de
+reversión. Solo recrea `site` si el contenedor activo no usa ya `OLD_IMAGE`:
 
-3. Sin cerrar el descriptor del lock (fd 9), comprueba que el contenedor `site`
-   usa `OLD_IMAGE`, que `docker image inspect -f '{{.Id}}' "$SITE_IMAGE"`
-   coincide con `$OLD_IMAGE` y que el HTML público contiene el `deploy-sha`
-   esperado (`$OLD_SHA`). Después se puede cerrar la shell para liberar el lock.
-   No borrar `.shift-recovery-pair`, `.deploy-rollback-*` ni otros marcadores
-   ajenos.
+```bash
+mapfile -t SITE_IDS < <(docker compose ps -q site)
+[ "${#SITE_IDS[@]}" -eq 1 ]
+CURRENT_IMAGE=$(docker inspect -f '{{.Image}}' "${SITE_IDS[0]}")
+SITE_IMAGE=$(docker compose config --format json | python3 -c '
+import json
+import sys
+
+config = json.load(sys.stdin)
+image = ((config.get("services") or {}).get("site") or {}).get("image")
+if not isinstance(image, str) or not image.strip():
+    name = config.get("name") or ""
+    if not name:
+        sys.exit(1)
+    image = f"{name}-site:latest"
+print(image.strip())
+')
+docker tag "$OLD_IMAGE" "$SITE_IMAGE"
+docker tag "$OLD_IMAGE" portal-dev-site:rollback-manual
+if [ "$CURRENT_IMAGE" != "$OLD_IMAGE" ]; then
+  cat > .portal-compose-rollback.yml <<'YAML'
+services:
+  site:
+    image: portal-dev-site:rollback-manual
+YAML
+  docker compose -f docker-compose.yml -f .portal-compose-rollback.yml up -d \
+    --no-build --no-deps --pull never --force-recreate site
+  rm -f .portal-compose-rollback.yml
+fi
+```
+
+**5. Salud con el lock aún abierto.** Sin cerrar el descriptor del lock (fd 9),
+comprueba que el único contenedor `site` usa `OLD_IMAGE`, que
+`docker image inspect -f '{{.Id}}' "$SITE_IMAGE"` coincide con `$OLD_IMAGE` y
+que el HTML público contiene exactamente el `deploy-sha` esperado (`$OLD_SHA`).
+Después se puede cerrar la shell para liberar el lock. No borrar
+`.shift-recovery-pair`, `.deploy-rollback-*` ni otros marcadores ajenos.
 
 ## Pruebas automatizadas
 
