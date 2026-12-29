@@ -28,6 +28,10 @@ export interface PublicVenueSummary {
   primaryColor: string | null;
   secondaryColor: string | null;
   bannerUrl: string | null;
+  /** Promedio de estrellas (1 decimal); `null` si la sede no tiene reseñas. */
+  ratingAverage: number | null;
+  /** Reseñas que forman el promedio. */
+  ratingCount: number;
 }
 
 export interface PublicVenueList {
@@ -77,6 +81,10 @@ export interface PublicVenueDetail {
   primaryColor: string | null;
   secondaryColor: string | null;
   bannerUrl: string | null;
+  /** Promedio de estrellas (1 decimal); `null` si la sede no tiene reseñas. */
+  ratingAverage: number | null;
+  /** Reseñas que forman el promedio. */
+  ratingCount: number;
   spaces: PublicVenueSpace[];
 }
 
@@ -195,6 +203,23 @@ function distanceInKm(value: Record<string, unknown>): number | null {
   return null;
 }
 
+/**
+ * Promedio de estrellas que publica el servicio. Un valor fuera de 1–5 o
+ * ausente se trata como «sin calificación»: el portal no inventa estrellas.
+ */
+function publishedRatingAverage(value: Record<string, unknown>): number | null {
+  const average = value.ratingAverage;
+  if (!isFiniteNumber(average) || average < 1 || average > 5) return null;
+  return Math.round(average * 10) / 10;
+}
+
+/** Reseñas que sostienen el promedio; 0 si el servicio no lo envía. */
+function publishedRatingCount(value: Record<string, unknown>): number {
+  const count = value.ratingCount;
+  if (!isFiniteNumber(count) || count < 1) return 0;
+  return Math.floor(count);
+}
+
 /** id del contrato; si faltara se deja vacío para no consultar reservas. */
 function textId(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -220,6 +245,8 @@ export function normalizeVenueSummary(raw: unknown): PublicVenueSummary | null {
     primaryColor: nullableString(value.primaryColor),
     secondaryColor: nullableString(value.secondaryColor),
     bannerUrl: nullableString(value.bannerUrl),
+    ratingAverage: publishedRatingAverage(value),
+    ratingCount: publishedRatingCount(value),
   };
 }
 
@@ -332,6 +359,8 @@ export function normalizeVenueDetail(payload: unknown): PublicVenueDetail {
     primaryColor: nullableString(value.primaryColor),
     secondaryColor: nullableString(value.secondaryColor),
     bannerUrl: nullableString(value.bannerUrl),
+    ratingAverage: publishedRatingAverage(value),
+    ratingCount: publishedRatingCount(value),
     spaces,
   };
 }

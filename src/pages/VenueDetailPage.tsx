@@ -8,7 +8,9 @@ import { useOptionalAuth } from '../auth/AuthProvider';
 import { Alert } from '../components/Alert';
 import { AppDownload } from '../components/geo/AppDownload';
 import { GeoLayout } from '../components/geo/GeoLayout';
+import { StarRating } from '../components/geo/StarRating';
 import { VenueMap } from '../components/geo/VenueMap';
+import { VenueReviews } from '../components/geo/VenueReviews';
 import logo from '../assets/logo.png';
 import {
   formatOperatingHours,
@@ -115,7 +117,7 @@ export function VenueDetailPage() {
     );
   }
 
-  if (query.isError || !venue) {
+  if (!venue) {
     return (
       <GeoLayout>
         <div className="geo-error">
@@ -156,6 +158,19 @@ export function VenueDetailPage() {
 
   return (
     <GeoLayout>
+      {query.isRefetchError && (
+        <div className="geo-error">
+          <p role="status">No pudimos actualizar la ficha. Mostramos la última versión disponible.</p>
+          <button
+            type="button"
+            className="button button-ghost"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            Reintentar actualización
+          </button>
+        </div>
+      )}
       <article
         className="geo-detail"
         style={
@@ -179,6 +194,14 @@ export function VenueDetailPage() {
               {[city, venue.address].filter(Boolean).join(' · ') ||
                 'Ubicación por confirmar'}
             </p>
+            {(venue.ratingCount ?? 0) > 0 && (
+              <p className="geo-detail-rating">
+                <StarRating
+                  average={venue.ratingAverage ?? null}
+                  count={venue.ratingCount}
+                />
+              </p>
+            )}
             {distance && (
               <p className="geo-detail-distance">A {distance} de ti</p>
             )}
@@ -247,6 +270,14 @@ export function VenueDetailPage() {
                 </ul>
               </section>
             )}
+
+            <VenueReviews
+              key={venue.id}
+              slug={venue.slug}
+              establishmentId={venue.id}
+              ratingAverage={venue.ratingAverage ?? null}
+              ratingCount={venue.ratingCount ?? 0}
+            />
 
             <section aria-labelledby="geo-detail-location">
               <h2 id="geo-detail-location">Ubicación</h2>

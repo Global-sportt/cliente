@@ -38,7 +38,7 @@ npm run smoke:booking-payment
 | `cerrar-pasarela` | Cerrar el checkout de DaviPay no comunica un pago: la página relee la reserva, avisa «Pago en proceso» y el retorno sigue pendiente. |
 | `pago-confirmado` | Solo cuando la API confirma el cobro aparece «Pago exitoso» y el retorno muestra «Pago confirmado». |
 
-La suite `src/pages/paymentJourney.integration.test.tsx` cubre el mismo contrato
+La suite `test/pages/paymentJourney.integration.test.tsx` cubre el mismo contrato
 a nivel de integración (16 tests). El smoke aporta el navegador real, la
 navegación entre rutas, el arranque de la sesión y la carga del checkout; no
 repite sus aserciones.

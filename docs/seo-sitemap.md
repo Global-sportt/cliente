@@ -93,10 +93,10 @@ El portal es una SPA: sin servidor, cualquier ruta devuelve `200` con
 
 ## 6. Pruebas
 
-- `src/api/geo.test.ts`: contrato paginado, normalización, facetas acotadas.
-- `src/api/myPendingBooking.test.ts`: sede, estado, tarjeta, topes y errores.
-- `src/pages/VenueDetailPage.test.tsx`: ficha, descargas y enlace de pago sin
+- `test/api/geo.test.ts`: contrato paginado, normalización, facetas acotadas.
+- `test/api/myPendingBooking.test.ts`: sede, estado, tarjeta, topes y errores.
+- `test/pages/VenueDetailPage.test.tsx`: ficha, descargas y enlace de pago sin
   datos privados.
-- `src/lib/sitemap.test.ts`, `src/lib/seo.test.tsx`,
-  `src/pages/NotFoundPage.test.tsx`: XML del catálogo real, `robots` y
+- `test/lib/sitemap.test.ts`, `test/lib/seo.test.tsx`,
+  `test/pages/NotFoundPage.test.tsx`: XML del catálogo real, `robots` y
   `noindex` del fallback SPA.

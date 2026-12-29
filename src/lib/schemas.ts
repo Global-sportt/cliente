@@ -3,6 +3,20 @@ import { PAYMENT_REMINDER_MESSAGE_MAX_LEN } from './paymentReminderMessage';
 import { ESTABLISHMENT_SPORT_VALUES } from './establishmentSport';
 import { PROFILE_SEX_VALUES } from './profileSex';
 
+export const VENUE_REVIEW_STARS = [1, 2, 3, 4, 5] as const;
+export const VENUE_REVIEW_MAX_COMMENT = 1000;
+export const venueReviewSchema = z.object({
+  rating: z.number().refine(
+    (rating) => VENUE_REVIEW_STARS.some((star) => star === rating),
+    'Selecciona una calificación válida.',
+  ),
+  comment: z.string().max(
+    VENUE_REVIEW_MAX_COMMENT,
+    `El comentario no puede superar los ${VENUE_REVIEW_MAX_COMMENT} caracteres.`,
+  ),
+});
+export type ReviewFields = z.infer<typeof venueReviewSchema>;
+
 export const emailSchema = z
   .string()
   .trim()

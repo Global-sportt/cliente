@@ -19,7 +19,7 @@ export type PaymentFlowMock = typeof PaymentFlowMockModule;
 
 let installed: PaymentFlowMock | null = null;
 
-/** Instala la implementación. Solo `main.tsx` (dev) y `src/test/setup.ts`. */
+/** Instala la implementación. Solo `main.tsx` (dev) y `test/setup.ts`. */
 export function installPaymentFlowMock(module: PaymentFlowMock): void {
   installed = module;
 }

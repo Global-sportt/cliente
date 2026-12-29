@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { billingKeys } from './billingKeys';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, currentSessionVersion, shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import {
@@ -9,13 +10,21 @@ import {
   fetchVenueSubscription,
   quotePlanUpgrade,
   schedulePlanDowngrade,
+  setRenewalConsent,
   startPendingPayment,
+  paymentOpeningChecks,
   subscriptionKeys,
   type PlanOffer,
   type SubscriptionCheckout,
   type UpgradeQuote,
+  type VenueSubscription,
 } from '../../api/subscriptions';
 import { openDavipayCheckout } from '../../lib/davipayCheckout';
+import { CalendarDays, CreditCard, Layers, ReceiptText } from 'lucide-react';
+import './planPayments.css';
+import { RenewalCoupon, RecoveryOffers } from './Campaigns';
+import { ReportTransfer } from './Transfers';
+import { useLocation } from 'react-router-dom';
 import { PlanComparison } from '../../components/plans/PlanComparison';
 import { SubscriptionCheckoutDialog } from '../../components/plans/SubscriptionCheckoutDialog';
 import { usePermissions } from '../../auth/usePermissions';
@@ -68,6 +77,7 @@ export function PlansPage() {
   const canPurchase = permissions.requirePermission('establishment:update', {
     scope: 'tenant',
   });
+  const [transferVenue, setTransferVenue] = useState<string | null>(null);
   const [checkoutPlan, setCheckoutPlan] = useState<PlanOffer | null>(null);
   const [quote, setQuote] = useState<UpgradeQuote | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -100,6 +110,7 @@ export function PlansPage() {
     pendingIdentity.current = null;
     setPendingVenueId(null);
     setPendingSession(null);
+    setTransferVenue(null);
     setCheckoutPlan(null);
     setQuote(null);
   }, [establishmentId]);
@@ -121,6 +132,16 @@ export function PlansPage() {
         ? false
         : shouldRetry(failureCount, error),
   });
+
+  const timeZone = useMemo(() => {
+    const zone = subscription.data?.timezone || 'America/Bogota';
+    try {
+      return new Intl.DateTimeFormat('es-CO', {timeZone: zone}).resolvedOptions().timeZone;
+    } catch {
+      return 'America/Bogota';
+    }
+  }, [subscription.data?.timezone]);
+  const billingDate = (date: string | null) => formatBillingDate(date, timeZone);
 
   const planById = useMemo(() => {
     const byId = new Map((catalog.data?.plans ?? []).map((plan) => [plan.id, plan]));
@@ -156,6 +177,29 @@ export function PlansPage() {
     void ownerPlan.refetch();
   };
 
+  const requestedPeriod = new URLSearchParams(useLocation().search).get('periodId');
+  const payablePeriod = subscription.data?.periods.find(period =>
+    (period.status === 'pending' || period.status === 'failed') && !period.paidAt &&
+    (subscription.data?.status !== 'active' || Date.parse(period.startsAt) === Date.parse(subscription.data.currentPeriod?.endsAt ?? '')));
+  const staleLink = requestedPeriod !== null && requestedPeriod !== payablePeriod?.id;
+  const reporting = useIsMutating({mutationKey:billingKeys.transferReport(payablePeriod?.id)}) > 0;
+  /**
+   * Hay un pago en curso cuya respuesta aún no confirma la API. Mientras tanto
+   * no se ofrece ningún cobro nuevo —ni contratación, ni ascenso, ni descenso—
+   * porque la API ya puede estar aplicándolo.
+   */
+  const verifying = Boolean(
+    reporting || staleLink || payablePeriod?.transferStatus === 'pending' ||
+    subscription.data?.latestCharge?.awaitingVerification,
+  );
+
+  const consent = useMutation({
+    mutationFn: ({ venue, grant }: { venue: string; grant: boolean }) =>
+      setRenewalConsent(venue, grant),
+    onSettled: (_data, _error, { venue }) =>
+      queryClient.invalidateQueries({ queryKey: subscriptionKeys.subscription(venue) }),
+  });
+
   const quoteUpgrade = useMutation({
     mutationFn: (plan: PlanOffer) => quotePlanUpgrade(establishmentId!, plan.id),
     onSuccess: (created, plan) => {
@@ -169,6 +213,9 @@ export function PlansPage() {
 
   const confirmUpgrade = useMutation({
     mutationFn: async (created: UpgradeQuote) => {
+      // Con otro pago en verificación no se confirma nada: la API ya puede estar
+      // aplicando un cobro y confirmar este ascenso duplicaría el cargo.
+      if (verifying) return false;
       // La identidad se captura al empezar: si la sesión cambia mientras la API
       // confirma la cotización o el SDK carga, no se abre un checkout a nombre
       // de nadie y no se anuncia un cierre que no ocurrió.
@@ -179,6 +226,7 @@ export function PlansPage() {
         return false;
       }
       const opened = await openDavipayCheckout(session, 'onpage', {
+        ...paymentOpeningChecks(venue,session),
         identity: () =>
           currentSessionVersion() === identity && currentVenue.current === venue,
       });
@@ -198,15 +246,22 @@ export function PlansPage() {
   });
 
   const downgrade = useMutation({
-    mutationFn: (plan: PlanOffer) => schedulePlanDowngrade(establishmentId!, plan.id),
+    mutationFn: (planId: string) => schedulePlanDowngrade(establishmentId!, planId),
     onSuccess: (updated) => {
-      queryClient.setQueryData(
-        subscriptionKeys.subscription(establishmentId ?? undefined),
-        updated,
-      );
+      const key = subscriptionKeys.subscription(establishmentId ?? undefined);
+      const previousEffectivePlan = queryClient.getQueryData<VenueSubscription>(key)
+        ?.effectivePlanId;
+      queryClient.setQueryData(key, updated);
+      // El descenso inmediato a Free cambia el plan efectivo: el menú se dibuja
+      // con esas capacidades y no debe conservar las del plan anterior.
+      if (updated.effectivePlanId !== previousEffectivePlan) {
+        void queryClient.invalidateQueries({
+          queryKey: subscriptionKeys.capabilities(updated.establishmentId),
+        });
+      }
       setActionMessage(
-        updated.pendingChange
-          ? `Descenso programado para el ${formatBillingDate(updated.pendingChange.effectiveAt)}.`
+        updated.status==='expired'?'Renovación cancelada. La sede ya está en Free.':updated.pendingChange
+          ? `Descenso programado para el ${billingDate(updated.pendingChange.effectiveAt)}.`
           : 'Descenso programado para el final del ciclo pagado.',
       );
     },
@@ -219,7 +274,7 @@ export function PlansPage() {
       // para la que el dueño esté viendo cuando llegue.
       const venue = establishmentId!;
       const version = venueVersion.current;
-      const session = await startPendingPayment(venue);
+      const session = requestedPeriod ? await startPendingPayment(venue,requestedPeriod) : await startPendingPayment(venue);
       // Otra cuenta u otra sede: la sesión no se muestra ni se cobra.
       if (
         currentSessionVersion() !== identity ||
@@ -258,13 +313,23 @@ export function PlansPage() {
    * un instante la referencia de otro establecimiento.
    */
   const visiblePendingSession =
-    pendingSession && pendingVenueId === establishmentId ? pendingSession : null;
+    pendingSession && pendingVenueId === establishmentId && !verifying ? pendingSession : null;
 
   /**
    * Abrir el pago pendiente exige el estado verificado **ahora**: una caché que
    * todavía dice «pago pendiente» no basta si la última lectura falló o sigue en
    * curso, porque no sabemos si el cobro ya se aplicó.
    */
+  const showDue = subscriptionKnown && !staleLink && subscriptionCanPayPending(subscription.data);
+  useEffect(() => {
+    if (requestedPeriod && subscriptionKnown) {
+      document.getElementById('pago-plan')?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [requestedPeriod, subscriptionKnown, establishmentId]);
+  useEffect(() => {
+    if (visiblePendingSession) document.getElementById('plan-pending-title')?.focus();
+  }, [visiblePendingSession]);
+
   const canOpenPending =
     Boolean(visiblePendingSession) &&
     subscriptionCanPayPending(subscription.data) &&
@@ -285,6 +350,7 @@ export function PlansPage() {
         return false;
       }
       const opened = await openDavipayCheckout(session, 'onpage', {
+        ...paymentOpeningChecks(venue,session),
         identity: () =>
           venueVersion.current === version &&
           currentSessionVersion() === identity &&
@@ -379,6 +445,7 @@ export function PlansPage() {
       ? null
       : pendingPayment.error;
   const actionError =
+    (consent.variables?.venue === establishmentId ? consent.error : null) ??
     quoteUpgrade.error ??
     confirmUpgrade.error ??
     downgrade.error ??
@@ -396,6 +463,15 @@ export function PlansPage() {
           </p>
         </div>
       </header>
+
+      {establishmentId && subscription.data && (
+        <nav className="plan-links" aria-label="Secciones de mi plan">
+          <a href="#plan-summary-title"><Layers/>Mi plan</a>
+          <a href="#pago-plan"><CreditCard/>Pago de planes</a>
+          <a href="#historial-plan"><ReceiptText/>Historial</a>
+          <a href="#plan-compare-title"><CalendarDays/>Comparar planes</a>
+        </nav>
+      )}
 
       {!establishmentId && (
         <p className="dash-empty">
@@ -534,13 +610,13 @@ export function PlansPage() {
                 <div>
                   <dt>Período actual</dt>
                   <dd>
-                    {formatBillingDate(subscription.data.currentPeriod?.startsAt ?? null)} –{' '}
-                    {formatBillingDate(subscription.data.currentPeriod?.endsAt ?? null)}
+                    {billingDate(subscription.data.currentPeriod?.startsAt ?? null)} –{' '}
+                    {billingDate(subscription.data.currentPeriod?.endsAt ?? null)}
                   </dd>
                 </div>
                 <div>
-                  <dt>Próximo cobro</dt>
-                  <dd>{formatBillingDate(subscription.data.nextChargeAt)}</dd>
+                  <dt>Próximo vencimiento</dt>
+                  <dd>{billingDate(subscription.data.nextChargeAt)}</dd>
                 </div>
                 <div>
                   <dt>Último cargo</dt>
@@ -554,7 +630,26 @@ export function PlansPage() {
                 </div>
               </dl>
 
-              {awaitingProviderConfirmation(subscription.data) && (
+              <section className="plan-payments billing-tools" id="pago-plan" aria-labelledby="pago-title">
+                <div className="plan-payment-head">
+                  <div>
+                    <h3 id="pago-title">Pago de planes</h3>
+                    <p>{!subscriptionKnown ? 'Estado sin verificar' : staleLink ? 'Revisa el enlace de pago' :
+                      verifying ? 'Pago en verificación' : showDue ? 'Pago pendiente' :
+                      subscription.data.cancelAtPeriodEnd ? 'Renovación cancelada' :
+                      subscription.data.status === 'expired' ? 'Suscripción finalizada' : 'Sin pagos pendientes'}</p>
+                    {showDue && payablePeriod && (
+                      <span>{billingDate(payablePeriod.startsAt)} – {billingDate(payablePeriod.endsAt)}</span>
+                    )}
+                  </div>
+                  {showDue && payablePeriod && <div>
+                    <span>{verifying ? 'Importe en revisión' : 'Total del período'}</span>
+                    <strong>{formatPlanAmount(payablePeriod.amountMinor)} COP</strong>
+                  </div>}
+                </div>
+                {canPurchase && showDue && !verifying && !paymentUncertain && !visiblePendingSession &&
+                  <p>Elige tarjeta o PSE en DaviPay según disponibilidad. Si ya transferiste el dinero, reporta el pago por llave o transferencia para su verificación.</p>}
+              {awaitingProviderConfirmation(subscription.data) && !verifying && (
                 <p className="plan-checkout-note" role="status">
                   El pago está pendiente de confirmación del proveedor. Mientras
                   tanto la sede mantiene los límites de{' '}
@@ -562,6 +657,22 @@ export function PlansPage() {
                 </p>
               )}
 
+              {subscriptionKnown && subscription.data.status === 'active' &&
+                subscriptionCanPayPending(subscription.data) && (
+                  <p className="plan-consents-state" role="status">
+                    La renovación está pendiente. El plan se renovará cuando se confirme el pago.
+                    {subscription.data.graceEndsAt && Number.isFinite(Date.parse(subscription.data.graceEndsAt)) && (
+                      <> Si el pago sigue pendiente, la sede pasará al plan gratuito al terminar el período de gracia
+                        el{' '}
+                        <time dateTime={subscription.data.graceEndsAt}>
+                          {new Date(subscription.data.graceEndsAt).toLocaleString('es-CO', {
+                            timeZone, dateStyle: 'long', timeStyle: 'short',
+                          })}
+                        </time> ({timeZone === 'America/Bogota' ? 'hora de Colombia' : timeZone}).
+                      </>
+                    )}
+                  </p>
+                )}
               {subscription.data.pendingChange && (
                 <p className="plan-consents-state">
                   Cambio programado a{' '}
@@ -569,12 +680,16 @@ export function PlansPage() {
                     {planById(subscription.data.pendingChange.planId)?.name ??
                       subscription.data.pendingChange.planId}
                   </strong>{' '}
-                  desde {formatBillingDate(subscription.data.pendingChange.effectiveAt)}.
+                  desde {billingDate(subscription.data.pendingChange.effectiveAt)}.
                 </p>
               )}
 
+              {staleLink && subscriptionKnown && <p role="alert">Este enlace no corresponde a la deuda actual. Comprueba la sede seleccionada o <a href="/panel/planes">consulta tus planes</a>.</p>}
+              {subscription.data?.latestCharge?.awaitingVerification && (
+                <p role="status">Estamos verificando tu pago. Evita pagar de nuevo hasta confirmar el resultado.</p>
+              )}
               <div className="plan-summary-actions">
-                {canPurchase &&
+                {canPurchase && !verifying &&
                   subscriptionCanPayPending(subscription.data) &&
                   subscriptionKnown &&
                   !visiblePendingSession && (
@@ -623,26 +738,77 @@ export function PlansPage() {
                 </p>
               )}
 
+
+              {canPurchase && !staleLink && subscriptionKnown && establishmentId && payablePeriod &&
+                !visiblePendingSession && !paymentUncertain && !pendingPayment.isPending && !openPendingPayment.isPending &&
+                subscriptionCanPayPending(subscription.data) && !subscription.data.latestCharge?.awaitingVerification && (
+                  <ReportTransfer expanded={transferVenue===establishmentId} destination={subscription.data.transferDestination} key={payablePeriod.id+'-'+payablePeriod.transferStatus} venue={establishmentId} period={payablePeriod}
+                    refresh={()=>subscription.refetch()}/>
+                )}
+              {canPurchase && subscriptionKnown && establishmentId && subscription.data.status==='active' &&
+                !subscription.data.cancelAtPeriodEnd && !payablePeriod && (
+                  <RenewalCoupon key={establishmentId} venue={establishmentId} amount={subscription.data.couponAmountMinor}
+                    refresh={()=>subscription.refetch()}/>
+                )}
+              {canPurchase && subscriptionKnown && establishmentId && !subscription.data.couponAmountMinor &&
+                subscription.data.hasSuspensionHistory && (subscription.data.status==='paused'||subscription.data.status==='active') &&
+                <RecoveryOffers venue={establishmentId} paused={subscription.data.status==='paused'}/>}
+              <details className="renewal-settings">
+                <summary>Renovación y permisos</summary>
+                <p>Débito automático desactivado. Cada pago requiere tu confirmación.</p>
               {subscription.data.consents && (
                 <p className="plan-consents-state">
                   Datos de tarjeta:{' '}
                   <strong>{consentLabel(subscription.data.consents.maskedCardData)}</strong>
                   {' · '}Referencia del proveedor:{' '}
                   <strong>{consentLabel(subscription.data.consents.storedReference)}</strong>
-                  {' · '}Cobro automático:{' '}
+                  {' · '}Preparación de la renovación:{' '}
                   <strong>{consentLabel(subscription.data.autoChargeConsent)}</strong>
                 </p>
               )}
 
-              <h4>Períodos</h4>
+              {canPurchase && subscriptionKnown && subscription.data.status === 'active' && (
+                <div className="plan-checkout-note">
+                  <p>
+                    Si autorizas la renovación, se prepara
+                    una sesión al vencer el plan y se puede reintentar tras un rechazo, como
+                    máximo seis veces con al menos 24 horas entre intentos durante los siete días de gracia. Debes confirmar
+                    el pago en DaviPay. Esta autorización no guarda tu tarjeta.
+                  </p>
+                  <button type="button" className="dash-payment-secondary"
+                    disabled={consent.isPending || subscription.isFetching}
+                    onClick={() => consent.mutate({
+                      venue: establishmentId!,
+                      grant: !subscription.data!.autoChargeConsent.granted,
+                    })}>
+                    {subscription.data.autoChargeConsent.granted
+                      ? 'Dejar de preparar pagos de renovación'
+                      : 'Preparar pagos de renovación'}
+                  </button>
+                </div>
+              )}
+              {canPurchase && subscriptionKnown && subscription.data.status==='active' && payablePeriod && (
+                <button type="button" className="dash-payment-secondary" disabled={downgrade.isPending || verifying}
+                  onClick={()=>{
+                    // Con un pago en verificación no se programa nada: el cobro
+                    // en curso puede estar aplicándose.
+                    if (verifying) return;
+                    if(window.confirm('¿Cancelar la renovación pendiente y pasar a Free ahora? Si ya enviaste un pago, deberá revisarse.'))
+                      downgrade.mutate('free');
+                  }}>Cancelar renovación y pasar a Free</button>
+              )}
+              </details>
+              </section>
+              <h4 id="historial-plan">Historial de pagos y períodos</h4>
               {subscription.data.periods.length === 0 ? (
                 <p className="dash-empty">Todavía no hay períodos facturados.</p>
               ) : (
                 <ol className="plan-history">
-                  {periodLines(subscription.data.periods).map((line) => (
-                    <li key={line.id}>
+                  {periodLines(subscription.data.periods, timeZone).map((line) => (
+                    <li key={line.id} className="period-entry">
                       <p className="plan-history-title">{line.title}</p>
                       <p>{line.detail}</p>
+                      {line.paymentDate && <small>Fecha del pago · {billingDate(line.paymentDate)}</small>}
                     </li>
                   ))}
                 </ol>
@@ -658,15 +824,23 @@ export function PlansPage() {
           <p>
             Importe prorrateado por el resto del ciclo:{' '}
             <strong>{formatPlanAmount(quote.amountMinor)}</strong> (vence{' '}
-            {formatBillingDate(quote.expiresAt)}).
+            {billingDate(quote.expiresAt)}).
           </p>
-          {canPurchase && subscriptionKnown && !subscriptionCanPayPending(subscription.data) ? (
+          {canPurchase && verifying ? (
+            <p className="plan-checkout-note" role="status">
+              Hay un pago en verificación: no enviamos el cobro de esta cotización
+              hasta confirmar su resultado.
+            </p>
+          ) : canPurchase && subscriptionKnown && !subscriptionCanPayPending(subscription.data) ? (
             <div className="plan-summary-actions">
               <button
                 type="button"
                 className="dash-lime"
-                disabled={confirmUpgrade.isPending}
-                onClick={() => confirmUpgrade.mutate(quote)}
+                disabled={confirmUpgrade.isPending || verifying}
+                onClick={() => {
+                  if (verifying) return;
+                  confirmUpgrade.mutate(quote);
+                }}
               >
                 {confirmUpgrade.isPending ? 'Abriendo checkout…' : 'Confirmar y pagar'}
               </button>
@@ -709,13 +883,17 @@ export function PlansPage() {
 
       {canPurchase && visiblePendingSession && (
         <section className="dash-card plan-quote" aria-labelledby="plan-pending-title">
-          <h3 id="plan-pending-title">Pagar período pendiente</h3>
+          <h3 id="plan-pending-title" tabIndex={-1}>Pagar período pendiente</h3>
           <p>
-            La API devolvió este pago pendiente: referencia{' '}
+            Referencia de pago{' '}
             <strong>{visiblePendingSession.reference}</strong> por{' '}
             <strong>{formatPlanAmount(visiblePendingSession.amountMinor)}</strong> (
-            {periodKeyLabel(sessionPeriodKey(visiblePendingSession))}). Abrimos el
-            checkout de DaviPay al confirmar; el portal no declara el cobro.
+            {periodKeyLabel(sessionPeriodKey(visiblePendingSession))}).
+          </p>
+          <p>
+            En DaviPay elige tarjeta o transferencia bancaria por PSE si está habilitada.
+            Si ya pagaste, verifica el estado antes de intentar de nuevo. Al confirmarse
+            el pago se detienen los reintentos de este período.
           </p>
           <div className="plan-summary-actions">
             <button
@@ -760,7 +938,7 @@ export function PlansPage() {
 
       <section className="dash-card plan-compare" aria-labelledby="plan-compare-title">
         <h3 id="plan-compare-title">Comparador de planes</h3>
-        <p>Precio por periodicidad, límites y prestaciones tal como los publica la API.</p>
+        <p>Compara los precios, los límites y las prestaciones de cada plan.</p>
 
         {catalog.isPending && <p className="dash-empty">Cargando planes…</p>}
 
@@ -783,6 +961,13 @@ export function PlansPage() {
 
         {catalog.error && !planEndpointFailure(catalog.error) && (
           <p className="dash-form-error">{apiMessage(catalog.error)}</p>
+        )}
+
+        {catalog.data && verifying && canPurchase && (
+          <p className="plan-action-note" role="status">
+            Hay un pago en verificación: no contratamos ni cambiamos tu plan hasta
+            confirmar su resultado.
+          </p>
         )}
 
         {catalog.data && (
@@ -826,23 +1011,36 @@ export function PlansPage() {
                   <button
                     type="button"
                     className="dash-lime"
-                    disabled={quoteUpgrade.isPending}
-                    onClick={() => quoteUpgrade.mutate(plan)}
+                    disabled={quoteUpgrade.isPending || verifying}
+                    onClick={() => {
+                      // Con otro pago en verificación no se cotiza ni se cobra.
+                      if (verifying) return;
+                      quoteUpgrade.mutate(plan);
+                    }}
                   >
                     {quoteUpgrade.isPending ? 'Cotizando…' : 'Ascender de plan'}
                   </button>
                 );
               }
               if (transition === 'downgrade') {
-                return (
+                const usage=subscription.data?.usage;
+                const excess=usage && (usage.spaces>plan.limits.spaces || usage.monthlyBookings>plan.limits.monthlyBookings);
+                return (<>
+                  {excess && <p role="status">El uso actual de la sede supera los límites de este plan.
+                    Tienes {usage.spaces} espacios activos y {usage.monthlyBookings} reservas este mes.
+                    El nuevo plan incluye {plan.limits.spaces} espacios y {plan.limits.monthlyBookings} reservas al mes.
+                    Los datos existentes se conservan.</p>}
                   <button
                     type="button"
                     className="dash-payment-secondary"
-                    disabled={downgrade.isPending}
-                    onClick={() => downgrade.mutate(plan)}
+                    disabled={downgrade.isPending || verifying || (plan.id!=='free' && excess)}
+                    onClick={() => {
+                      if (verifying) return;
+                      downgrade.mutate(plan.id);
+                    }}
                   >
                     {downgrade.isPending ? 'Programando…' : 'Programar descenso'}
-                  </button>
+                  </button></>
                 );
               }
               if (availability.reason === 'free') {
@@ -852,8 +1050,11 @@ export function PlansPage() {
                 <button
                   type="button"
                   className="dash-lime"
-                  disabled={!availability.available}
-                  onClick={() => setCheckoutPlan(plan)}
+                  disabled={!availability.available || verifying}
+                  onClick={() => {
+                    if (verifying) return;
+                    setCheckoutPlan(plan);
+                  }}
                 >
                   {availability.available ? 'Contratar este plan' : 'Checkout no disponible'}
                 </button>
@@ -883,7 +1084,12 @@ export function PlansPage() {
         <SubscriptionCheckoutDialog
           establishmentId={establishmentId}
           plan={checkoutPlan}
-          paymentBlocked={!subscriptionKnown}
+          onTransfer={subscription.data?.transferDestination ? () => {
+            setCheckoutPlan(null);
+            setTransferVenue(establishmentId);
+            document.getElementById('pago-plan')?.scrollIntoView?.({block:'start'});
+          } : undefined}
+          paymentBlocked={!subscriptionKnown || verifying}
           lastReadCount={subscriptionReads}
           onClose={() => setCheckoutPlan(null)}
           onVerify={refreshSubscription}
@@ -894,7 +1100,7 @@ export function PlansPage() {
             refreshSubscription();
           }}
           openCheckout={(session, options) =>
-            openDavipayCheckout(session, 'onpage', options)
+            openDavipayCheckout(session, 'onpage', {...options,...paymentOpeningChecks(establishmentId!,session)})
           }
         />
       )}
