@@ -102,8 +102,8 @@ function sameCleanupFailures(
   right: readonly PendingCleanupFailure[],
 ): boolean {
   if (left.length !== right.length) return false;
-  const leftIds = left.map(cleanupIdentity).sort();
-  const rightIds = right.map(cleanupIdentity).sort();
+  const leftIds = left.map(cleanupIdentity).sort((a, b) => a.localeCompare(b));
+  const rightIds = right.map(cleanupIdentity).sort((a, b) => a.localeCompare(b));
   return leftIds.every((id, index) => id === rightIds[index]);
 }
 
