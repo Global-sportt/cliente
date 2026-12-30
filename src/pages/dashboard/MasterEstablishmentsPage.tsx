@@ -205,7 +205,7 @@ function confirmCopy(change: PendingChange) {
 
 function ownerLabel(memberships: UseQueryResult<EstablishmentMembership[]>): string {
   if (memberships.isPending) return 'Cargando propietario…';
-  if (memberships.isError) return 'No se pudo cargar el propietario';
+  if (memberships.isError && !memberships.data) return 'No se pudo cargar el propietario';
   return ownerNames(activeVenueOwners(memberships.data ?? [])) ?? 'Sin propietario activo';
 }
 

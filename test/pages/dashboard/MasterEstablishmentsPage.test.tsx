@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,7 +16,8 @@ import type {
   EstablishmentLifecycleStatus,
 } from '../../../src/api/establishments';
 import { establishmentKeys } from '../../../src/api/establishments';
-import type { EstablishmentMembership } from '../../../src/api/venue';
+import { venueKeys } from '../../../src/api/venue';
+import { baseVenue, suspendedVenue, pendingVenue, memberships, reloadError, reloadCases } from './mocks/MasterEstablishmentsPage.mock';
 
 const master = vi.hoisted(() => ({
   isMaster: true,
@@ -57,66 +59,6 @@ vi.mock('../../../src/api/venue', async (importOriginal) => {
 });
 
 import { MasterEstablishmentsPage } from '../../../src/pages/dashboard/MasterEstablishmentsPage';
-
-const baseVenue: EstablishmentDetail = {
-  id: 'e1',
-  name: 'Sede Norte',
-  slug: 'sede-norte',
-  timezone: 'America/Bogota',
-  currency: 'COP',
-  status: 'active',
-  address: 'Calle 10 # 20-30',
-  city: 'Barranquilla',
-  description: 'Canchas sintéticas con cubierta.',
-  createdAt: '2026-01-01T00:00:00Z',
-};
-
-const suspendedVenue: EstablishmentDetail = {
-  ...baseVenue,
-  id: 'e2',
-  name: 'Sede Sur',
-  slug: 'sede-sur',
-  status: 'suspended',
-  address: null,
-  city: 'Cali',
-  description: null,
-};
-
-const pendingVenue: EstablishmentDetail = {
-  ...baseVenue,
-  id: 'e3',
-  name: 'Sede Paz',
-  slug: 'sede-paz',
-  status: 'pending',
-  address: 'Avenida 3 # 4-5',
-  city: 'Medellín',
-  description: 'Sede en aprovisionamiento.',
-};
-
-function membership(
-  id: string,
-  groups: string[],
-  displayName: string,
-  status = 'active',
-): EstablishmentMembership {
-  return {
-    id,
-    userId: `user-${id}`,
-    establishmentId: 'e1',
-    status,
-    user: { email: `${id}@sede.test`, displayName },
-    groups: groups.map((slug) => ({ slug, name: slug })),
-  };
-}
-
-const memberships: Record<string, EstablishmentMembership[]> = {
-  e1: [
-    membership('ana', ['owner'], 'Ana Dueña'),
-    membership('luis', ['staff'], 'Luis Staff'),
-  ],
-  e2: [],
-  e3: [],
-};
 
 let venues: EstablishmentDetail[];
 
@@ -210,6 +152,23 @@ describe('MasterEstablishmentsPage', () => {
     expect(
       await screen.findByText('No se pudo cargar el propietario'),
     ).toBeTruthy();
+  });
+
+  it.each(reloadCases)('conserva $label si falla la recarga de $venue.name', async ({ venue, label }) => {
+    const client = renderPage();
+    await screen.findByRole('heading', { name: venue.name });
+    const card = cardFor(venue.name);
+    expect(await within(card).findByText(label)).toBeTruthy();
+    api.fetchMemberships.mockImplementation((id: string) => id === venue.id
+      ? Promise.reject(reloadError())
+      : Promise.resolve(memberships[id] ?? []));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: venueKeys.memberships(venue.id), exact: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(client.getQueryState(venueKeys.memberships(venue.id))?.status).toBe('error');
+    expect(within(card).getByText(label)).toBeTruthy();
+    expect(within(card).queryByText('No se pudo cargar el propietario')).toBeNull();
   });
 
   it('desactiva una sede activa tras confirmar en el diálogo', async () => {
