@@ -8,12 +8,15 @@ import {
 } from '../../operacion/shifts';
 
 export function ShiftCloseSummary({
-  close, timeZone, currency = 'COP',
+  close,
+  timeZone,
 }: {
   close: ShiftClose;
   timeZone: string | null;
-  currency?: string;
 }) {
+  // La foto de cierre congela su propia moneda; no se interpreta con la
+  // moneda actual de la sede, que pudo cambiar después del cierre.
+  const currency = close.currency || 'COP';
   const paymentRows = shiftPaymentRows(close);
   const totals = closeTotals(close);
   const cash = closeCashDisplay(close);

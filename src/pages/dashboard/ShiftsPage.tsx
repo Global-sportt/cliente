@@ -1205,7 +1205,11 @@ export function ShiftsPage() {
 
             {selectedShift && (
               <p className="dash-empty">
-                Caja inicial: {formatCashMinor(selectedShift.openingCashMinor, currency)}
+                Caja inicial:{' '}
+                {formatCashMinor(
+                  selectedShift.openingCashMinor,
+                  selectedClose?.currency ?? currency,
+                )}
               </p>
             )}
             {selectedShift?.pendingCashCountId && (
@@ -1481,11 +1485,7 @@ export function ShiftsPage() {
               </>
             )}
             {selectedClose && (
-              <ShiftCloseSummary
-                close={selectedClose}
-                timeZone={timeZone}
-                currency={currency}
-              />
+              <ShiftCloseSummary close={selectedClose} timeZone={timeZone} />
             )}
           </section>
 
@@ -1815,7 +1815,7 @@ export function ShiftsPage() {
                         </td>
                         <td>{close.bookingsCount}</td>
                         <td className="report-money">
-                          {formatMinor(closeTotals(close).totalMinor.toString(), currency)}
+                          {formatMinor(closeTotals(close).totalMinor.toString(), close.currency)}
                         </td>
                         <td>{close.reopenedAt ? 'Reabierto' : 'Cerrado'}</td>
                       </tr>

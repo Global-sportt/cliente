@@ -497,7 +497,7 @@ function incomeValue(totals: DashboardTotals): string {
     return figure(totals.state, '—');
   }
   const entries = Object.entries(totals.income);
-  if (entries.length === 0) return formatMinor(0);
+  if (entries.length === 0) return formatMinor(0, 'COP');
   if (entries.length === 1) return formatMinor(entries[0][1], entries[0][0]);
   return entries
     .map(([currency, amount]) => `${currency} ${formatMinor(amount, currency)}`)

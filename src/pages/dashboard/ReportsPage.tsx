@@ -506,6 +506,7 @@ export function ReportsPage() {
         open={movementsView !== null}
         rows={movements}
         currency={data.currency ?? 'COP'}
+        closeCurrency={drillClose?.currency}
         initialDate={movementsView && movementsView !== 'all' ? movementsView : ''}
         closeTotalMinor={drillClose?.totalMinor ?? null}
         referencesReady={
@@ -527,6 +528,7 @@ function MovementsDialog({
   initialDate,
   closeTotalMinor,
   currency,
+  closeCurrency,
   referencesReady,
   error,
   onRetry,
@@ -539,6 +541,7 @@ function MovementsDialog({
   initialDate: string;
   closeTotalMinor: string | null;
   currency: string;
+  closeCurrency?: string;
   referencesReady: boolean;
   error: string | null;
   onRetry: () => void;
@@ -569,13 +572,37 @@ function MovementsDialog({
     setPage(1);
   }, [date, payment, status]);
 
-  const totalMinor = filtered.reduce((sum, row) => sum + majorToMinor(row.amount, row.currency), 0);
-  const totalLabel = formatMinor(totalMinor, currency);
+  const totalsByCurrency = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const row of filtered) {
+      const amount = majorToMinor(row.amount, row.currency);
+      totals.set(row.currency, (totals.get(row.currency) ?? 0) + amount);
+    }
+    return totals;
+  }, [filtered]);
+  const totalEntries = [...totalsByCurrency.entries()];
+  const totalLabel =
+    totalEntries.length === 0
+      ? formatMinor(0, currency)
+      : totalEntries.length === 1
+        ? formatMinor(totalEntries[0]![1], totalEntries[0]![0])
+        : totalEntries
+            .map(
+              ([rowCurrency, amount]) =>
+                `${rowCurrency} ${formatMinor(amount, rowCurrency)}`,
+            )
+            .join(' · ');
+  const frozenCurrency = closeCurrency ?? currency;
+  const totalMinor = totalEntries.length === 1 ? totalEntries[0]![1] : null;
+  const rowsUseCloseCurrency =
+    totalEntries.length === 0 ||
+    (totalEntries.length === 1 && totalEntries[0]![0] === frozenCurrency);
   const dialogTitle = date ? `Movimientos del ${date}` : 'Movimientos de la sede';
   const closeMismatch =
     closeTotalMinor !== null &&
     date === initialDate &&
-    Number(closeTotalMinor) !== totalMinor;
+    rowsUseCloseCurrency &&
+    Number(closeTotalMinor) !== (totalMinor ?? 0);
 
   return (
     <ContentDialog open={open} labelledBy="movements-title" onClose={onClose}>
@@ -629,7 +656,7 @@ function MovementsDialog({
           </div>
           {closeMismatch && (
             <p className="movements-warning" role="status">
-              El cierre de ese día registró {formatMinor(closeTotalMinor, currency)}; los movimientos
+              El cierre de ese día registró {formatMinor(closeTotalMinor, frozenCurrency)}; los movimientos
               con los filtros actuales suman {totalLabel}. La diferencia puede deberse a los filtros
               aplicados o a cambios posteriores al cierre, así que el archivo no es la foto del
               cierre.

@@ -65,9 +65,12 @@ describe('estado de un código', () => {
 });
 
 describe('descuento', () => {
-  it('muestra porcentaje o valor en moneda', () => {
+  it('muestra porcentaje o valor en la moneda indicada', () => {
     expect(discountLabel(makeDiscountLabel())).toBe('20%');
     expect(discountLabel(makeDiscountLabel2())).toBe('$ 20.000');
+    expect(
+      discountLabel({ discountType: 'fixed', discountValue: 10000 }, 'USD'),
+    ).toBe('$ 100,00');
   });
 });
 

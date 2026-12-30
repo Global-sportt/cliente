@@ -23,7 +23,7 @@ import {
 
 describe('recaudoReport', () => {
   it('convierte el resumen del servidor sin volver a sumar la lista', () => {
-    const result = recaudoSummaryFromReport(summary);
+    const result = recaudoSummaryFromReport(summary, 'COP');
 
     expect(result).toEqual({
       total: 1200,
@@ -37,6 +37,16 @@ describe('recaudoReport', () => {
       cancelled: 350,
       cancelledCount: 2,
     });
+  });
+
+  it('escala el resumen con la moneda del reporte', () => {
+    const result = recaudoSummaryFromReport(summary, 'USD');
+
+    expect(result.total).toBe(12);
+    expect(result.cash).toBe(3);
+    expect(result.transfer).toBe(4);
+    expect(result.card).toBe(5);
+    expect(result.cancelled).toBe(3.5);
   });
 
   it('filtra la lista sin tocar el resumen', () => {

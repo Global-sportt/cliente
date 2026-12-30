@@ -25,7 +25,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DayClose } from '../../../src/api/venue';
+import type { Booking, DayClose } from '../../../src/api/venue';
 import type { PaymentLedgerEntry } from '../../../src/api/payments';
 
 const api = vi.hoisted(() => ({
@@ -260,6 +260,35 @@ describe('ReportsPage', () => {
       '2026-12-04',
     );
     expect(within(dialog).getByText('4 movimientos · 1–4 visibles')).toBeTruthy();
+  });
+
+  it('usa la moneda del cierre histórico y la de las filas en el diálogo de movimientos', () => {
+    const base = baseVenueData();
+    const usdBookings = (base.bookings.data as Booking[]).map((booking) => ({
+      ...booking,
+      currency: 'USD',
+    }));
+    venue.data = baseVenueData({
+      currency: 'COP',
+      bookings: readyQuery(usdBookings),
+      dayCloses: readyQuery([
+        { ...dayCloses[0]!, currency: 'USD', totalMinor: '10000' },
+      ]),
+    });
+    renderPage();
+
+    const closeRow = screen.getByText('2026-12-04').closest('li')!;
+    expect(within(closeRow).getByText('$ 100,00')).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ver movimientos del 2026-12-04' }),
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const summary = dialog.querySelector('.movements-summary') as HTMLElement;
+    expect(within(summary).getByText('$ 1.800,00')).toBeTruthy();
+    const warning = within(dialog).getByText(/El cierre de ese día registró/);
+    expect(warning.textContent).toContain('$ 100,00');
+    expect(warning.textContent).toContain('$ 1.800,00');
   });
 
   it('el CTA de clientes MVP navega a Códigos', () => {

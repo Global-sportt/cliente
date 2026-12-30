@@ -43,6 +43,7 @@ import {
   createMyEstablishment,
   fetchEstablishment,
   fetchMyEstablishments,
+  fetchPublicEstablishment,
   fetchSpaceAvailability,
   fetchSpaces,
   rotateTransferKey,
@@ -123,6 +124,30 @@ describe('establishments API client', () => {
     expect(request.url).toBe('/establishments/e1/spaces/s1');
     expect(request.method).toBe('patch');
     expect(request.data).toBe('{"name":"Nueva"}');
+  });
+
+  it('fetchPublicEstablishment devuelve la moneda del perfil público', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        name: 'Sede Norte',
+        slug: 'sede-norte',
+        timezone: 'America/Bogota',
+        currency: 'USD',
+        address: null,
+        city: null,
+        contactPhone: null,
+        contactEmail: null,
+        cancellationPolicy: null,
+        usagePolicy: null,
+        rules: null,
+      },
+    }));
+
+    const profile = await fetchPublicEstablishment('sede-norte');
+
+    expect(transport.requests.at(-1)!.url).toBe('/public/establishments/sede-norte');
+    expect(profile.currency).toBe('USD');
   });
 
   it('updateEstablishment envía logo, banner y colores del branding', async () => {

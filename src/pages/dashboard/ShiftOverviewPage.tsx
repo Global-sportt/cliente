@@ -68,7 +68,7 @@ function ShiftSummary({
             <article><strong>{close.noShowCount}</strong><span>Inasistencias</span></article>
             <article><strong>{close.cancelledCount}</strong><span>Cancelaciones</span></article>
           </div>
-          <ShiftCloseSummary close={close} timeZone={timeZone} currency={currency} />
+          <ShiftCloseSummary close={close} timeZone={timeZone} />
         </>
       )}
     </>
@@ -130,12 +130,13 @@ export function ShiftOverviewPage() {
                 const phase = shiftPhase(shift);
                 const schedule = shiftSchedule(shift, timeZone);
                 const current = selected?.id === shift.id;
+                const historicalCurrency = latestClose(shift)?.currency ?? currency;
                 return (
                   <tr key={shift.id} aria-current={current ? 'true' : undefined}>
                     <th scope="row">{formatDayLabel(shift.date)}</th>
                     <td>{schedule}</td>
                     <td><span className={`badge ${SHIFT_PHASE_BADGE[phase]}`}>{SHIFT_PHASE_LABEL[phase]}</span></td>
-                    <td>{formatCashMinor(shift.openingCashMinor, currency)}</td>
+                    <td>{formatCashMinor(shift.openingCashMinor, historicalCurrency)}</td>
                     <td>
                       <button
                         type="button"

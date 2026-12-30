@@ -74,22 +74,27 @@ import { CourtForm } from '../../../src/components/dashboard/CourtForm';
 
 afterEach(cleanup);
 
-function renderForm(target: SpaceSummary | null = null) {
+function renderForm(target: SpaceSummary | null = null, currency = 'COP') {
   const onSaved = vi.fn();
   const onClose = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const tree = (nextCurrency: string) => (
     <QueryClientProvider client={client}>
       <CourtForm
         establishmentId={mockEstablishmentId}
-        currency="COP"
+        currency={nextCurrency}
         space={target}
         onClose={onClose}
         onSaved={onSaved}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { onSaved, onClose };
+  const utils = render(tree(currency));
+  return {
+    onSaved,
+    onClose,
+    rerenderWithCurrency: (nextCurrency: string) => utils.rerender(tree(nextCurrency)),
+  };
 }
 
 function grantAll() {
@@ -186,6 +191,48 @@ describe('CourtForm · validación de los datos de la cancha', () => {
       screen.getByText('Ingresa un monto mayor que cero, en pesos enteros.'),
     ).toBeTruthy();
     expect(api.createSpace).not.toHaveBeenCalled();
+  });
+
+  it('describe como unidades enteras las monedas sin decimales distintas de COP', () => {
+    grantAll();
+    renderForm(null, 'JPY');
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), makeNombreDeLaCanchaInput());
+    fireEvent.change(screen.getByLabelText('Deporte'), makeDeporteInput());
+    fireEvent.change(screen.getByLabelText('Tarifa base por hora (JPY)'), {
+      target: { value: '10.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    expect(
+      screen.getByText('Ingresa un monto mayor que cero, en unidades enteras.'),
+    ).toBeTruthy();
+    expect(api.createSpace).not.toHaveBeenCalled();
+  });
+
+  it('reintenta el alta con la moneda original aunque la sede muestre otra', async () => {
+    grantAll();
+    api.replaceOperatingHours.mockRejectedValueOnce(new Error('La grilla no se pudo guardar.'));
+    const { rerenderWithCurrency } = renderForm(null, 'COP');
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), makeNombreDeLaCanchaInput());
+    fireEvent.change(screen.getByLabelText('Deporte'), makeDeporteInput());
+    fireEvent.change(screen.getByLabelText('Tarifa base por hora (COP)'), makeTarifaBasePorHoraInput());
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    await waitFor(() => expect(api.createSpace).toHaveBeenCalledTimes(1));
+    expect(api.createSpace.mock.calls[0][1]).toMatchObject({ basePriceMinor: 45000 });
+    expect(await screen.findByRole('button', { name: 'Reintentar' })).toBeTruthy();
+
+    rerenderWithCurrency('USD');
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    await waitFor(() => expect(api.updateSpace).toHaveBeenCalledTimes(1));
+    expect(api.updateSpace).toHaveBeenCalledWith(
+      'est-1',
+      mockId,
+      expect.objectContaining({ basePriceMinor: 45000 }),
+    );
   });
 
   it('rechaza una foto que no es http(s) ni ruta absoluta', async () => {

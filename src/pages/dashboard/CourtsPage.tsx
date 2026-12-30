@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { shouldRetry } from '../../api/client';
-import { establishmentKeys, fetchEstablishment } from '../../api/establishments';
+import { ApiError, shouldRetry } from '../../api/client';
+import {
+  establishmentKeys,
+  fetchEstablishment,
+  fetchPublicEstablishment,
+} from '../../api/establishments';
 import { SpaceImage } from '../../components/SpaceImage';
 import { CourtForm } from '../../components/dashboard/CourtForm';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
@@ -21,8 +25,25 @@ export function CourtsPage() {
   // La moneda es de la sede elegida, no necesariamente la activa: se consulta
   // su ficha antes de habilitar el formulario para no cotizar en COP por error.
   const venueDetail = useQuery({
-    queryKey: establishmentKeys.detail(targetVenueId || 'none'),
-    queryFn: () => fetchEstablishment(targetVenueId),
+    // Clave propia: aquí solo se guarda la moneda y no debe pisar la ficha
+    // completa de `establishmentKeys.detail` que usan otras pantallas.
+    queryKey: establishmentKeys.currency(targetVenueId || 'none'),
+    queryFn: async () => {
+      try {
+        const detail = await fetchEstablishment(targetVenueId);
+        return { currency: detail.currency };
+      } catch (error) {
+        // Mis Canchas exige space:read, no establishment:read. Si la ficha
+        // interna responde 403, el perfil público de la sede sí publica su
+        // moneda y permite cotizar sin abrir datos privados.
+        const targetVenue = venues.find((item) => item.id === targetVenueId);
+        if (error instanceof ApiError && error.status === 403 && targetVenue?.slug) {
+          const profile = await fetchPublicEstablishment(targetVenue.slug);
+          return { currency: profile.currency };
+        }
+        throw error;
+      }
+    },
     enabled: creating && Boolean(targetVenueId),
     retry: shouldRetry,
   });

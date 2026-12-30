@@ -116,8 +116,13 @@ function buildSpaceInput(
   if (rawPrice) {
     const parsed = amountInputToMinor(rawPrice, currency);
     if (parsed === null) {
+      const scale = currencyExponent(currency);
       errors.basePrice =
-        currencyExponent(currency) === 0 ? 'Ingresa un monto mayor que cero, en pesos enteros.' : `Ingresa un monto mayor que cero, con máximo ${currencyExponent(currency)} decimales.`;
+        currency === 'COP'
+          ? 'Ingresa un monto mayor que cero, en pesos enteros.'
+          : scale === 0
+            ? 'Ingresa un monto mayor que cero, en unidades enteras.'
+            : `Ingresa un monto mayor que cero, con máximo ${scale} decimales.`;
     } else {
       basePriceMinor = parsed;
     }
@@ -305,18 +310,21 @@ export function CourtForm({
       file: File | null;
       /** Sede a la que pertenece el envío: su listado es el que se invalida. */
       establishmentId: string;
+      /** Moneda con la que se construyó la tarifa: el reintento conserva su escala. */
+      currency: string;
       /** Sesión que envió el formulario: cada paso posterior se ata a ella. */
       startedBy: SessionScope;
     }) => {
       const { startedBy } = input;
-      // La sede del envío viaja en las variables: el reintento escribe en la
-      // misma sede y refresca su listado aunque la pantalla ya sea otra.
+      // La sede y la moneda del envío viajan en las variables: el reintento
+      // escribe en la misma sede y con la misma escala aunque la pantalla ya
+      // muestre otra sede o su moneda haya cambiado.
       const venueId = input.establishmentId;
       // Cada paso del alta (POST, foto firmada, PATCH y grilla) se comprueba
       // contra la sesión que envió el formulario: un 401 tardío no encadena el
       // siguiente paso bajo otra cuenta.
       assertSessionScope(startedBy);
-      const built = buildSpaceInput(input.values, currency);
+      const built = buildSpaceInput(input.values, input.currency);
       if (!built.input) throw new Error('Datos incompletos.');
       // Con archivo elegido la URL anterior no cuenta: no se valida ni decide
       // nada, porque la foto la reemplaza la subida.
@@ -519,6 +527,7 @@ export function CourtForm({
       imageUrl: values.imageUrl,
       file: photoFile,
       establishmentId,
+      currency,
       startedBy: currentSessionScope(),
     });
   };

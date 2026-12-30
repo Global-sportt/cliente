@@ -21,7 +21,7 @@ export function minorValue(value: string | null | undefined): bigint {
  */
 export function recaudoSummaryFromReport(
   summary: MonthlyReportResponse['summary'],
-  currency = 'COP',
+  currency: string,
 ): RecaudoSummary {
   const toMajor = (minor: string): number =>
     Number(minorValue(minor)) / 10 ** currencyExponent(currency);

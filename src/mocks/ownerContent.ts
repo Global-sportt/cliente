@@ -1,3 +1,4 @@
+import { formatMinor } from '../dashboard/model';
 import { dateInTimeZone } from '../dashboard/venueTime';
 
 /**
@@ -157,13 +158,15 @@ export function contentLabel(state: ContentState): string {
   return 'Activa';
 }
 
-export function discountLabel(code: {
-  discountType: DiscountType;
-  discountValue: number;
-}): string {
+export function discountLabel(
+  code: {
+    discountType: DiscountType;
+    discountValue: number;
+  },
+  currency = 'COP',
+): string {
   if (code.discountType === 'percent') return `${code.discountValue}%`;
-  const major = code.discountValue;
-  return `$ ${new Intl.NumberFormat('es-CO').format(major)}`;
+  return formatMinor(code.discountValue, currency);
 }
 
 export function normalizeCode(value: string): string {

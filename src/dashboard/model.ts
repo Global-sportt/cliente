@@ -20,7 +20,7 @@ export interface ChartPoint {
   value: number;
 }
 
-export function formatMinor(minor: string | number | bigint, currency = 'COP'): string {
+export function formatMinor(minor: string | number | bigint, currency: string): string {
   let value: bigint;
   try {
     value = typeof minor === 'bigint' ? minor : BigInt(String(minor).split('.')[0] || '0');

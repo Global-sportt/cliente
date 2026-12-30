@@ -40,6 +40,8 @@ const auth = vi.hoisted(() => ({
 const api = vi.hoisted(() => ({
   changePassword: vi.fn(),
   fetchEstablishment: vi.fn(),
+  fetchPublicEstablishment: vi.fn(),
+  createSpace: vi.fn(),
 }));
 
 vi.mock('../../../src/dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner.current }));
@@ -55,10 +57,16 @@ vi.mock('../../../src/api/client', async (importOriginal) => {
 });
 vi.mock('../../../src/api/establishments', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/api/establishments')>();
-  return { ...actual, fetchEstablishment: api.fetchEstablishment };
+  return {
+    ...actual,
+    fetchEstablishment: api.fetchEstablishment,
+    fetchPublicEstablishment: api.fetchPublicEstablishment,
+    createSpace: api.createSpace,
+  };
 });
 
 import { ApiError } from '../../../src/api/client';
+import type { PublicEstablishmentProfile } from '../../../src/api/establishments';
 import { CourtsPage } from '../../../src/pages/dashboard/CourtsPage';
 import { EstablecimientosPage } from '../../../src/pages/dashboard/EstablecimientosPage';
 import { SettingsPage } from '../../../src/pages/dashboard/SettingsPage';
@@ -73,10 +81,30 @@ function renderPage(element: ReactElement) {
   );
 }
 
+function createdSpace() {
+  return {
+    id: 'space-new',
+    name: 'Cancha Nueva',
+    slug: 'cancha-nueva',
+    sport: 'padel',
+    presentationImageUrl: null,
+    slotMinutes: 60,
+    bufferMinutes: 0,
+    basePriceMinor: null,
+    status: 'active',
+    createdAt: '2026-12-29T00:00:00.000Z',
+    updatedAt: '2026-12-29T00:00:00.000Z',
+    operatingHours: [],
+  };
+}
+
 describe('CourtsPage', () => {
   beforeEach(() => {
     owner.current = makeCurrent();
     api.fetchEstablishment.mockReset();
+    api.fetchPublicEstablishment.mockReset();
+    api.createSpace.mockReset();
+    api.createSpace.mockResolvedValue(createdSpace());
   });
 
   it('lista las canchas con su estado y enlaces de sede', () => {
@@ -128,6 +156,23 @@ describe('CourtsPage', () => {
       expect(screen.getByRole('heading', { name: 'Nueva cancha' })).toBeTruthy();
     });
     expect(screen.queryByText('Cargando la moneda de la sede…')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Dólares' },
+    });
+    fireEvent.change(screen.getByLabelText('Deporte'), {
+      target: { value: 'Pádel' },
+    });
+    fireEvent.change(screen.getByLabelText('Tarifa base por hora (USD)'), {
+      target: { value: '12.50' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+    await waitFor(() => {
+      expect(api.createSpace).toHaveBeenCalledWith(
+        'est-1',
+        expect.objectContaining({ basePriceMinor: 1250 }),
+      );
+    });
   });
 
   it('permite reintentar si no se pudo cargar la moneda de la sede', async () => {
@@ -156,6 +201,54 @@ describe('CourtsPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Nueva cancha' })).toBeTruthy();
     });
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), {
+      target: { value: 'Cancha Dinares' },
+    });
+    fireEvent.change(screen.getByLabelText('Deporte'), {
+      target: { value: 'Pádel' },
+    });
+    fireEvent.change(screen.getByLabelText('Tarifa base por hora (KWD)'), {
+      target: { value: '12.500' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+    await waitFor(() => {
+      expect(api.createSpace).toHaveBeenCalledWith(
+        'est-1',
+        expect.objectContaining({ basePriceMinor: 12500 }),
+      );
+    });
+  });
+
+  it('consulta el perfil público si la ficha interna responde 403', async () => {
+    owner.current = {
+      ...makeCurrent(),
+      venues: [{ id: 'est-1', name: 'Sede Norte', slug: 'sede-norte' }],
+    };
+    api.fetchEstablishment.mockRejectedValue(
+      new ApiError(403, { status: 403, code: 'forbidden', message: 'sin permiso' }),
+    );
+    api.fetchPublicEstablishment.mockResolvedValue({
+      name: 'Sede Norte',
+      slug: 'sede-norte',
+      timezone: 'America/Bogota',
+      currency: 'USD',
+      address: null,
+      city: null,
+      contactPhone: null,
+      contactEmail: null,
+      cancellationPolicy: null,
+      usagePolicy: null,
+      rules: null,
+    } satisfies PublicEstablishmentProfile);
+    renderPage(<CourtsPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva cancha' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Nueva cancha' })).toBeTruthy();
+    });
+    expect(api.fetchPublicEstablishment).toHaveBeenCalledWith('sede-norte');
+    expect(screen.getByLabelText('Tarifa base por hora (USD)')).toBeTruthy();
   });
 });
 

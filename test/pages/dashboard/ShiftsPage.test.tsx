@@ -304,6 +304,37 @@ describe('Consultas de turnos', () => {
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
   });
 
+  it('usa la moneda congelada del cierre aunque la sede tenga otra', async () => {
+    api.fetchShifts.mockResolvedValue([
+      closedShift({
+        closes: [
+          closeSnapshot({
+            currency: 'USD',
+            totalMinor: '10000',
+            adjustmentsTotalMinor: '0',
+            openingCashMinor: '5000',
+            cashSalesMinor: '10000',
+            withdrawalsTotalMinor: '0',
+            profitMinor: '10000',
+            expectedCashMinor: '15000',
+            countedCashMinor: '15000',
+            cashDifferenceMinor: '0',
+            paymentTotals: [
+              { paymentMethod: 'cash', bookingsCount: 1, totalMinor: '10000' },
+            ],
+            adjustments: [],
+          }),
+        ],
+      }),
+    ]);
+    renderOverview();
+
+    const totalLabel = await screen.findByText(/Total del cierre/);
+    expect(totalLabel.querySelector('strong')?.textContent).toBe('$ 100,00');
+    const openingLabel = screen.getByText('Caja inicial', { selector: 'span' });
+    expect(openingLabel.previousElementSibling?.textContent).toBe('$ 50,00');
+  });
+
   it('no presenta un cierre reabierto como el resumen vigente', async () => {
     api.fetchShifts.mockResolvedValue([openShift(makeOpenShift())]);
     renderOverview(sampleData.panelTurnosRoute);

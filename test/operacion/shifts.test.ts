@@ -168,12 +168,12 @@ describe('foto de cierre', () => {
     expect(formatCashMinor(cash.withdrawalsTotalMinor)).toBe('—');
     expect(formatCashMinor(cash.countedCashMinor)).toBe('—');
     expect(formatCashMinor(cash.cashDifferenceMinor)).toBe('—');
-    expect(formatCashMinor(cash.shiftTotalMinor)).toBe(formatMinor('7500000'));
+    expect(formatCashMinor(cash.shiftTotalMinor)).toBe(formatMinor('7500000', 'COP'));
   });
 
   it('muestra diferencias fuera de 2^53 sin truncar', () => {
     const wide = '9232379236109516802';
-    expect(formatMinor(wide)).toBe('$ 9.232.379.236.109.516.802');
+    expect(formatMinor(wide, 'COP')).toBe('$ 9.232.379.236.109.516.802');
     expect(formatCashMinor('-9223372036854775809')).toBe('-$ 9.223.372.036.854.775.809');
   });
 
