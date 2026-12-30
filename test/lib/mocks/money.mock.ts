@@ -6,3 +6,8 @@ export const moneyCases = [
   { currency: 'KWD', input: '1.234', minor: 1234, major: 1.234, decimals: 3 },
 ];
 export const invalidCop = ['45000.50', '-1', 'Infinity', '9007199254740992'];
+
+export const exactMoneyTextCases = [
+ { minor: '-5', currency: 'USD', text: '-0.05' },
+ { minor: '0', currency: 'COP', text: '0' },
+];

@@ -1,4 +1,4 @@
-import { minorToMajor, currencyExponent, amountInputToMinor } from '../../lib/money';
+import { minorToDecimalText, currencyExponent, amountInputToMinor } from '../../lib/money';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
@@ -66,7 +66,7 @@ function initialValues(space: SpaceSummary | null, currency: string): SpaceFormV
     bufferMinutes: String(space?.bufferMinutes ?? 0),
     basePrice:
       space?.basePriceMinor !== null && space?.basePriceMinor !== undefined
-        ? minorToMajor(space.basePriceMinor, currency).toFixed(currencyExponent(currency))
+        ? minorToDecimalText(space.basePriceMinor, currency)
         : '',
     status: space?.status ?? 'active',
     imageUrl: space?.presentationImageUrl ?? '',

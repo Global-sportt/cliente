@@ -101,3 +101,8 @@ export const makeNombreDeLaCanchaInput3 = () => ({
 });
 
 export const mockTree = 'est-2';
+
+export const exactTariffs = [
+  { currency: 'KWD', minor: '9007199254740991', text: '9007199254740.991' },
+  { currency: 'CLF', minor: '9007199254740991', text: '900719925474.0991' },
+];

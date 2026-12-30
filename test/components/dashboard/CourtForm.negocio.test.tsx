@@ -24,6 +24,7 @@ import {
   makeAperturaMartesInput,
   makeNombreDeLaCanchaInput3,
   mockTree,
+  exactTariffs,
 } from './mocks/CourtForm.negocio.mock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -448,5 +449,18 @@ describe('CourtForm · grilla y foto de una cancha existente', () => {
       'space-new',
       expect.anything(),
     );
+  });
+});
+
+describe('tarifas exactas al editar', () => {
+  it.each(exactTariffs)('conserva el entero máximo seguro de $currency', async ({ currency, minor, text }) => {
+    grantAll();
+    const space = { ...spaceFixture(), basePriceMinor: minor };
+    renderForm(space, currency);
+    expect((screen.getByLabelText(`Tarifa base por hora (${currency})`) as HTMLInputElement).value).toBe(text);
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), makeNombreDeLaCanchaInput2());
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(api.updateSpace).toHaveBeenCalledWith(mockEstablishmentId, space.id,
+      expect.objectContaining({ basePriceMinor: Number(minor) })));
   });
 });

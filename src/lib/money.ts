@@ -44,3 +44,14 @@ export function amountInputToMinor(value: string, currency = 'COP'): number | nu
   const minor = BigInt(whole) * 10n ** BigInt(scale) + BigInt(fraction.padEnd(scale, '0') || '0');
   return minor > 0n && minor <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : null;
 }
+
+/** Texto editable exacto, sin convertir el entero monetario a Number. */
+export function minorToDecimalText(value: string | number | bigint, currency = 'COP'): string {
+  const minor = BigInt(value);
+  const scale = currencyExponent(currency);
+  const factor = 10n ** BigInt(scale);
+  const absolute = minor < 0n ? -minor : minor;
+  const whole = absolute / factor;
+  const fraction = scale ? `.${String(absolute % factor).padStart(scale, '0')}` : '';
+  return `${minor < 0n ? '-' : ''}${whole}${fraction}`;
+}
