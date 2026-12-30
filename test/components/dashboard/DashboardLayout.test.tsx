@@ -226,6 +226,7 @@ describe('DashboardLayout', () => {
     expect(screen.getByRole('button', { name: /Ana Pérez/ })).toBeTruthy();
     expect(screen.getByText('AP')).toBeTruthy();
     expect(screen.queryByRole('link', { name: /Contraseñas/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /^Mis establecimientos$/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /^Planes$/ })).toBeNull();
   });
 
@@ -246,6 +247,9 @@ describe('DashboardLayout', () => {
     renderLayout();
 
     expect(screen.getByRole('link', { name: /Contraseñas/ })).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: /^Mis establecimientos$/ }).getAttribute('href'),
+    ).toBe('/panel/admin/establecimientos');
     expect(screen.getByRole('link', { name: /^Planes$/ }).getAttribute('href')).toBe(
       '/panel/admin/planes',
     );
