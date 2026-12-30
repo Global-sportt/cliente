@@ -23,25 +23,23 @@ export function closeSnapshot(overrides: Partial<ShiftClose> = {}): ShiftClose {
     bookingsCount: 3,
     noShowCount: 1,
     cancelledCount: 2,
-    totalMinor: '7500000',
-    adjustmentsTotalMinor: '-500000',
+    totalMinor: '75000',
+    adjustmentsTotalMinor: '-5000',
     currency: 'COP',
     openingCashMinor: '0',
-    cashSalesMinor: '5000000',
+    cashSalesMinor: '50000',
     withdrawalsTotalMinor: '0',
     refundsTotalMinor: '0',
-    shiftTotalMinor: '7500000',
-    profitMinor: '7500000',
-    expectedCashMinor: '4500000',
-    countedCashMinor: '4500000',
+    shiftTotalMinor: '75000',
+    profitMinor: '75000',
+    expectedCashMinor: '45000',
+    countedCashMinor: '45000',
     cashDifferenceMinor: '0',
     paymentTotals: [
-      { paymentMethod: 'cash', bookingsCount: 2, totalMinor: '5000000' },
-      { paymentMethod: 'transfer', bookingsCount: 1, totalMinor: '2500000' },
+      { paymentMethod: 'cash', bookingsCount: 2, totalMinor: '50000' },
+      { paymentMethod: 'transfer', bookingsCount: 1, totalMinor: '25000' },
     ],
-    adjustments: [
-      { paymentMethod: 'cash', amountMinor: '-500000', reason: 'Devolución' },
-    ],
+    adjustments: [{ paymentMethod: 'cash', amountMinor: '-5000', reason: 'Devolución' }],
     ...overrides,
   };
 }
@@ -63,7 +61,7 @@ export function agenda(): Agenda {
             startsAt: '2026-12-05T15:00:00.000Z',
             endsAt: '2026-12-05T16:00:00.000Z',
             status: 'confirmed',
-            totalMinor: '5000000',
+            totalMinor: '50000',
             currency: 'COP',
             player: { id: 'p-1', displayName: 'Leo', email: 'leo@test.co' },
             space: { id: 'space-1', name: 'Cancha 1', slug: 'cancha-1' },
@@ -74,7 +72,7 @@ export function agenda(): Agenda {
             startsAt: '2026-12-05T18:00:00.000Z',
             endsAt: '2026-12-05T19:00:00.000Z',
             status: 'cancelled',
-            totalMinor: '9000000',
+            totalMinor: '90000',
             currency: 'COP',
             player: { id: 'p-2', displayName: 'Mara', email: 'mara@test.co' },
             space: { id: 'space-1', name: 'Cancha 1', slug: 'cancha-1' },
@@ -84,7 +82,7 @@ export function agenda(): Agenda {
     ],
     totals: {
       bookings: 2,
-      revenueMinor: '5000000',
+      revenueMinor: '50000',
       byStatus: {
         pending_payment: 0,
         confirmed: 1,
@@ -102,10 +100,10 @@ export const mockEstablishmentId = 'est-1';
 
 export const mockToday = '2026-12-05';
 
-export const makeMemberships = () => ([
+export const makeMemberships = () => [
   membership('user-ana', 'Ana Dueña'),
   membership('user-leo', 'Leo Staff'),
-]);
+];
 
 export const mockShiftId = 'shift-1';
 
@@ -113,7 +111,7 @@ export const mockShiftId2 = 'shift-2';
 
 export const makeWithdrawalResponse = () => ({
   id: 'w-1',
-  amountMinor: '1000000',
+  amountMinor: '10000',
   withdrawnAt: '2026-12-05T16:00:00.000Z',
   recordedByUserId: 'user-ana',
   withdrawnByUserId: null,
@@ -221,3 +219,8 @@ export const sampleData = {
   panelTurnosRoute3: '/panel/turnos?sede=est-1&turno=shift-2',
   sinCierre: 'Sin cierre',
 } as const;
+
+export const usdShiftCase = {
+  currency: 'USD', openingMinor: 5000000, withdrawalMinor: 1000000,
+  countMinor: 4500000, displayMinor: '12345', display: '$ 123,45',
+};

@@ -12,9 +12,9 @@ export function credit(overrides: Partial<Credit> = {}): Credit {
     bookingId: 'bk-1',
     startsAt: '2026-12-05T15:00:00.000Z',
     endsAt: '2026-12-05T16:00:00.000Z',
-    totalMinor: '9000000',
-    paidMinor: '3000000',
-    balanceMinor: '6000000',
+    totalMinor: '90000',
+    paidMinor: '30000',
+    balanceMinor: '60000',
     currency: 'COP',
     status: 'open',
     createdAt: '2026-12-05T12:00:00.000Z',
@@ -23,7 +23,7 @@ export function credit(overrides: Partial<Credit> = {}): Credit {
       {
         id: 'pay-1',
         creditId: 'cr-open',
-        amountMinor: '3000000',
+        amountMinor: '30000',
         method: 'cash',
         settlesBalance: false,
         note: 'Abono inicial',
@@ -72,8 +72,8 @@ export const makeClosedCredit = () => ({
   customerId: 'cus-carlos',
   customerName: 'Carlos Ruiz',
   debtorNationalId: '79543210',
-  totalMinor: '5000000',
-  paidMinor: '5000000',
+  totalMinor: '50000',
+  paidMinor: '50000',
   balanceMinor: '0',
   status: 'closed' as const,
   closedAt: '2026-12-06T17:00:00.000Z',
@@ -81,7 +81,7 @@ export const makeClosedCredit = () => ({
     {
       id: 'pay-2',
       creditId: 'cr-settled',
-      amountMinor: '5000000',
+      amountMinor: '50000',
       method: 'transfer' as const,
       settlesBalance: true,
       note: null,
@@ -91,9 +91,9 @@ export const makeClosedCredit = () => ({
   ],
 });
 
-export const makeCases = () => (['/panel/cartera']);
+export const makeCases = () => ['/panel/cartera'];
 
-export const makeBlob = () => (['xlsx']);
+export const makeBlob = () => ['xlsx'];
 
 export const makeCedulaDelDeudorInput = () => ({
   target: { value: 'CC 1.020' },
@@ -120,3 +120,5 @@ export const makeSessionChangedError = () => ({
 export const makeMontoInput = () => ({ target: { value: '10000' } });
 
 export const mockPhotoUrl = 'https://cdn.example.test/ana.jpg';
+
+export const usdCredit = credit({ currency: 'USD', totalMinor: '10000', paidMinor: '0', balanceMinor: '10000' });

@@ -91,7 +91,7 @@ export function CreditsPage() {
           data.courts,
           data.customers.data ?? [],
           data.memberships.data ?? [],
-          formatMinor(booking.totalMinor),
+          formatMinor(booking.totalMinor, booking.currency),
         ),
       );
   }, [bookingsSnapshot, timeZone, data.courts, data.customers.data, data.memberships.data]);

@@ -41,11 +41,14 @@ import {
   apiMessage,
   createSpace,
   createMyEstablishment,
+  fetchAdminEstablishments,
   fetchEstablishment,
   fetchMyEstablishments,
+  fetchPublicEstablishment,
   fetchSpaceAvailability,
   fetchSpaces,
   rotateTransferKey,
+  updateAdminEstablishmentStatus,
   updateEstablishment,
   updateSpace,
 } from '../../src/api/establishments';
@@ -123,6 +126,30 @@ describe('establishments API client', () => {
     expect(request.url).toBe('/establishments/e1/spaces/s1');
     expect(request.method).toBe('patch');
     expect(request.data).toBe('{"name":"Nueva"}');
+  });
+
+  it('fetchPublicEstablishment devuelve la moneda del perfil público', async () => {
+    transport.setHandler(() => ({
+      status: 200,
+      data: {
+        name: 'Sede Norte',
+        slug: 'sede-norte',
+        timezone: 'America/Bogota',
+        currency: 'USD',
+        address: null,
+        city: null,
+        contactPhone: null,
+        contactEmail: null,
+        cancellationPolicy: null,
+        usagePolicy: null,
+        rules: null,
+      },
+    }));
+
+    const profile = await fetchPublicEstablishment('sede-norte');
+
+    expect(transport.requests.at(-1)!.url).toBe('/public/establishments/sede-norte');
+    expect(profile.currency).toBe('USD');
   });
 
   it('updateEstablishment envía logo, banner y colores del branding', async () => {
@@ -283,6 +310,93 @@ describe('establishments API client', () => {
     expect(
       urls.filter((url) => url === '/establishments/e1/transfer-key'),
     ).toHaveLength(1);
+  });
+
+  it('lista las sedes de plataforma para el Maestro', async () => {
+    await fetchAdminEstablishments();
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/admin/establishments');
+    expect(request.method).toBe('get');
+  });
+
+  it('cambia el estado de una sede por el endpoint de plataforma', async () => {
+    await updateAdminEstablishmentStatus('e1', 'suspended');
+
+    const request = transport.requests.at(-1)!;
+    expect(request.url).toBe('/admin/establishments/e1/status');
+    expect(request.method).toBe('patch');
+    expect(request.data).toBe(JSON.stringify({ status: 'suspended' }));
+  });
+
+  it('devuelve la sede actualizada que responde el cambio de estado', async () => {
+    const updated = { id: 'e1', name: 'Sede Norte', status: 'suspended' };
+    transport.setHandler(() => ({ status: 200, data: updated }));
+
+    await expect(
+      updateAdminEstablishmentStatus('e1', 'suspended'),
+    ).resolves.toEqual(updated);
+  });
+
+  it('trata un 204 sin cuerpo como cambio aplicado sin detalle', async () => {
+    transport.setHandler(() => makeHttp204Response());
+
+    await expect(
+      updateAdminEstablishmentStatus('e1', 'suspended'),
+    ).resolves.toBeNull();
+  });
+
+  it('renueva la sesión una vez y reintenta el cambio de estado con su CSRF', async () => {
+    document.cookie = 'reservas_csrf=csrf-status';
+    const updated = { id: 'e1', name: 'Sede Norte', status: 'suspended' };
+    let patchCalls = 0;
+    transport.setHandler((config) => {
+      if (config.url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: 'first' }, accessToken: 'first' },
+        };
+      }
+      if (config.url === '/auth/logout') return makeHttp204Response();
+      if (config.url === '/auth/refresh') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: 'first' }, accessToken: 'first-2' },
+        };
+      }
+      if (config.url === '/admin/establishments/e1/status') {
+        patchCalls += 1;
+        if (patchCalls === 1) {
+          return {
+            status: 401,
+            data: { status: 401, code: 'UNAUTHENTICATED', message: 'Sesión vencida' },
+          };
+        }
+        return { status: 200, data: updated };
+      }
+      throw new Error(`Solicitud inesperada: ${config.url}`);
+    });
+
+    await login(mockEmail, mockPassword);
+    try {
+      await expect(
+        updateAdminEstablishmentStatus('e1', 'suspended'),
+      ).resolves.toEqual(updated);
+      expect(patchCalls).toBe(2);
+      expect(
+        transport.requests.filter(({ url }) => url === '/auth/refresh'),
+      ).toHaveLength(1);
+      const patches = transport.requests.filter(
+        ({ url }) => url === '/admin/establishments/e1/status',
+      );
+      expect(patches).toHaveLength(2);
+      expect(patches.map(({ headers }) => headers.get('X-CSRF-Token'))).toEqual([
+        'csrf-status',
+        'csrf-status',
+      ]);
+    } finally {
+      await logout();
+    }
   });
 });
 

@@ -19,7 +19,7 @@ export function booking(
     endsAt: `2026-12-${day}T${hour}:30:00.000Z`,
     status,
     paymentMethod,
-    totalMinor: '4500000',
+    totalMinor: '45000',
     currency: 'COP',
     expiresAt: null,
     createdAt: '2026-12-01T12:00:00.000Z',
@@ -51,27 +51,27 @@ export const slots = [
   {
     startsAt: '2026-12-05T15:00:00.000Z',
     endsAt: '2026-12-05T16:00:00.000Z',
-    priceMinor: '4500000',
+    priceMinor: '45000',
     currency: 'COP',
     available: true,
   },
   {
     startsAt: '2026-12-05T16:00:00.000Z',
     endsAt: '2026-12-05T17:00:00.000Z',
-    priceMinor: '4500000',
+    priceMinor: '45000',
     currency: 'COP',
     available: true,
   },
   {
     startsAt: '2026-12-05T17:00:00.000Z',
     endsAt: '2026-12-05T18:00:00.000Z',
-    priceMinor: '4500000',
+    priceMinor: '45000',
     currency: 'COP',
     available: false,
   },
 ];
 
-const readyQuery = <T,>(data: T) => ({
+const readyQuery = <T>(data: T) => ({
   data,
   isPending: false,
   isError: false,
@@ -121,7 +121,7 @@ export const makeSpaceAvailabilityResponse = () => ({
 
 export const makeCreditFromBookingResponse = () => ({
   id: 'cr-1',
-  balanceMinor: '4500000',
+  balanceMinor: '45000',
 });
 
 export const makeBookingNotCreditableError = () => ({
@@ -175,7 +175,7 @@ export const makeSlotTakenError = () => ({
       {
         startsAt: '2026-12-05T16:00:00.000Z',
         endsAt: '2026-12-05T17:00:00.000Z',
-        priceMinor: '4500000',
+        priceMinor: '45000',
         currency: 'COP' as const,
       },
     ],
@@ -192,7 +192,7 @@ export const makeSlotTakenError2 = () => ({
       {
         startsAt: '2026-12-05T17:00:00.000Z',
         endsAt: '2026-12-05T18:00:00.000Z',
-        priceMinor: '4500000',
+        priceMinor: '45000',
         currency: 'COP' as const,
       },
     ],
@@ -211,7 +211,7 @@ export const makeSlotTakenError3 = () => ({
         {
           startsAt: '2026-12-05T16:00:00.000Z',
           endsAt: '2026-12-05T17:00:00.000Z',
-          priceMinor: '4500000',
+          priceMinor: '45000',
           currency: 'COP' as const,
         },
       ],
@@ -249,3 +249,5 @@ export const sampleData = {
   bookingValue2: 12,
   panelEst1ReservasRoute: '/panel/est-1/reservas?reserva=bk-12',
 } as const;
+
+export const switchedVenue = { establishmentId: 'est-usd', currency: 'USD' };

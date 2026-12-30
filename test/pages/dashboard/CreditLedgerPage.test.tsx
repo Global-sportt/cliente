@@ -13,6 +13,7 @@ import {
   makeSessionChangedError,
   makeMontoInput,
   mockPhotoUrl,
+  usdCredit,
 } from './mocks/CreditLedgerPage.mock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -98,14 +99,45 @@ describe('CreditLedgerPage', () => {
     api.fetchCreditsExport.mockResolvedValue(new Blob(makeBlob()));
     api.registerCreditPayment.mockResolvedValue({
       ...openCredit,
-      paidMinor: '4000000',
-      balanceMinor: '5000000',
+      paidMinor: '40000',
+      balanceMinor: '50000',
     });
   });
 
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it('resume con la moneda del crédito aunque no dependa de la ficha de la sede', async () => {
+    api.fetchCredits.mockResolvedValue(page([usdCredit]));
+    renderPage();
+    const summary = await screen.findByRole('region', {
+      name: 'Resumen de los créditos cargados',
+    });
+    expect(await within(summary).findByText('Cartera USD')).toBeTruthy();
+    expect(within(summary).getAllByText('$ 100,00').length).toBeGreaterThan(0);
+    expect(within(summary).queryByText('$ 10.000')).toBeNull();
+    expect(within(summary).queryByRole('button', { name: /Reintentar/ })).toBeNull();
+  });
+
+  it('separa los totales por moneda cuando la cartera mezcla monedas', async () => {
+    api.fetchCredits.mockResolvedValue(page([openCredit, usdCredit]));
+    renderPage();
+    const summary = await screen.findByRole('region', {
+      name: 'Resumen de los créditos cargados',
+    });
+    expect(await within(summary).findByText('Cartera COP')).toBeTruthy();
+    expect(within(summary).getByText('Cartera USD')).toBeTruthy();
+    expect(within(summary).getByText('$ 90.000')).toBeTruthy();
+    expect(within(summary).getAllByText('$ 100,00').length).toBeGreaterThan(0);
+  });
+
+  it('muestra la carga del resumen mientras llegan los créditos', () => {
+    api.fetchCredits.mockImplementation(() => new Promise(() => {}));
+    renderPage();
+    const summary = screen.getByRole('region', { name: 'Resumen de los créditos cargados' });
+    expect(within(summary).getByText('Cargando créditos…')).toBeTruthy();
   });
 
   it('combina cédula y rango al aplicar y limpia vuelve a la sede', async () => {
@@ -224,7 +256,7 @@ describe('CreditLedgerPage', () => {
       expect(api.registerCreditPayment).toHaveBeenCalledWith(
         'est-1',
         'cr-open',
-        { amountMinor: '6000000', method: 'cash', note: null },
+        { amountMinor: '60000', method: 'cash', note: null },
         expect.any(String),
       ),
     );
@@ -261,7 +293,7 @@ describe('CreditLedgerPage', () => {
       expect(api.registerCreditPayment).toHaveBeenCalledWith(
         'est-1',
         'cr-open',
-        { amountMinor: '1000000', method: 'cash', note: null },
+        { amountMinor: '10000', method: 'cash', note: null },
         expect.any(String),
       ),
     );

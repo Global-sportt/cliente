@@ -148,7 +148,7 @@ function BookingRow({ booking }: { booking: Booking }) {
           <span className={`chat-status chat-status-${booking.status}`}>
             {STATUS_LABEL[booking.status] ?? booking.status}
           </span>
-          <span>{formatMinor(booking.totalMinor)}</span>
+          <span>{formatMinor(booking.totalMinor, booking.currency)}</span>
           <span className="chat-booking-link">
             {active ? 'Hablar con el administrador' : 'Ver detalle'}
           </span>

@@ -166,7 +166,7 @@ export function BookingNoticeDialog({
             </div>
             <div>
               <dt>Valor</dt>
-              <dd>{formatMinor(notice.totalMinor)}</dd>
+              <dd>{formatMinor(notice.totalMinor, notice.currency)}</dd>
             </div>
             <div>
               <dt>Tipo de pago</dt>

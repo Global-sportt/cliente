@@ -9,7 +9,7 @@ export const courts = [
     slug: 'futbol-5',
     sport: 'futbol5',
     surface: 'sintetica',
-    priceMinor: '9000000',
+    priceMinor: '90000',
   },
 ] as unknown as CourtItem[];
 
@@ -54,7 +54,7 @@ export function booking(overrides: Partial<Booking>): Booking {
     endsAt: '2026-12-06T00:30:00.000Z',
     status: 'confirmed',
     paymentMethod: 'cash',
-    totalMinor: '9000000',
+    totalMinor: '90000',
     discountMinor: '0',
         currency: 'COP',
     expiresAt: null,
@@ -64,7 +64,7 @@ export function booking(overrides: Partial<Booking>): Booking {
   } as Booking;
 }
 
-export const makeConfirmedRecaudoSummaryFromLedger = () => ([
+export const makeConfirmedRecaudoSummaryFromLedger = () => [
   {
     bookingId: 'b1',
     publicCode: 'BK1',
@@ -74,7 +74,7 @@ export const makeConfirmedRecaudoSummaryFromLedger = () => ([
     endsAt: '2026-11-10T16:00:00.000Z',
     status: 'confirmed' as const,
     paymentMethod: 'cash' as const,
-    totalMinor: '10000',
+    totalMinor: '100',
     discountMinor: '0',
     currency: 'COP' as const,
     cancelledAt: null,
@@ -88,47 +88,47 @@ export const makeConfirmedRecaudoSummaryFromLedger = () => ([
     endsAt: '2026-11-11T16:00:00.000Z',
     status: 'cancelled' as const,
     paymentMethod: 'cash' as const,
-    totalMinor: '5000',
+    totalMinor: '50',
     discountMinor: '0',
     currency: 'COP' as const,
     cancelledAt: '2026-11-09T12:00:00.000Z',
   },
-]);
+];
 
-export const makeConfirmedRecaudoSummaryFromLedger2 = () => ([
+export const makeConfirmedRecaudoSummaryFromLedger2 = () => [
   ledgerEntry({
     bookingId: 'cash-1',
     status: 'confirmed' as const,
     paymentMethod: 'cash' as const,
-    totalMinor: '10000',
+    totalMinor: '100',
   }),
   ledgerEntry({
     bookingId: 'xfer-1',
     status: 'completed' as const,
     paymentMethod: 'transfer' as const,
-    totalMinor: '20000',
+    totalMinor: '200',
   }),
   ledgerEntry({
     bookingId: 'card-1',
     status: 'checked_in' as const,
     paymentMethod: 'card' as const,
-    totalMinor: '30000',
+    totalMinor: '300',
   }),
   ledgerEntry({
     bookingId: 'pend-1',
     status: 'pending_payment' as const,
     paymentMethod: 'cash' as const,
-    totalMinor: '999900',
+    totalMinor: '9999',
   }),
   ledgerEntry({
     bookingId: 'exp-1',
     status: 'expired' as const,
     paymentMethod: 'transfer' as const,
-    totalMinor: '888800',
+    totalMinor: '8888',
   }),
-]);
+];
 
-export const makeConfirmedMovementRowsFromLedger = () => ([
+export const makeConfirmedMovementRowsFromLedger = () => [
   {
     bookingId: 'b1',
     publicCode: 'BK1',
@@ -138,14 +138,14 @@ export const makeConfirmedMovementRowsFromLedger = () => ([
     endsAt: '2026-12-06T00:30:00.000Z',
     status: 'confirmed' as const,
     paymentMethod: 'transfer' as const,
-    totalMinor: '5000000',
+    totalMinor: '50000',
     discountMinor: '0',
     currency: 'COP' as const,
     cancelledAt: null,
   },
-]);
+];
 
-export const makeConfirmedMovementRowsFromLedger2 = () => ([
+export const makeConfirmedMovementRowsFromLedger2 = () => [
   {
     bookingId: 'b9',
     publicCode: 'BK9',
@@ -155,22 +155,22 @@ export const makeConfirmedMovementRowsFromLedger2 = () => ([
     endsAt: '2026-12-06T00:30:00.000Z',
     status: 'confirmed' as const,
     paymentMethod: 'cash' as const,
-    totalMinor: '4500000',
-    discountMinor: '500000',
+    totalMinor: '45000',
+    discountMinor: '5000',
     currency: 'COP' as const,
     cancelledAt: null,
   },
-]);
+];
 
 export const makeIdAndCode = () => ({ id: 'old', code: 'MCK-1' as const, startsAt: '2026-12-01T15:00:00.000Z' });
 
 export const makeBooking = () => ({ id: 'new', startsAt: '2026-12-09T15:00:00.000Z' });
 
-export const makeMovementRows = () => ([booking({ playerId: 'player-x' })]);
+export const makeMovementRows = () => [booking({ playerId: 'player-x' })];
 
 export const makeLength = () => ({ length: 38 });
 
-export const makeConfirmedMovementRows = () => ([
+export const makeConfirmedMovementRows = () => [
   booking({
     id: 'a',
     publicCode: 'A',
@@ -199,7 +199,7 @@ export const makeConfirmedMovementRows = () => ([
     paymentMethod: 'cash' as const,
     status: 'confirmed' as const,
   }),
-]);
+];
 
 export const makeConfirmedFilterMovements = () => ({ date: '2026-12-05', payment: 'cash' as const, status: 'confirmed' as const });
 
@@ -209,7 +209,7 @@ export const makeCancelledFilterMovements = () => ({ status: 'cancelled' as cons
 
 export const makeFilterMovements2 = () => ({ date: '2026-12-07' });
 
-export const makeMovementRows2 = () => ([booking({ totalMinor: '10050' })]);
+export const makeMovementRows2 = () => [booking({ totalMinor: '10050', currency: 'USD' })];
 
 export const mockBId = 'b-2';
 

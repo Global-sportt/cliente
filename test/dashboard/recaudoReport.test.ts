@@ -23,7 +23,7 @@ import {
 
 describe('recaudoReport', () => {
   it('convierte el resumen del servidor sin volver a sumar la lista', () => {
-    const result = recaudoSummaryFromReport(summary);
+    const result = recaudoSummaryFromReport(summary, 'COP');
 
     expect(result).toEqual({
       total: 1200,
@@ -37,6 +37,16 @@ describe('recaudoReport', () => {
       cancelled: 350,
       cancelledCount: 2,
     });
+  });
+
+  it('escala el resumen con la moneda del reporte', () => {
+    const result = recaudoSummaryFromReport(summary, 'USD');
+
+    expect(result.total).toBe(12);
+    expect(result.cash).toBe(3);
+    expect(result.transfer).toBe(4);
+    expect(result.card).toBe(5);
+    expect(result.cancelled).toBe(3.5);
   });
 
   it('filtra la lista sin tocar el resumen', () => {
@@ -58,7 +68,7 @@ describe('recaudoReport', () => {
 
     expect(customers.map((customer) => customer.customerId)).toEqual(['p1', 'p2']);
     expect(customers[0]!.bookingsCount).toBe(2);
-    expect(customers[0]!.totalMinor).toBe(250000n);
+    expect(customers[0]!.totalMinor).toBe(2500n);
     expect(customers[1]!.displayName).toBeNull();
     expect(customers[1]!.email).toBe('b@t');
   });
@@ -71,7 +81,7 @@ describe('recaudoReport', () => {
 
     expect(customers).toHaveLength(1);
     expect(customers[0]!.bookingsCount).toBe(1);
-    expect(customers[0]!.totalMinor).toBe(100000n);
+    expect(customers[0]!.totalMinor).toBe(1000n);
   });
 
   it('desempata por valor cuando hay la misma cantidad de reservas', () => {

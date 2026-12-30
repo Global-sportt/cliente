@@ -40,7 +40,7 @@ export function booking(id: string, overrides: Partial<Booking> = {}): Booking {
     endsAt: '2026-12-20T16:00:00.000Z',
     status: 'pending_payment',
     paymentMethod: 'card',
-    totalMinor: '4500000',
+    totalMinor: '45000',
     currency: 'COP',
     expiresAt: null,
     createdAt: '2026-12-13T12:00:00.000Z',
@@ -104,9 +104,11 @@ export const makeActiveStatus = () => ({
   },
 });
 
-export const makeBookings = () => ([booking(OWN.pendingCash, { paymentMethod: 'cash' as const })]);
+export const makeBookings = () => [booking(OWN.pendingCash, { paymentMethod: 'cash' as const })];
 
-export const makeBookings2 = () => ([booking(OWN.pendingCardOtherVenue, { establishmentId: 'est-2' })]);
+export const makeBookings2 = () => [
+  booking(OWN.pendingCardOtherVenue, { establishmentId: 'est-2' }),
+];
 
 export const sampleData = {
   message: 'Sin sesión',

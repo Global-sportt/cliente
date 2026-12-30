@@ -133,7 +133,7 @@ export function planEndpointFailure(error: unknown): 'missing' | 'server' | null
  *
  * La API publica precios en la unidad mínima **de la moneda**, y para COP esa
  * unidad es el peso (`49_900` son 49.900 COP), no el centavo. Por eso aquí no
- * se divide entre 100 como en los importes de reservas: se formatea el entero
+ * se divide entre 100: reservas y planes COP comparten pesos enteros; se formatea el entero
  * tal cual lo envía la API.
  */
 export function formatPlanAmount(minor: string): string {

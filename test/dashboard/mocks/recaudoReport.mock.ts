@@ -11,9 +11,9 @@ function booking(overrides: Partial<MonthlyReportBooking> = {}): MonthlyReportBo
     startsAt: '2026-12-05T23:00:00.000Z',
     endsAt: '2026-12-06T00:00:00.000Z',
     customer: { id: 'player-1', displayName: 'Ana Cliente', email: 'ana@test' },
-    originalMinor: '110000',
-    discountMinor: '10000',
-    finalMinor: '100000',
+    originalMinor: '1100',
+    discountMinor: '100',
+    finalMinor: '1000',
     paymentMethod: 'cash',
     status: 'confirmed',
     currency: 'COP',
@@ -24,65 +24,109 @@ function booking(overrides: Partial<MonthlyReportBooking> = {}): MonthlyReportBo
 export const summary: MonthlyReportResponse['summary'] = {
   nonCancelled: {
     count: 3,
-    amountMinor: '120000',
+    amountMinor: '1200',
     byPaymentMethod: {
-      cash: { count: 1, amountMinor: '30000' },
-      transfer: { count: 1, amountMinor: '40000' },
-      card: { count: 1, amountMinor: '50000' },
+      cash: { count: 1, amountMinor: '300' },
+      transfer: { count: 1, amountMinor: '400' },
+      card: { count: 1, amountMinor: '500' },
     },
   },
   cancelled: {
     count: 2,
-    amountMinor: '35000',
+    amountMinor: '350',
     byPaymentMethod: {
-      cash: { count: 1, amountMinor: '25000' },
+      cash: { count: 1, amountMinor: '250' },
       transfer: { count: 0, amountMinor: '0' },
-      card: { count: 1, amountMinor: '10000' },
+      card: { count: 1, amountMinor: '100' },
     },
   },
 };
 
-export const makeConfirmedRows = () => ([
-  booking({ id: 'a', paymentMethod: 'cash' as const, status: 'confirmed' as const }),
-  booking({ id: 'b', paymentMethod: 'card' as const, status: 'cancelled' as const }),
-]);
+export const makeConfirmedRows = () => [
+  booking({
+    id: 'a',
+    paymentMethod: 'cash' as const,
+    status: 'confirmed' as const,
+  }),
+  booking({
+    id: 'b',
+    paymentMethod: 'card' as const,
+    status: 'cancelled' as const,
+  }),
+];
 
 export const makeCancelledFilterReportBookings = () => ({ status: 'cancelled' as const });
 
 export const makeFilterReportBookings = () => ({ paymentMethod: 'cash' as const });
 
-export const makeCancelledRows = () => ([
-  booking({ id: '1', customer: { id: 'p1', displayName: 'Ana', email: 'a@t' }, finalMinor: '100000' }),
-  booking({ id: '2', customer: { id: 'p1', displayName: 'Ana', email: 'a@t' }, finalMinor: '150000' }),
-  booking({ id: '3', customer: { id: 'p2', displayName: null, email: 'b@t' }, finalMinor: '900000' }),
+export const makeCancelledRows = () => [
+  booking({
+    id: '1',
+    customer: { id: 'p1', displayName: 'Ana', email: 'a@t' },
+    finalMinor: '1000',
+  }),
+  booking({
+    id: '2',
+    customer: { id: 'p1', displayName: 'Ana', email: 'a@t' },
+    finalMinor: '1500',
+  }),
+  booking({
+    id: '3',
+    customer: { id: 'p2', displayName: null, email: 'b@t' },
+    finalMinor: '9000',
+  }),
   booking({
     id: '4',
     customer: { id: 'p3', displayName: 'Cancelada', email: 'c@t' },
     status: 'cancelled' as const,
-    finalMinor: '700000',
+    finalMinor: '7000',
   }),
-]);
+];
 
-export const makeLoyalCustomers = () => ([
-  booking({ id: '1', customer: { id: 'p1', displayName: 'Ana', email: 'a@t' }, finalMinor: '100000' }),
+export const makeLoyalCustomers = () => [
+  booking({
+    id: '1',
+    customer: { id: 'p1', displayName: 'Ana', email: 'a@t' },
+    finalMinor: '1000',
+  }),
   // Cobrada en dólares: sumarla como pesos daría un total falso.
   booking({
     id: '2',
     customer: { id: 'p1', displayName: 'Ana', email: 'a@t' },
-    finalMinor: '900000',
+    finalMinor: '9000',
     currency: 'USD' as const,
   }),
-]);
+];
 
-export const makeLoyalCustomers2 = () => ([
-  booking({ id: '1', customer: { id: 'p1', displayName: 'Uno', email: '1@t' }, finalMinor: '100' }),
-  booking({ id: '2', customer: { id: 'p2', displayName: 'Dos', email: '2@t' }, finalMinor: '900' }),
-]);
+export const makeLoyalCustomers2 = () => [
+  booking({
+    id: '1',
+    customer: { id: 'p1', displayName: 'Uno', email: '1@t' },
+    finalMinor: '1',
+  }),
+  booking({
+    id: '2',
+    customer: { id: 'p2', displayName: 'Dos', email: '2@t' },
+    finalMinor: '9',
+  }),
+];
 
-export const makeReportMovementRows = () => ([
-  booking({ id: 'vieja', startsAt: '2026-12-01T15:00:00.000Z', date: '2026-12-01', startTime: '10:00', endTime: '11:00' }),
-  booking({ id: 'nueva', startsAt: '2026-12-09T15:00:00.000Z', date: '2026-12-09', startTime: '10:00', endTime: '11:00' }),
-]);
+export const makeReportMovementRows = () => [
+  booking({
+    id: 'vieja',
+    startsAt: '2026-12-01T15:00:00.000Z',
+    date: '2026-12-01',
+    startTime: '10:00',
+    endTime: '11:00',
+  }),
+  booking({
+    id: 'nueva',
+    startsAt: '2026-12-09T15:00:00.000Z',
+    date: '2026-12-09',
+    startTime: '10:00',
+    endTime: '11:00',
+  }),
+];
 
 export const makeCustomerLabel = () => ({ displayName: '  ', email: 'sin-nombre@test' });
 

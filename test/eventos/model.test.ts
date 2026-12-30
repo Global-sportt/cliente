@@ -94,6 +94,13 @@ describe('eventos/model importes', () => {
       error: 'El costo admite como máximo dos decimales.',
     });
   });
+
+  it('conserva la precisión con importes grandes en monedas de tres decimales', () => {
+    expect(parseFeeToMinor('8796093022208.001', 'KWD')).toEqual({ minor: 8796093022208001 });
+    expect(parseFeeToMinor('9999999999999999.999', 'KWD')).toEqual({
+      error: 'El costo no es un monto válido.',
+    });
+  });
 });
 
 describe('eventos/model formulario de competencia', () => {

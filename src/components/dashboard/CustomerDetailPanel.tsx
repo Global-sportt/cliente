@@ -169,7 +169,7 @@ export function CustomerDetailPanel({
         message:
           updated.status === 'closed'
             ? 'El abono saldó el saldo y el crédito quedó cerrado.'
-            : `Saldo pendiente: ${formatMinor(updated.balanceMinor)}.`,
+            : `Saldo pendiente: ${formatMinor(updated.balanceMinor, updated.currency)}.`,
       });
       await invalidateList(variables.establishmentId);
     },
@@ -267,15 +267,15 @@ export function CustomerDetailPanel({
           <dl className="credit-totals" aria-label="Totales del crédito">
             <div>
               <dt>Total</dt>
-              <dd>{formatMinor(credit.totalMinor)}</dd>
+              <dd>{formatMinor(credit.totalMinor, credit.currency)}</dd>
             </div>
             <div>
               <dt>Abonado</dt>
-              <dd>{formatMinor(credit.paidMinor)}</dd>
+              <dd>{formatMinor(credit.paidMinor, credit.currency)}</dd>
             </div>
             <div className={settled ? 'credit-total-zero' : undefined}>
               <dt>Saldo</dt>
-              <dd>{formatMinor(balanceMinor)}</dd>
+              <dd>{formatMinor(balanceMinor, credit.currency)}</dd>
             </div>
           </dl>
 
@@ -313,7 +313,9 @@ export function CustomerDetailPanel({
                           </span>
                         </td>
                         <td>{CREDIT_PAYMENT_METHOD_LABEL[item.method]}</td>
-                        <td className="report-money">{formatMinor(item.amountMinor)}</td>
+                        <td className="report-money">
+                          {formatMinor(item.amountMinor, credit.currency)}
+                        </td>
                         <td>{item.note?.trim() || '—'}</td>
                       </tr>
                     ))}
@@ -392,7 +394,7 @@ export function CustomerDetailPanel({
                   onClick={fillFullBalance}
                   disabled={payment.isPending}
                 >
-                  Abonar saldo total ({formatMinor(balanceMinor)})
+                  Abonar saldo total ({formatMinor(balanceMinor, credit.currency)})
                 </button>
               </div>
               {payment.isError ? (
@@ -416,7 +418,7 @@ export function CustomerDetailPanel({
           {credit.status === 'open' && !settled ? (
             <p className="credit-payment-hint" id="credit-close-gate">
               {canManage
-                ? `Solo podrás cerrar el crédito cuando el saldo llegue a cero. Saldo actual: ${formatMinor(balanceMinor)}.`
+                ? `Solo podrás cerrar el crédito cuando el saldo llegue a cero. Saldo actual: ${formatMinor(balanceMinor, credit.currency)}.`
                 : 'Tu grupo puede consultar el crédito, pero no registrar abonos.'}
             </p>
           ) : null}

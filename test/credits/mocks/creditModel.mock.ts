@@ -63,10 +63,32 @@ export const makeOpenCanCloseCredit2 = () => ({ status: 'open' as const, balance
 
 export const makeClosedCanCloseCredit = () => ({ status: 'closed' as const, balanceMinor: '0' });
 
-export const makeClosedSummarizeCredits = () => ([
+export const makeClosedSummarizeCredits = () => [
   credit(),
-  credit({ id: 'cr-2', status: 'closed' as const, paidMinor: '9000000', balanceMinor: '0' }),
-]);
+  credit({
+    id: 'cr-2',
+    status: 'closed' as const,
+    paidMinor: '9000000',
+    balanceMinor: '0',
+  }),
+];
+
+export const makeMixedSummarizeCredits = () => [
+  credit(),
+  credit({
+    id: 'cr-usd',
+    currency: 'USD',
+    totalMinor: '10000',
+    paidMinor: '4000',
+    balanceMinor: '6000',
+  }),
+  credit({
+    id: 'cr-2',
+    totalMinor: '10000',
+    paidMinor: '0',
+    balanceMinor: '10000',
+  }),
+];
 
 export const mockCompletedYears = '1990-04-18';
 
@@ -87,7 +109,7 @@ export const sampleData = {
   amountInput: ' 1 200 ',
   zeroAmount: '0',
   emptyText: '',
-  amountInput2: '6000000',
+  amountInput2: '60000',
   negativeAmount: '-100',
   pesosToMinorInput: '+100',
   negativeAmount2: '-45.000',
@@ -115,3 +137,14 @@ export const sampleData = {
   amountInput6: '60001',
   amountInput7: '60000',
 } as const;
+
+export const scaledCreditInputs = [
+  { currency: 'KWD', text: '1.000.000', minor: '1000000000' },
+  { currency: 'CLF', text: '1.000.000', minor: '10000000000' },
+  { currency: 'KWD', text: '1,000,000', minor: '1000000000' },
+  { currency: 'CLF', text: '1,000,000', minor: '10000000000' },
+  { currency: 'KWD', text: '1500,500', minor: '1500500' },
+  { currency: 'CLF', text: '1500,5000', minor: '15005000' },
+  { currency: 'KWD', text: '1.000', minor: '1000' },
+  { currency: 'CLF', text: '1.000', minor: '10000' },
+];

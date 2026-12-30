@@ -190,6 +190,14 @@ export function DashboardLayout() {
           {isMaster && (
             <>
               <NavLink
+                to="/panel/admin/establecimientos"
+                className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
+                onClick={() => setNavOpen(false)}
+              >
+                <NavIcon name="store" />
+                Mis establecimientos
+              </NavLink>
+              <NavLink
                 to="/panel/admin/planes"
                 className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
                 onClick={() => setNavOpen(false)}

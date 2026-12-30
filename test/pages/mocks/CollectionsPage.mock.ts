@@ -40,7 +40,7 @@ export function reportFor(
   overrides: Partial<MonthlyReportResponse> = {},
 ): MonthlyReportResponse {
   const bookings: MonthlyReportBooking[] = [
-    booking(month, 3, 'cancelled-13', 'cancelled', 'card', '700000', 'Cliente 13'),
+    booking(month, 3, 'cancelled-13', 'cancelled', 'card', '7000', 'Cliente 13'),
     ...Array.from({ length: 11 }, (_, index) =>
       booking(
         month,
@@ -48,16 +48,14 @@ export function reportFor(
         `cash-${index + 1}`,
         'confirmed',
         'cash',
-        '1000000',
+        '10000',
         `Cliente ${String(index + 1).padStart(2, '0')}`,
-        index === 4
-          ? { originalMinor: '1100000', discountMinor: '100000' }
-          : {},
+        index === 4 ? { originalMinor: '11000', discountMinor: '1000' } : {},
       ),
     ),
-    booking(month, 15, 'transfer-12', 'completed', 'transfer', '500000', 'Cliente 12'),
-    booking(month, 16, 'card-14', 'no_show', 'card', '300000', 'Cliente 14'),
-    booking(month, 17, 'cash-1b', 'confirmed', 'cash', '1000000', 'Cliente 01'),
+    booking(month, 15, 'transfer-12', 'completed', 'transfer', '5000', 'Cliente 12'),
+    booking(month, 16, 'card-14', 'no_show', 'card', '3000', 'Cliente 14'),
+    booking(month, 17, 'cash-1b', 'confirmed', 'cash', '10000', 'Cliente 01'),
   ];
 
   return {
@@ -71,20 +69,20 @@ export function reportFor(
     summary: {
       nonCancelled: {
         count: 14,
-        amountMinor: '12800000',
+        amountMinor: '128000',
         byPaymentMethod: {
-          cash: { count: 12, amountMinor: '12000000' },
-          transfer: { count: 1, amountMinor: '500000' },
-          card: { count: 1, amountMinor: '300000' },
+          cash: { count: 12, amountMinor: '120000' },
+          transfer: { count: 1, amountMinor: '5000' },
+          card: { count: 1, amountMinor: '3000' },
         },
       },
       cancelled: {
         count: 1,
-        amountMinor: '700000',
+        amountMinor: '7000',
         byPaymentMethod: {
           cash: { count: 0, amountMinor: '0' },
           transfer: { count: 0, amountMinor: '0' },
-          card: { count: 1, amountMinor: '700000' },
+          card: { count: 1, amountMinor: '7000' },
         },
       },
     },
@@ -96,14 +94,14 @@ export function reportFor(
 export function money(minor: number): RegExp {
   const digits = new Intl.NumberFormat('es-CO', {
     maximumFractionDigits: 0,
-  }).format(minor / 100);
+  }).format(minor);
   return new RegExp(`\\$\\s${digits.replace(/\./g, '\\.')}`);
 }
 
-export const makeActiveMemberships = () => ([
+export const makeActiveMemberships = () => [
   { id: 'est-1', name: 'Cancha Norte', status: 'active' as const },
   { id: 'est-2', name: 'Club Sur', status: 'active' as const },
-]);
+];
 
 export const mockSlug = 'sede';
 

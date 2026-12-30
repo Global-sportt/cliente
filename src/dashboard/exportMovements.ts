@@ -1,3 +1,4 @@
+import { currencyExponent } from '../lib/money';
 import type { PaymentLedgerEntry } from '../api/payments';
 import type { Booking, BookingStatus, PaymentMethod } from '../api/venue';
 import type { SheetData } from 'write-excel-file/browser';
@@ -86,12 +87,13 @@ export function movementRows(
         payment: PAYMENT_METHOD_LABEL[booking.paymentMethod],
         statusCode: booking.status,
         paymentMethod: booking.paymentMethod,
-        amount: Number(booking.totalMinor) / 100,
+        amount: Number(booking.totalMinor) / 10 ** currencyExponent(booking.currency),
         // La reserva trae `discountMinor` cuando aplicó un código; el importe
         // original se reconstruye sumándolo al cobrado.
-        discount: Number(booking.discountMinor ?? 0) / 100,
+        discount: Number(booking.discountMinor ?? 0) / 10 ** currencyExponent(booking.currency),
         baseAmount:
-          (Number(booking.totalMinor) + Number(booking.discountMinor ?? 0)) / 100,
+          (Number(booking.totalMinor) + Number(booking.discountMinor ?? 0)) /
+          10 ** currencyExponent(booking.currency),
         currency: booking.currency,
         code: booking.publicCode,
       };
@@ -134,11 +136,13 @@ export function movementRowsFromLedger(
         payment: PAYMENT_METHOD_LABEL[entry.paymentMethod],
         statusCode: entry.status,
         paymentMethod: entry.paymentMethod,
-        amount: Number(entry.totalMinor) / 100,
+        amount: Number(entry.totalMinor) / 10 ** currencyExponent(entry.currency),
         // `discountMinor` viaja siempre (`'0'` sin código): el ledger conserva
         // el importe original y el cobrado, sin recalcular nada en el cliente.
-        discount: Number(entry.discountMinor) / 100,
-        baseAmount: (Number(entry.totalMinor) + Number(entry.discountMinor)) / 100,
+        discount: Number(entry.discountMinor) / 10 ** currencyExponent(entry.currency),
+        baseAmount:
+          (Number(entry.totalMinor) + Number(entry.discountMinor)) /
+          10 ** currencyExponent(entry.currency),
         currency: entry.currency,
         code: entry.publicCode,
       };
@@ -194,7 +198,7 @@ export function recaudoSummary(bookings: readonly Booking[]): RecaudoSummary {
   };
 
   for (const booking of bookings) {
-    const amount = Number(booking.totalMinor) / 100;
+    const amount = Number(booking.totalMinor) / 10 ** currencyExponent(booking.currency);
     if (booking.status === 'cancelled') {
       summary.cancelled += amount;
       summary.cancelledCount += 1;
@@ -237,7 +241,7 @@ export function recaudoSummaryFromLedger(
   };
 
   for (const entry of entries) {
-    const amount = Number(entry.totalMinor) / 100;
+    const amount = Number(entry.totalMinor) / 10 ** currencyExponent(entry.currency);
     if (entry.status === 'cancelled') {
       summary.cancelled += amount;
       summary.cancelledCount += 1;
@@ -262,6 +266,12 @@ export function recaudoSummaryFromLedger(
   return summary;
 }
 
+/** Formato numérico de Excel con los decimales de la moneda del importe. */
+function amountFormat(currency: string): string {
+  const decimals = currencyExponent(currency);
+  return decimals > 0 ? `#,##0.${'0'.repeat(decimals)}` : '#,##0';
+}
+
 /** Genera y descarga el .xlsx en el navegador; la librería se carga al hacer clic. */
 export async function downloadMovementsXlsx(
   rows: readonly MovementRow[],
@@ -281,7 +291,7 @@ export async function downloadMovementsXlsx(
       cell: (row: MovementRow) => ({
         value: row.amount,
         type: Number,
-        format: '#,##0.00',
+        format: amountFormat(row.currency),
       }),
     },
     { header: 'Moneda', width: 9, cell: (row: MovementRow) => row.currency },
@@ -298,8 +308,10 @@ export async function downloadRecaudoXlsx(
   rows: readonly MovementRow[],
   summary: RecaudoSummary,
   fileName: string,
+  currency: string,
 ): Promise<void> {
   const { default: writeXlsxFile } = await import('write-excel-file/browser');
+  const summaryFormat = amountFormat(currency);
 
   const movements: SheetData = [
     ['Fecha', 'Cancha', 'Horario', 'Cliente', 'Valor', 'Pago', 'Estado'],
@@ -308,7 +320,7 @@ export async function downloadRecaudoXlsx(
       row.court,
       row.schedule,
       row.client,
-      { value: row.amount, type: Number, format: '#,##0.00' },
+      { value: row.amount, type: Number, format: amountFormat(row.currency) },
       row.payment,
       row.status,
     ]),
@@ -316,11 +328,11 @@ export async function downloadRecaudoXlsx(
 
   const resumen: SheetData = [
     ['Concepto', 'Monto', 'Reservas'],
-    ['Total recaudado', { value: summary.total, type: Number, format: '#,##0.00' }, summary.revenueCount],
-    ['Efectivo', { value: summary.cash, type: Number, format: '#,##0.00' }, summary.cashCount],
-    ['Transferencia', { value: summary.transfer, type: Number, format: '#,##0.00' }, summary.transferCount],
-    ['Tarjeta', { value: summary.card, type: Number, format: '#,##0.00' }, summary.cardCount],
-    ['Canceladas', { value: summary.cancelled, type: Number, format: '#,##0.00' }, summary.cancelledCount],
+    ['Total recaudado', { value: summary.total, type: Number, format: summaryFormat }, summary.revenueCount],
+    ['Efectivo', { value: summary.cash, type: Number, format: summaryFormat }, summary.cashCount],
+    ['Transferencia', { value: summary.transfer, type: Number, format: summaryFormat }, summary.transferCount],
+    ['Tarjeta', { value: summary.card, type: Number, format: summaryFormat }, summary.cardCount],
+    ['Canceladas', { value: summary.cancelled, type: Number, format: summaryFormat }, summary.cancelledCount],
   ];
 
   await writeXlsxFile([
