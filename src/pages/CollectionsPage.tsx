@@ -269,6 +269,7 @@ export function CollectionsPage() {
         rows,
         recaudoSummaryFromReport(report.summary, report.period.currency),
         `recaudo-${slugify(nombre)}-${report.period.from}-${report.period.to}-${suffix}.xlsx`,
+        report.period.currency,
       );
       toast.success({
         title: 'Excel listo',

@@ -266,6 +266,12 @@ export function recaudoSummaryFromLedger(
   return summary;
 }
 
+/** Formato numérico de Excel con los decimales de la moneda del importe. */
+function amountFormat(currency: string): string {
+  const decimals = currencyExponent(currency);
+  return decimals > 0 ? `#,##0.${'0'.repeat(decimals)}` : '#,##0';
+}
+
 /** Genera y descarga el .xlsx en el navegador; la librería se carga al hacer clic. */
 export async function downloadMovementsXlsx(
   rows: readonly MovementRow[],
@@ -285,7 +291,7 @@ export async function downloadMovementsXlsx(
       cell: (row: MovementRow) => ({
         value: row.amount,
         type: Number,
-        format: '#,##0.00',
+        format: amountFormat(row.currency),
       }),
     },
     { header: 'Moneda', width: 9, cell: (row: MovementRow) => row.currency },
@@ -302,8 +308,10 @@ export async function downloadRecaudoXlsx(
   rows: readonly MovementRow[],
   summary: RecaudoSummary,
   fileName: string,
+  currency: string,
 ): Promise<void> {
   const { default: writeXlsxFile } = await import('write-excel-file/browser');
+  const summaryFormat = amountFormat(currency);
 
   const movements: SheetData = [
     ['Fecha', 'Cancha', 'Horario', 'Cliente', 'Valor', 'Pago', 'Estado'],
@@ -312,7 +320,7 @@ export async function downloadRecaudoXlsx(
       row.court,
       row.schedule,
       row.client,
-      { value: row.amount, type: Number, format: '#,##0.00' },
+      { value: row.amount, type: Number, format: amountFormat(row.currency) },
       row.payment,
       row.status,
     ]),
@@ -320,11 +328,11 @@ export async function downloadRecaudoXlsx(
 
   const resumen: SheetData = [
     ['Concepto', 'Monto', 'Reservas'],
-    ['Total recaudado', { value: summary.total, type: Number, format: '#,##0.00' }, summary.revenueCount],
-    ['Efectivo', { value: summary.cash, type: Number, format: '#,##0.00' }, summary.cashCount],
-    ['Transferencia', { value: summary.transfer, type: Number, format: '#,##0.00' }, summary.transferCount],
-    ['Tarjeta', { value: summary.card, type: Number, format: '#,##0.00' }, summary.cardCount],
-    ['Canceladas', { value: summary.cancelled, type: Number, format: '#,##0.00' }, summary.cancelledCount],
+    ['Total recaudado', { value: summary.total, type: Number, format: summaryFormat }, summary.revenueCount],
+    ['Efectivo', { value: summary.cash, type: Number, format: summaryFormat }, summary.cashCount],
+    ['Transferencia', { value: summary.transfer, type: Number, format: summaryFormat }, summary.transferCount],
+    ['Tarjeta', { value: summary.card, type: Number, format: summaryFormat }, summary.cardCount],
+    ['Canceladas', { value: summary.cancelled, type: Number, format: summaryFormat }, summary.cancelledCount],
   ];
 
   await writeXlsxFile([
