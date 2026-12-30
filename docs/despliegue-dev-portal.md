@@ -287,54 +287,73 @@ fi
 ```
 
 **5. Salud con el lock aún abierto.** Sin cerrar el descriptor del lock (fd 9),
-exige que `docker compose ps -q site` termine bien y devuelva exactamente un
-contenedor, que esté ejecutándose, sano (sin healthcheck o `healthy`), con
-imagen `OLD_IMAGE`, y que `docker image inspect -f '{{.Id}}' "$SITE_IMAGE"`
-coincida con `$OLD_IMAGE`. La comprobación HTTP solo es válida si `curl` termina
-con éxito y el HTML cumple el mismo criterio `coincide_portal`: marca exacta si
-`OLD_SHA` está presente, o `id="root"` y ausencia de `deploy-sha` si está vacío.
-No aceptes HTML parcial de un `curl` fallido. Después se puede cerrar la shell
-para liberar el lock. No borrar `.shift-recovery-pair`, `.deploy-rollback-*` ni
-otros marcadores ajenos:
+ejecuta la verificación dentro de funciones invocadas desde condicionales para
+que ningún fallo termine la shell ni libere el lock. En cada reintento consulta
+`docker compose ps -q site`: un error del comando, la ausencia temporal de
+contenedor o un contenedor que no esté ejecutándose cuentan como intento fallido.
+Cuando haya exactamente un contenedor válido, exige que su imagen sea
+`OLD_IMAGE` y que esté sano (sin healthcheck o `healthy`); además comprueba que
+`docker image inspect -f '{{.Id}}' "$SITE_IMAGE"` coincida con `$OLD_IMAGE`. La
+comprobación HTTP solo es válida si `curl` termina con éxito y el HTML cumple el
+mismo criterio `coincide_portal`: marca exacta si `OLD_SHA` está presente, o
+`id="root"` y ausencia de `deploy-sha` si está vacío. No aceptes HTML parcial de
+un `curl` fallido. Si la verificación final no queda sana, muestra el diagnóstico
+y conserva esta shell y el descriptor abiertos hasta completar la recuperación;
+solo cierra la shell cuando la verificación haya terminado con éxito. No borrar
+`.shift-recovery-pair`, `.deploy-rollback-*` ni otros marcadores ajenos:
 
 ```bash
-if ! FINAL_PS_OUTPUT=$(docker compose ps -q site); then
-  echo "No se pudo comprobar site; no liberar el lock." >&2
-  exit 1
-fi
-FINAL_SITE_IDS=()
-while IFS= read -r id; do
-  if [ -n "$id" ]; then
-    FINAL_SITE_IDS+=("$id")
+verificar_imagen_canonica() {
+  local canonical_id
+  if ! canonical_id=$(docker image inspect -f '{{.Id}}' "$SITE_IMAGE" 2>/dev/null); then
+    echo "No se pudo inspeccionar la imagen canónica $SITE_IMAGE." >&2
+    return 1
   fi
-done <<< "$FINAL_PS_OUTPUT"
-[ "${#FINAL_SITE_IDS[@]}" -eq 1 ]
-[[ "${FINAL_SITE_IDS[0]}" =~ ^[0-9a-f]{12,64}$ ]]
-FINAL_ID=${FINAL_SITE_IDS[0]}
-FINAL_IMAGE=$(docker inspect -f '{{.Image}}' "$FINAL_ID")
-[ "$FINAL_IMAGE" = "$OLD_IMAGE" ]
-FINAL_RUNNING=$(docker inspect -f '{{.State.Running}}' "$FINAL_ID")
-[ "$FINAL_RUNNING" = "true" ]
-[ "$(docker image inspect -f '{{.Id}}' "$SITE_IMAGE")" = "$OLD_IMAGE" ]
+  if [ "$canonical_id" != "$OLD_IMAGE" ]; then
+    echo "La imagen canónica $SITE_IMAGE no coincide con $OLD_IMAGE." >&2
+    return 1
+  fi
+}
 
-ready=0
-for intento in $(seq 1 20); do
-  FINAL_RUNNING=$(docker inspect -f '{{.State.Running}}' "$FINAL_ID")
-  FINAL_HEALTH=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$FINAL_ID")
-  if [ "$FINAL_RUNNING" = "true" ] &&
-    { [ -z "$FINAL_HEALTH" ] || [ "$FINAL_HEALTH" = "healthy" ]; }; then
-    if html=$(curl -fsS -m 10 "$SITE_URL"); then
-      if coincide_portal "$html"; then
-        ready=1
-        break
+verificar_salud_final() {
+  local attempt ps_output site_ids=() final_id final_image running health html
+  for attempt in $(seq 1 20); do
+    if ps_output=$(docker compose ps -q site 2>/dev/null); then
+      site_ids=()
+      while IFS= read -r id; do
+        if [ -n "$id" ]; then
+          site_ids+=("$id")
+        fi
+      done <<< "$ps_output"
+      if [ "${#site_ids[@]}" -eq 1 ] && [[ "${site_ids[0]}" =~ ^[0-9a-f]{12,64}$ ]]; then
+        final_id=${site_ids[0]}
+        if running=$(docker inspect -f '{{.State.Running}}' "$final_id" 2>/dev/null) &&
+          final_image=$(docker inspect -f '{{.Image}}' "$final_id" 2>/dev/null) &&
+          health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$final_id" 2>/dev/null) &&
+          [ "$running" = "true" ] &&
+          [ "$final_image" = "$OLD_IMAGE" ] &&
+          { [ -z "$health" ] || [ "$health" = "healthy" ]; } &&
+          html=$(curl -fsS -m 10 "$SITE_URL") &&
+          coincide_portal "$html"; then
+          return 0
+        fi
       fi
     fi
-  fi
-  if [ "$intento" -lt 20 ]; then
-    sleep 5
-  fi
-done
-[ "$ready" -eq 1 ]
+    if [ "$attempt" -lt 20 ]; then
+      sleep 5
+    fi
+  done
+  echo "No se pudo verificar site sano con la imagen $OLD_IMAGE; el lock sigue abierto." >&2
+  return 1
+}
+
+if ! verificar_imagen_canonica; then
+  echo "Etiqueta canónica incorrecta; conserva esta shell abierta (fd 9) hasta completar la recuperación." >&2
+elif ! verificar_salud_final; then
+  echo "Verificación final fallida; conserva esta shell abierta (fd 9) hasta completar la recuperación." >&2
+else
+  echo "Verificación final correcta; puedes cerrar la shell para liberar el lock."
+fi
 ```
 
 ## Pruebas automatizadas
@@ -351,9 +370,16 @@ done
   parcial).
 - `test/deploy/deployWorkflow.test.ts`: ejecuta el `run` real del gate con un
   `npm` doble temporal (valida argumentos y que se invocó) y alimenta la
-  simulación con su resultado real, tanto en error como en éxito; comprueba que
-  build y SSH quedan bloqueados sin `|| true` ni `continue-on-error`, y el
-  transporte de argumentos por SSH con URL que contiene `&`, espacios y comillas.
+  simulación con su resultado real, tanto en error como en éxito; deriva del
+  workflow todos los pasos con `ssh`, `scp` o `deploy-dev-site.sh` y comprueba
+  que ninguno se ejecuta si falla el gate, incluidos pasos SSH inyectados antes
+  del gate o con `always()` después; también valida el transporte de argumentos
+  por SSH con URL que contiene `&`, espacios y comillas.
+- `test/deploy/despliegueRunbook.test.ts`: ejecuta con dobles el bloque de
+  verificación final del runbook y comprueba que reintenta ante errores
+  transitorios de `docker compose ps`, ausencia de `site`, contenedor no sano o
+  imagen incorrecta; si la verificación falla, conserva la shell y el lock
+  abiertos con diagnóstico.
 - `npm run test:shift-contract`: gate funcional del PR #38; falla en `develop`
   (4/4 pruebas) y pasa cuando se superponen los archivos del gate sobre una
   copia temporal de la rama `fix/caja-contrato-recuperacion` (4/4), sin

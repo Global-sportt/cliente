@@ -180,6 +180,37 @@ function simulateSteps(
   return executed;
 }
 
+const hostAccessPattern = /(?:^|[\s;&|])(?:ssh|scp)(?:\s|$)|deploy-dev-site\.sh/;
+
+function hostAccessSteps(steps: WorkflowStep[]) {
+  return steps
+    .filter((step) => step.run && hostAccessPattern.test(step.run))
+    .map((step) => step.name);
+}
+
+function findHostAccessAfterGateFailure(
+  steps: WorkflowStep[],
+  failedExecution: string[],
+) {
+  const hostSteps = hostAccessSteps(steps);
+  return {
+    hostSteps,
+    offenders: failedExecution.filter((name) => hostSteps.includes(name)),
+  };
+}
+
+function insertStepBefore(
+  source: string,
+  anchorName: string,
+  stepYaml: string,
+) {
+  const marker = `      - name: ${anchorName}\n`;
+  if (!source.includes(marker)) {
+    throw new Error(`No se encontró el paso ancla: ${anchorName}`);
+  }
+  return source.replace(marker, `${stepYaml}${marker}`);
+}
+
 function setupWorkflowEnv() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cliente-workflow-'));
   tempDirs.push(root);
@@ -285,6 +316,18 @@ describe('workflow Deploy dev', () => {
         `no debe ejecutarse "${stepName}" cuando falla el gate`,
       ).not.toContain(stepName);
     }
+    const hostAccess = findHostAccessAfterGateFailure(steps, failedExecution);
+    expect(hostAccess.hostSteps).toEqual(
+      expect.arrayContaining([
+        'Despertar la instancia',
+        'Copiar el paquete y el script',
+        'Desplegar, comprobar salud y revertir',
+      ]),
+    );
+    expect(
+      hostAccess.offenders,
+      'ningún paso con ssh/scp/deploy-dev-site.sh puede ejecutarse si falla el gate',
+    ).toEqual([]);
 
     const successRun = runGateRun(gate?.run ?? '', 0);
     expect(successRun.result.status, successRun.result.stderr).toBe(0);
@@ -302,6 +345,52 @@ describe('workflow Deploy dev', () => {
     expect(successExecution.indexOf('Desplegar, comprobar salud y revertir')).toBeGreaterThan(
       successExecution.indexOf('Typecheck y build'),
     );
+  });
+
+  it('rechaza pasos con acceso al host si falla el gate, en cualquier posición o con always()', () => {
+    const gateName = 'Verificar contrato de caja del portal';
+    const alwaysSsh = [
+      '      - name: SSH siempre tras el gate',
+      '        if: always()',
+      '        run: ssh deploy@host true',
+      '',
+    ].join('\n');
+    const ordinarySsh = [
+      '      - name: SSH ordinario antes del gate',
+      '        run: ssh deploy@host true',
+      '',
+    ].join('\n');
+
+    const mutations = [
+      {
+        label: 'paso SSH con always() después del gate',
+        source: insertStepBefore(workflow, 'Typecheck y build', alwaysSsh),
+        expectedStep: 'SSH siempre tras el gate',
+      },
+      {
+        label: 'paso SSH ordinario antes del gate',
+        source: insertStepBefore(
+          workflow,
+          'Verificar contrato de caja del portal',
+          ordinarySsh,
+        ),
+        expectedStep: 'SSH ordinario antes del gate',
+      },
+    ];
+
+    for (const mutation of mutations) {
+      const mutatedSteps = parseDeploySteps(mutation.source);
+      const failedExecution = simulateSteps(mutatedSteps, {
+        [gateName]: { ok: false },
+      });
+      const { hostSteps, offenders } = findHostAccessAfterGateFailure(
+        mutatedSteps,
+        failedExecution,
+      );
+      expect(hostSteps, mutation.label).toContain(mutation.expectedStep);
+      expect(failedExecution, mutation.label).toContain(mutation.expectedStep);
+      expect(offenders, mutation.label).toContain(mutation.expectedStep);
+    }
   });
 
   it('transporta por SSH argumentos con &, espacios y comillas sin reinterpretarlos', () => {
