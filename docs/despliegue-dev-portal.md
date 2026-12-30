@@ -222,44 +222,50 @@ fi
 
 **4. Imagen y etiqueta canónica.** Ejecuta `docker compose ps -q site` sin
 `mapfile` ni sustitución de procesos para no perder su código de salida. Si el
-comando falla o devuelve varios IDs, aborta antes de mutar etiquetas o
-contenedores. Con 0 IDs (no hay `site` activo), recrea el servicio desde
-`OLD_IMAGE`; con 1 ID inspecciona su imagen, estado y salud, y solo recrea si no
-está ejecutándose sano con `OLD_IMAGE`. Resuelve la etiqueta canónica real como
-en `scripts/deploy/deploy-dev-site.sh` (`services.site.image` de
+comando falla o devuelve varios IDs, la función devuelve error antes de mutar
+etiquetas o contenedores. Con 0 IDs (no hay `site` activo), recrea el servicio
+desde `OLD_IMAGE`; con 1 ID inspecciona su imagen, estado y salud, y solo recrea
+si no está ejecutándose sano con `OLD_IMAGE`. Resuelve la etiqueta canónica real
+como en `scripts/deploy/deploy-dev-site.sh` (`services.site.image` de
 `docker compose config --format json` o `{name}-site:latest` si no está
 definida), etiqueta `OLD_IMAGE` también con ella y conserva la etiqueta de
-reversión:
+reversión. La recuperación va en una función llamada desde un condicional y con
+`|| return 1` en cada comando crítico para que un fallo no termine la shell ni
+libere el lock (fd 9) después de haber restaurado `web/dist`; ejecuta el paso 5
+solo si `RECUPERACION_OK=1`:
 
 ```bash
-if ! PS_OUTPUT=$(docker compose ps -q site); then
-  echo "No se pudo listar el servicio site; no mutar." >&2
-  exit 1
-fi
-SITE_IDS=()
-while IFS= read -r id; do
-  if [ -n "$id" ]; then
-    SITE_IDS+=("$id")
+recuperar_site() {
+  local ps_output current_image current_running current_health
+  local site_ids=()
+
+  if ! ps_output=$(docker compose ps -q site); then
+    echo "No se pudo listar el servicio site; no mutar." >&2
+    return 1
   fi
-done <<< "$PS_OUTPUT"
-if [ "${#SITE_IDS[@]}" -gt 1 ]; then
-  echo "Hay varios contenedores site; no mutar." >&2
-  exit 1
-fi
-RECREATE_SITE=1
-if [ "${#SITE_IDS[@]}" -eq 1 ]; then
-  [[ "${SITE_IDS[0]}" =~ ^[0-9a-f]{12,64}$ ]]
-  CURRENT_IMAGE=$(docker inspect -f '{{.Image}}' "${SITE_IDS[0]}")
-  [[ "$CURRENT_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
-  CURRENT_RUNNING=$(docker inspect -f '{{.State.Running}}' "${SITE_IDS[0]}")
-  CURRENT_HEALTH=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "${SITE_IDS[0]}")
-  if [ "$CURRENT_IMAGE" = "$OLD_IMAGE" ] &&
-    [ "$CURRENT_RUNNING" = "true" ] &&
-    { [ -z "$CURRENT_HEALTH" ] || [ "$CURRENT_HEALTH" = "healthy" ]; }; then
-    RECREATE_SITE=0
+  while IFS= read -r id; do
+    if [ -n "$id" ]; then
+      site_ids+=("$id")
+    fi
+  done <<< "$ps_output"
+  if [ "${#site_ids[@]}" -gt 1 ]; then
+    echo "Hay varios contenedores site; no mutar." >&2
+    return 1
   fi
-fi
-SITE_IMAGE=$(docker compose config --format json | python3 -c '
+  RECREATE_SITE=1
+  if [ "${#site_ids[@]}" -eq 1 ]; then
+    [[ "${site_ids[0]}" =~ ^[0-9a-f]{12,64}$ ]] || return 1
+    current_image=$(docker inspect -f '{{.Image}}' "${site_ids[0]}") || return 1
+    [[ "$current_image" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    current_running=$(docker inspect -f '{{.State.Running}}' "${site_ids[0]}") || return 1
+    current_health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "${site_ids[0]}") || return 1
+    if [ "$current_image" = "$OLD_IMAGE" ] &&
+      [ "$current_running" = "true" ] &&
+      { [ -z "$current_health" ] || [ "$current_health" = "healthy" ]; }; then
+      RECREATE_SITE=0
+    fi
+  fi
+  SITE_IMAGE=$(docker compose config --format json | python3 -c '
 import json
 import sys
 
@@ -271,35 +277,48 @@ if not isinstance(image, str) or not image.strip():
         sys.exit(1)
     image = f"{name}-site:latest"
 print(image.strip())
-')
-docker tag "$OLD_IMAGE" "$SITE_IMAGE"
-docker tag "$OLD_IMAGE" portal-dev-site:rollback-manual
-if [ "$RECREATE_SITE" -eq 1 ]; then
-  cat > .portal-compose-rollback.yml <<'YAML'
+') || return 1
+  docker tag "$OLD_IMAGE" "$SITE_IMAGE" || return 1
+  docker tag "$OLD_IMAGE" portal-dev-site:rollback-manual || return 1
+  if [ "$RECREATE_SITE" -eq 1 ]; then
+    cat > .portal-compose-rollback.yml <<'YAML' || return 1
 services:
   site:
     image: portal-dev-site:rollback-manual
 YAML
-  docker compose -f docker-compose.yml -f .portal-compose-rollback.yml up -d \
-    --no-build --no-deps --pull never --force-recreate site
-  rm -f .portal-compose-rollback.yml
+    if ! docker compose -f docker-compose.yml -f .portal-compose-rollback.yml up -d \
+      --no-build --no-deps --pull never --force-recreate site; then
+      rm -f .portal-compose-rollback.yml || true
+      return 1
+    fi
+    rm -f .portal-compose-rollback.yml || return 1
+  fi
+}
+
+RECUPERACION_OK=0
+if recuperar_site; then
+  RECUPERACION_OK=1
+else
+  echo "Falló la recuperación del paso 4; conserva esta shell abierta (fd 9) y no ejecutes el paso 5." >&2
 fi
 ```
 
 **5. Salud con el lock aún abierto.** Sin cerrar el descriptor del lock (fd 9),
-ejecuta la verificación dentro de funciones invocadas desde condicionales para
-que ningún fallo termine la shell ni libere el lock. En cada reintento consulta
-`docker compose ps -q site`: un error del comando, la ausencia temporal de
-contenedor o un contenedor que no esté ejecutándose cuentan como intento fallido.
-Cuando haya exactamente un contenedor válido, exige que su imagen sea
-`OLD_IMAGE` y que esté sano (sin healthcheck o `healthy`); además comprueba que
-`docker image inspect -f '{{.Id}}' "$SITE_IMAGE"` coincida con `$OLD_IMAGE`. La
-comprobación HTTP solo es válida si `curl` termina con éxito y el HTML cumple el
-mismo criterio `coincide_portal`: marca exacta si `OLD_SHA` está presente, o
-`id="root"` y ausencia de `deploy-sha` si está vacío. No aceptes HTML parcial de
-un `curl` fallido. Si la verificación final no queda sana, muestra el diagnóstico
-y conserva esta shell y el descriptor abiertos hasta completar la recuperación;
-solo cierra la shell cuando la verificación haya terminado con éxito. No borrar
+ejecuta la verificación solo si `RECUPERACION_OK=1` y dentro de funciones
+invocadas desde condicionales para que ningún fallo termine la shell ni libere
+el lock. En cada reintento consulta `docker compose ps -q site`: un error del
+comando, la ausencia temporal de contenedor o un contenedor que no esté
+ejecutándose cuentan como intento fallido. Cuando haya exactamente un contenedor
+válido, exige que su imagen sea `OLD_IMAGE` y que esté sano (sin healthcheck o
+`healthy`); además comprueba que `docker image inspect -f '{{.Id}}' "$SITE_IMAGE"`
+coincida con `$OLD_IMAGE`. La comprobación HTTP usa `curl -fsS -m
+"${DEPLOY_HTTP_TIMEOUT:-10}"`: solo es válida si `curl` termina con éxito y el
+HTML cumple el mismo criterio `coincide_portal`: marca exacta si `OLD_SHA` está
+presente, o `id="root"` y ausencia de `deploy-sha` si está vacío. No aceptes
+HTML parcial de un `curl` fallido. Si el paso 4 no terminó con éxito o la
+verificación final no queda sana, muestra el diagnóstico y conserva esta shell
+y el descriptor abiertos hasta completar la recuperación; solo cierra la shell
+cuando la verificación haya terminado con éxito. No borrar
 `.shift-recovery-pair`, `.deploy-rollback-*` ni otros marcadores ajenos:
 
 ```bash
@@ -333,7 +352,7 @@ verificar_salud_final() {
           [ "$running" = "true" ] &&
           [ "$final_image" = "$OLD_IMAGE" ] &&
           { [ -z "$health" ] || [ "$health" = "healthy" ]; } &&
-          html=$(curl -fsS -m 10 "$SITE_URL") &&
+          html=$(curl -fsS -m "${DEPLOY_HTTP_TIMEOUT:-10}" "$SITE_URL") &&
           coincide_portal "$html"; then
           return 0
         fi
@@ -347,7 +366,9 @@ verificar_salud_final() {
   return 1
 }
 
-if ! verificar_imagen_canonica; then
+if [ "${RECUPERACION_OK:-0}" -ne 1 ]; then
+  echo "El paso 4 no terminó con éxito; no se ejecuta la verificación final. Conserva esta shell y el descriptor (fd 9) abiertos." >&2
+elif ! verificar_imagen_canonica; then
   echo "Etiqueta canónica incorrecta; conserva esta shell abierta (fd 9) hasta completar la recuperación." >&2
 elif ! verificar_salud_final; then
   echo "Verificación final fallida; conserva esta shell abierta (fd 9) hasta completar la recuperación." >&2
@@ -375,11 +396,14 @@ fi
   que ninguno se ejecuta si falla el gate, incluidos pasos SSH inyectados antes
   del gate o con `always()` después; también valida el transporte de argumentos
   por SSH con URL que contiene `&`, espacios y comillas.
-- `test/deploy/despliegueRunbook.test.ts`: ejecuta con dobles el bloque de
-  verificación final del runbook y comprueba que reintenta ante errores
-  transitorios de `docker compose ps`, ausencia de `site`, contenedor no sano o
-  imagen incorrecta; si la verificación falla, conserva la shell y el lock
-  abiertos con diagnóstico.
+- `test/deploy/despliegueRunbook.test.ts`: ejecuta con dobles los pasos 4 y 5
+  del runbook; comprueba que un fallo de recuperación conserva la shell y el
+  lock (fd 9 y exclusión con `flock`), que la verificación final se omite si el
+  paso 4 falló, que reintenta ante errores transitorios de `docker compose ps`,
+  ausencia de `site`, contenedor no sano o imagen incorrecta, y que los casos
+  HTTP negativos (401/403, error de red, timeout con HTML parcial y SHA
+  incorrecto) fallan con `curl` real o doble sin mostrar éxito ni liberar el
+  lock.
 - `npm run test:shift-contract`: gate funcional del PR #38; falla en `develop`
   (4/4 pruebas) y pasa cuando se superponen los archivos del gate sobre una
   copia temporal de la rama `fix/caja-contrato-recuperacion` (4/4), sin
