@@ -37,13 +37,21 @@ const fakeDockerSource = `import fs from 'node:fs';
 
 const config = JSON.parse(fs.readFileSync(process.env.FAKE_RUNBOOK_CONFIG, 'utf8'));
 const counterPath = process.env.FAKE_RUNBOOK_COUNTER;
-const counter = fs.existsSync(counterPath)
-  ? JSON.parse(fs.readFileSync(counterPath, 'utf8'))
-  : {};
+const recordCall = (kind, args) => {
+  const state = fs.existsSync(counterPath)
+    ? JSON.parse(fs.readFileSync(counterPath, 'utf8'))
+    : {};
+  state.calls = Array.isArray(state.calls) ? state.calls : [];
+  state.calls.push({ kind, args });
+  fs.writeFileSync(counterPath, JSON.stringify(state));
+};
 const nextEntry = (kind, sequence, fallback) => {
-  const index = counter[kind] ?? 0;
-  counter[kind] = index + 1;
-  fs.writeFileSync(counterPath, JSON.stringify(counter));
+  const state = fs.existsSync(counterPath)
+    ? JSON.parse(fs.readFileSync(counterPath, 'utf8'))
+    : {};
+  const index = state[kind] ?? 0;
+  state[kind] = index + 1;
+  fs.writeFileSync(counterPath, JSON.stringify(state));
   if (!Array.isArray(sequence) || sequence.length === 0) return fallback;
   return sequence[Math.min(index, sequence.length - 1)];
 };
@@ -55,9 +63,11 @@ const emit = (entry) => {
 
 const args = process.argv.slice(2);
 if (args[0] === 'compose' && args.includes('ps')) {
+  recordCall('ps', args);
   process.exit(emit(nextEntry('ps', config.ps, config.psDefault)));
 }
 if (args[0] === 'compose' && args.includes('config')) {
+  recordCall('config', args);
   process.stdout.write(
     config.composeConfig ??
       JSON.stringify({
@@ -68,21 +78,25 @@ if (args[0] === 'compose' && args.includes('config')) {
   process.exit(0);
 }
 if (args[0] === 'compose' && args.includes('up')) {
+  recordCall('up', args);
   process.exit(
     emit(nextEntry('up', config.up, config.upDefault ?? { status: 0 })),
   );
 }
 if (args[0] === 'tag') {
+  recordCall('tag', args);
   process.exit(
     emit(nextEntry('tag', config.tag, config.tagDefault ?? { status: 0 })),
   );
 }
 if (args[0] === 'image' && args[1] === 'inspect') {
+  recordCall('canonical', args);
   process.exit(
     emit(nextEntry('canonical', config.canonical, config.canonicalDefault)),
   );
 }
 if (args[0] === 'inspect') {
+  recordCall('inspect', args);
   const format = args[2];
   const id = args[3];
   const container = (config.containers ?? {})[id];
@@ -382,6 +396,36 @@ describe('runbook de reversión manual: paso 4', () => {
     expect(result.stdout).toContain('LOCK_HELD');
     expect(result.stderr).not.toContain('Falló la recuperación');
     expect(counter.up).toBe(1);
+    const calls = counter.calls ?? [];
+    expect(
+      calls
+        .filter((call) => call.kind === 'tag')
+        .map((call) => call.args),
+    ).toEqual([
+      ['tag', oldImage, 'portalproj-site:local'],
+      ['tag', oldImage, 'portal-dev-site:rollback-manual'],
+    ]);
+    expect(
+      calls
+        .filter((call) => call.kind === 'up')
+        .map((call) => call.args),
+    ).toEqual([
+      [
+        'compose',
+        '-f',
+        'docker-compose.yml',
+        '-f',
+        '.portal-compose-rollback.yml',
+        'up',
+        '-d',
+        '--no-build',
+        '--no-deps',
+        '--pull',
+        'never',
+        '--force-recreate',
+        'site',
+      ],
+    ]);
     expect(fs.existsSync(path.join(deployDir, '.portal-compose-rollback.yml'))).toBe(
       false,
     );

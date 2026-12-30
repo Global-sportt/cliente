@@ -34,8 +34,12 @@ incluye ese contrato y el gate falla a propósito sobre `develop`.
 
 Orden recomendado:
 
-1. Integrar el PR #38 en `develop`.
-2. Integrar este PR en `develop` (actualizando antes con `develop`).
+1. Desplegar la API con el portal actual fijado.
+2. Integrar el PR #38 en `develop`.
+3. Integrar este PR en `develop` (actualizando antes con `develop`).
+
+No intercalar despliegues de API durante el cambio al portal etiquetado
+`cash-v1`.
 
 Si este PR se integra antes que el #38, `deploy-dev` fallará en el paso
 `Verificar contrato de caja del portal` antes de conectar por SSH, construir la
