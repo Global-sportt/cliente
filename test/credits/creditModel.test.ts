@@ -188,6 +188,19 @@ describe('montos y saldo', () => {
     expect(amountToMinor(sampleData.amountWithComma, sampleData.currencyCOP)).toBeNull();
   });
 
+  it('respeta los decimales de monedas de 3 y 4 dígitos', () => {
+    expect(amountToMinor('1.000', 'KWD')).toBe('1000');
+    expect(amountToMinor('1.000.000', 'KWD')).toBe('1000000000');
+    expect(amountToMinor('1500,500', 'KWD')).toBe('1500500');
+    expect(amountToMinor('1,2345', 'CLF')).toBe('12345');
+    expect(amountToMinor('1.23', 'CLF')).toBe('12300');
+  });
+
+  it('rechaza fracciones con caracteres no numéricos', () => {
+    expect(amountToMinor("1,2'3", sampleData.currencyUSD)).toBeNull();
+    expect(amountToMinor("1,2'3", 'KWD')).toBeNull();
+  });
+
   it('formatea el saldo con los decimales de la moneda', () => {
     expect(minorToPesosInput(sampleData.amountInput2)).toBe('60000');
     expect(minorToPesosInput(sampleData.amountInput4, sampleData.currencyUSD)).toBe('1,50');

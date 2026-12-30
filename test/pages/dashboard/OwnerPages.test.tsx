@@ -37,7 +37,10 @@ const venueContext = vi.hoisted(() => ({ current: {} as Record<string, unknown> 
 const auth = vi.hoisted(() => ({
   user: makeOwnerUser(),
 }));
-const api = vi.hoisted(() => ({ changePassword: vi.fn() }));
+const api = vi.hoisted(() => ({
+  changePassword: vi.fn(),
+  fetchEstablishment: vi.fn(),
+}));
 
 vi.mock('../../../src/dashboard/useOwnerCourts', () => ({ useOwnerCourts: () => owner.current }));
 vi.mock('../../../src/dashboard/useOwnerDashboard', () => ({ useOwnerDashboard: () => dashboard.current }));
@@ -49,6 +52,10 @@ vi.mock('../../../src/auth/AuthProvider', () => ({
 vi.mock('../../../src/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/api/client')>();
   return { ...actual, changePassword: api.changePassword };
+});
+vi.mock('../../../src/api/establishments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/api/establishments')>();
+  return { ...actual, fetchEstablishment: api.fetchEstablishment };
 });
 
 import { ApiError } from '../../../src/api/client';
@@ -69,6 +76,7 @@ function renderPage(element: ReactElement) {
 describe('CourtsPage', () => {
   beforeEach(() => {
     owner.current = makeCurrent();
+    api.fetchEstablishment.mockReset();
   });
 
   it('lista las canchas con su estado y enlaces de sede', () => {
@@ -99,6 +107,55 @@ describe('CourtsPage', () => {
     owner.current = makeCurrent4();
     renderPage(<CourtsPage />);
     expect(screen.getByText('Todavía no tienes canchas registradas.')).toBeTruthy();
+  });
+
+  it('espera la moneda de la sede antes de abrir el formulario de cancha', async () => {
+    let resolveDetail: (value: Record<string, unknown>) => void = () => {};
+    api.fetchEstablishment.mockReturnValue(
+      new Promise((resolve) => {
+        resolveDetail = resolve;
+      }),
+    );
+    renderPage(<CourtsPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva cancha' }));
+    expect(screen.getByText('Cargando la moneda de la sede…')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Nueva cancha' })).toBeNull();
+    expect(api.fetchEstablishment).toHaveBeenCalledWith('est-1');
+
+    resolveDetail({ ...makeActiveCurrent().detail, currency: 'USD' });
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Nueva cancha' })).toBeTruthy();
+    });
+    expect(screen.queryByText('Cargando la moneda de la sede…')).toBeNull();
+  });
+
+  it('permite reintentar si no se pudo cargar la moneda de la sede', async () => {
+    api.fetchEstablishment.mockRejectedValue(
+      new ApiError(400, {
+        status: 400,
+        code: 'bad_request',
+        message: 'boom',
+      }),
+    );
+    renderPage(<CourtsPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva cancha' }));
+    await waitFor(() => {
+      expect(
+        screen.getByText('No pudimos cargar la configuración de la sede.'),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByRole('heading', { name: 'Nueva cancha' })).toBeNull();
+
+    api.fetchEstablishment.mockResolvedValue({
+      ...makeActiveCurrent().detail,
+      currency: 'KWD',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Nueva cancha' })).toBeTruthy();
+    });
   });
 });
 

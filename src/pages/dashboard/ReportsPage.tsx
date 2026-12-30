@@ -298,7 +298,9 @@ export function ReportsPage() {
               data.establishmentId,
               data.bookings.isPending || !month,
               data.bookings.isError,
-              month ? formatMinor(month.income, data.currency ?? 'COP') : formatMinor(0),
+              month
+                ? formatMinor(month.income, data.currency ?? 'COP')
+                : formatMinor(0, data.currency ?? 'COP'),
             )}
           </strong>
           <span>Ingresos del mes</span>

@@ -299,7 +299,7 @@ export function NotificationsPage() {
                     <span>
                       {notice.client.displayName?.trim() || 'Jugador'} ·{' '}
                       {notice.bookingPublicCode} ·{' '}
-                      {formatMinor(notice.totalMinor)}
+                      {formatMinor(notice.totalMinor, notice.currency)}
                     </span>
                   </span>
                   <span className="dash-notice-side">

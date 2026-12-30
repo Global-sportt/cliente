@@ -54,6 +54,7 @@ export function CreditLedgerPage() {
   const toast = useToast();
   const establishmentId = data.establishmentId;
   const timeZone = data.timeZone ?? 'America/Bogota';
+  const currency = data.currency ?? 'COP';
   const canRead = permissions.requirePermission('credit:read', { scope: 'tenant' });
   const canManage = permissions.requirePermission('credit:manage', { scope: 'tenant' });
 
@@ -276,15 +277,15 @@ export function CreditLedgerPage() {
       >
         <div className="credit-summary-item">
           <span>Cartera</span>
-          <strong>{formatMinor(summary.totalMinor)}</strong>
+          <strong>{formatMinor(summary.totalMinor, currency)}</strong>
         </div>
         <div className="credit-summary-item">
           <span>Abonado</span>
-          <strong>{formatMinor(summary.paidMinor)}</strong>
+          <strong>{formatMinor(summary.paidMinor, currency)}</strong>
         </div>
         <div className="credit-summary-item credit-summary-balance">
           <span>Saldo pendiente</span>
-          <strong>{formatMinor(summary.balanceMinor)}</strong>
+          <strong>{formatMinor(summary.balanceMinor, currency)}</strong>
         </div>
         <div className="credit-summary-item">
           <span>Créditos</span>
@@ -379,9 +380,15 @@ export function CreditLedgerPage() {
                       <span className="credit-when">{when.when}</span>
                       <span className="credit-schedule">{when.schedule}</span>
                     </td>
-                    <td className="report-money">{formatMinor(credit.totalMinor)}</td>
-                    <td className="report-money">{formatMinor(credit.paidMinor)}</td>
-                    <td className="report-money">{formatMinor(credit.balanceMinor)}</td>
+                    <td className="report-money">
+                      {formatMinor(credit.totalMinor, credit.currency)}
+                    </td>
+                    <td className="report-money">
+                      {formatMinor(credit.paidMinor, credit.currency)}
+                    </td>
+                    <td className="report-money">
+                      {formatMinor(credit.balanceMinor, credit.currency)}
+                    </td>
                     <td>
                       <span
                         className={`badge ${credit.status === 'closed' ? 'badge-muted' : 'badge-warn'}`}

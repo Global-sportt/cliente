@@ -1,5 +1,8 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { shouldRetry } from '../../api/client';
+import { establishmentKeys, fetchEstablishment } from '../../api/establishments';
 import { SpaceImage } from '../../components/SpaceImage';
 import { CourtForm } from '../../components/dashboard/CourtForm';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
@@ -14,6 +17,15 @@ export function CourtsPage() {
     setTargetVenueId((current) => current || venue?.id || venues[0]?.id || '');
     setCreating(true);
   };
+
+  // La moneda es de la sede elegida, no necesariamente la activa: se consulta
+  // su ficha antes de habilitar el formulario para no cotizar en COP por error.
+  const venueDetail = useQuery({
+    queryKey: establishmentKeys.detail(targetVenueId || 'none'),
+    queryFn: () => fetchEstablishment(targetVenueId),
+    enabled: creating && Boolean(targetVenueId),
+    retry: shouldRetry,
+  });
 
   return (
     <section className="dash-page">
@@ -100,14 +112,42 @@ export function CourtsPage() {
                 </select>
               </label>
             )}
-            <CourtForm
-              key={targetVenueId}
-              establishmentId={targetVenueId}
-              currency="COP"
-              space={null}
-              onClose={() => setCreating(false)}
-              onSaved={() => setCreating(false)}
-            />
+            {venueDetail.isPending && (
+              <p className="dash-empty">Cargando la moneda de la sede…</p>
+            )}
+            {venueDetail.isError && (
+              <div role="alert">
+                <p className="dash-form-error">
+                  No pudimos cargar la configuración de la sede.
+                </p>
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => void venueDetail.refetch()}
+                >
+                  Reintentar
+                </button>
+              </div>
+            )}
+            {!venueDetail.data && (
+              <button
+                type="button"
+                className="button button-ghost button-compact"
+                onClick={() => setCreating(false)}
+              >
+                Cancelar
+              </button>
+            )}
+            {venueDetail.data && (
+              <CourtForm
+                key={targetVenueId}
+                establishmentId={targetVenueId}
+                currency={venueDetail.data.currency}
+                space={null}
+                onClose={() => setCreating(false)}
+                onSaved={() => setCreating(false)}
+              />
+            )}
           </div>
         </div>
       )}

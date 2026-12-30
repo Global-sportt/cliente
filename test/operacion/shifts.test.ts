@@ -235,6 +235,13 @@ describe('caja inicial', () => {
     expect(pesosToMinor(sampleData.negativeAmount)).toBeNull();
     expect(pesosToMinor(sampleData.diez)).toBeNull();
   });
+
+  it('escala según los decimales de la moneda de la sede', () => {
+    expect(pesosToMinor('45.000', 'COP')).toBe(45_000);
+    expect(pesosToMinor('45.000', 'USD')).toBe(4_500_000);
+    expect(pesosToMinor('1.500', 'KWD')).toBe(1_500_000);
+    expect(pesosToMinor('1.500', 'CLF')).toBe(15_000_000);
+  });
 });
 
 describe('efectivo contado exacto', () => {
@@ -247,6 +254,13 @@ describe('efectivo contado exacto', () => {
     expect(cashCountFromPesos('0')).toBe(0);
     expect(cashCountFromPesos('45.000')).toBe(45_000);
     expect(cashCountFromPesos('90.071.992.547.409,91')).toBeNull();
+  });
+
+  it('escala según los decimales de la moneda de la sede', () => {
+    expect(cashCountFromPesos('45.000', 'COP')).toBe(45_000);
+    expect(cashCountFromPesos('45.000', 'USD')).toBe(4_500_000);
+    expect(cashCountFromPesos('1.500', 'KWD')).toBe(1_500_000);
+    expect(cashCountFromPesos('90071992547410', 'USD')).toBe('9007199254741000');
   });
 
   it.each(exactCashCounts)('valida el rango exacto para $input', ({ input, expected }) => {

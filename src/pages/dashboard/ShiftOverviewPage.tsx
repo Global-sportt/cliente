@@ -17,13 +17,21 @@ function reportSearch(shift: Shift) {
   return new URLSearchParams({ sede: shift.establishmentId, turno: shift.id });
 }
 
-function ShiftSummary({ shift, timeZone }: { shift: Shift; timeZone: string }) {
+function ShiftSummary({
+  shift,
+  timeZone,
+  currency,
+}: {
+  shift: Shift;
+  timeZone: string;
+  currency: string;
+}) {
   const close = latestClose(shift);
   const open = shift.status === 'open' || !close || Boolean(close.reopenedAt);
   return (
     <>
       <p className="dash-empty">
-        Caja inicial: {formatCashMinor(shift.openingCashMinor)}
+        Caja inicial: {formatCashMinor(shift.openingCashMinor, currency)}
       </p>
       {open ? (
         <>
@@ -35,15 +43,19 @@ function ShiftSummary({ shift, timeZone }: { shift: Shift; timeZone: string }) {
           {(shift.status === 'open' || !close) && (
             <div className="dash-report-stats">
               <article>
-                <strong>{formatCashMinor(liveCashDisplay(shift).expectedCashMinor)}</strong>
+                <strong>
+                  {formatCashMinor(liveCashDisplay(shift).expectedCashMinor, currency)}
+                </strong>
                 <span>Efectivo esperado</span>
               </article>
               <article>
-                <strong>{formatCashMinor(liveCashDisplay(shift).profitMinor)}</strong>
+                <strong>{formatCashMinor(liveCashDisplay(shift).profitMinor, currency)}</strong>
                 <span>Ganancia</span>
               </article>
               <article>
-                <strong>{formatCashMinor(liveCashDisplay(shift).withdrawalsTotalMinor)}</strong>
+                <strong>
+                  {formatCashMinor(liveCashDisplay(shift).withdrawalsTotalMinor, currency)}
+                </strong>
                 <span>Retiros</span>
               </article>
             </div>
@@ -56,7 +68,7 @@ function ShiftSummary({ shift, timeZone }: { shift: Shift; timeZone: string }) {
             <article><strong>{close.noShowCount}</strong><span>Inasistencias</span></article>
             <article><strong>{close.cancelledCount}</strong><span>Cancelaciones</span></article>
           </div>
-          <ShiftCloseSummary close={close} timeZone={timeZone} />
+          <ShiftCloseSummary close={close} timeZone={timeZone} currency={currency} />
         </>
       )}
     </>
@@ -64,7 +76,8 @@ function ShiftSummary({ shift, timeZone }: { shift: Shift; timeZone: string }) {
 }
 
 export function ShiftOverviewPage() {
-  const { establishmentId, today, timeZone, detailError, detailPending } = useVenueContext();
+  const { establishmentId, today, timeZone, detail, detailError, detailPending } = useVenueContext();
+  const currency = detail?.currency ?? 'COP';
   const access = usePermissions(establishmentId ?? undefined);
   const canRead = access.requirePermission(PANEL_ACCESS['/panel/operacion'].permission, { scope: 'tenant' });
   const from = today ? shiftDate(today, -29) : '';
@@ -122,7 +135,7 @@ export function ShiftOverviewPage() {
                     <th scope="row">{formatDayLabel(shift.date)}</th>
                     <td>{schedule}</td>
                     <td><span className={`badge ${SHIFT_PHASE_BADGE[phase]}`}>{SHIFT_PHASE_LABEL[phase]}</span></td>
-                    <td>{formatCashMinor(shift.openingCashMinor)}</td>
+                    <td>{formatCashMinor(shift.openingCashMinor, currency)}</td>
                     <td>
                       <button
                         type="button"
@@ -142,7 +155,7 @@ export function ShiftOverviewPage() {
         {confirming ? null : missingRequested ? (
           <p role="status">El turno solicitado no está disponible en esta sede y período.</p>
         ) : selected ? (
-          <ShiftSummary shift={selected} timeZone={timeZone} />
+          <ShiftSummary shift={selected} timeZone={timeZone} currency={currency} />
         ) : null}
       </>
     );

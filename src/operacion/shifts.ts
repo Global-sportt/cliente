@@ -3,6 +3,7 @@ import type { Shift, ShiftClose } from '../api/shifts';
 import type { EstablishmentMembership } from '../api/venue';
 import { PAYMENT_METHOD_LABEL } from '../dashboard/bookingView';
 import { formatMinor } from '../dashboard/model';
+import { currencyExponent } from '../lib/money';
 import { formatClock } from '../dashboard/venueTime';
 import { clockMinutes, parseClock, type ShiftInterval } from './day';
 
@@ -142,8 +143,11 @@ function cashField(value: string | undefined | null): string | null {
 }
 
 /** Muestra un importe exacto; un dato ausente no se convierte en cero. */
-export function formatCashMinor(value: string | null | undefined): string {
-  return value == null || value === '' ? '—' : formatMinor(value);
+export function formatCashMinor(
+  value: string | null | undefined,
+  currency = 'COP',
+): string {
+  return value == null || value === '' ? '—' : formatMinor(value, currency);
 }
 
 /**
@@ -263,16 +267,17 @@ export function parseShiftTime(
 }
 
 /**
- * Pesos enteros a unidades menores. Vacío vale 0. Acepta puntos de miles
- * (`50.000`) y rechaza centavos, signos y texto.
+ * Importes enteros en la moneda de la sede a unidades menores. Vacío vale 0.
+ * Acepta puntos de miles (`50.000`) y rechaza centavos, signos y texto. Para
+ * COP (escala 0) el valor no cambia; USD multiplica por 100.
  */
-export function pesosToMinor(value: string): number | null {
+export function pesosToMinor(value: string, currency = 'COP'): number | null {
   const trimmed = value.trim().replace(/\./g, '').replace(/\s/g, '');
   if (trimmed === '') return 0;
   if (!/^\d+$/.test(trimmed)) return null;
-  const pesos = Number(trimmed);
-  if (!Number.isSafeInteger(pesos)) return null;
-  const minor = pesos;
+  const major = Number(trimmed);
+  if (!Number.isSafeInteger(major)) return null;
+  const minor = major * 10 ** currencyExponent(currency);
   if (!Number.isSafeInteger(minor)) return null;
   return minor;
 }
@@ -281,17 +286,24 @@ const MAX_SAFE_MINOR = 9007199254740991n;
 const MAX_BIGINT_MINOR = 9223372036854775807n;
 
 /**
- * Efectivo contado en pesos a unidades menores sin perder precisión.
+ * Efectivo contado en la moneda de la sede a unidades menores sin perder
+ * precisión.
  *
  * Un valor vacío no es un conteo: devuelve `null`. Si el importe cabe en el
  * rango seguro de JS se envía como número; si no, se conserva la cadena
  * decimal exacta que acepta `POST /close`.
  */
-export function cashCountFromPesos(value: string): number | string | null {
+export function cashCountFromPesos(
+  value: string,
+  currency = 'COP',
+): number | string | null {
   const trimmed = value.trim().replace(/\./g, '').replace(/\s/g, '');
   if (trimmed === '' || !/^\d+$/.test(trimmed)) return null;
   const normalized = trimmed.replace(/^0+(?=\d)/, '');
-  const minor = normalized;
+  const scale = currencyExponent(currency);
+  const minor = scale
+    ? `${normalized}${'0'.repeat(scale)}`.replace(/^0+(?=\d)/, '')
+    : normalized;
   if (minor.length > 20) return null;
   const amount = BigInt(minor);
   if (amount > MAX_BIGINT_MINOR) return null;

@@ -229,7 +229,10 @@ const AMOUNT_MAX_INTEGER_DIGITS = 14;
  * que la moneda no admite (`1,50` en COP) se rechazan en vez de convertirse en
  * otro número. Formatos válidos se conservan: agrupación de miles (`45.000`,
  * `1 200`, `1'200`) y, solo en monedas con decimales, `1,50`, `1.234,50` o
- * `1,234.50`. Un separador seguido de tres dígitos siempre agrupa miles.
+ * `1,234.50`. Un separador repetido agrupa miles (`1.000.000`). Un único
+ * separador seguido de hasta tantos dígitos como decimales tenga la moneda es
+ * decimal (`1.000` en KWD es 1,000 KWD); si la cola no cabe en la escala, el
+ * separador agrupa miles (`1.234` en USD es 1.234 USD).
  *
  * Devuelve null para vacío, cero, negativos o texto no numérico.
  */
@@ -244,15 +247,19 @@ export function amountToMinor(raw: string, currency = 'COP'): string | null {
   let fractionPart = '';
 
   if (lastSeparator > 0) {
+    const separator = compact[lastSeparator];
+    const repeated = compact.split(separator).length > 2;
     const tail = compact.slice(lastSeparator + 1);
     const head = compact.slice(0, lastSeparator);
-    // Decimal solo si la moneda lo admite y la cola trae 1 o 2 dígitos.
-    if (decimals > 0 && tail.length >= 1 && tail.length <= decimals) {
+    // Decimal solo si el separador no se repite, la moneda lo admite y la cola
+    // trae entre 1 y `decimals` dígitos.
+    if (!repeated && decimals > 0 && tail.length >= 1 && tail.length <= decimals) {
       integerPart = head;
       fractionPart = tail;
     }
   }
 
+  if (fractionPart && !/^\d+$/.test(fractionPart)) return null;
   if (!AMOUNT_GROUPING.test(integerPart)) return null;
 
   const digits = integerPart.replace(/\D/g, '');

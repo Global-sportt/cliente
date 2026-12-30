@@ -8,10 +8,11 @@ import {
 } from '../../operacion/shifts';
 
 export function ShiftCloseSummary({
-  close, timeZone,
+  close, timeZone, currency = 'COP',
 }: {
   close: ShiftClose;
   timeZone: string | null;
+  currency?: string;
 }) {
   const paymentRows = shiftPaymentRows(close);
   const totals = closeTotals(close);
@@ -30,39 +31,39 @@ export function ShiftCloseSummary({
             }).format(new Date(close.closedAt))
           : close.closedAt}{' '}
         · canceladas: {close.cancelledCount} · ajustes:{' '}
-        {formatMinor(totals.adjustmentsMinor.toString())}
+        {formatMinor(totals.adjustmentsMinor.toString(), currency)}
       </p>
       {cash.verifiedOpeningCashMinor != null && (
         <p className="dash-empty">
           Fondo inicial verificado al reabrir:{' '}
-          {formatCashMinor(cash.verifiedOpeningCashMinor)}
+          {formatCashMinor(cash.verifiedOpeningCashMinor, currency)}
         </p>
       )}
       <div className="dash-report-stats">
         <article>
-          <strong>{formatCashMinor(cash.openingCashMinor)}</strong>
+          <strong>{formatCashMinor(cash.openingCashMinor, currency)}</strong>
           <span>Caja inicial</span>
         </article>
         <article>
-          <strong>{formatCashMinor(cash.profitMinor)}</strong>
+          <strong>{formatCashMinor(cash.profitMinor, currency)}</strong>
           <span>Ganancia</span>
         </article>
         <article>
-          <strong>{formatCashMinor(cash.expectedCashMinor)}</strong>
+          <strong>{formatCashMinor(cash.expectedCashMinor, currency)}</strong>
           <span>Efectivo esperado</span>
         </article>
         {cash.declaredCashMinor != null && (
           <article>
-            <strong>{formatCashMinor(cash.declaredCashMinor)}</strong>
+            <strong>{formatCashMinor(cash.declaredCashMinor, currency)}</strong>
             <span>Efectivo declarado</span>
           </article>
         )}
         <article>
-          <strong>{formatCashMinor(cash.countedCashMinor)}</strong>
+          <strong>{formatCashMinor(cash.countedCashMinor, currency)}</strong>
           <span>Efectivo contado</span>
         </article>
         <article>
-          <strong>{formatCashMinor(cash.cashDifferenceMinor)}</strong>
+          <strong>{formatCashMinor(cash.cashDifferenceMinor, currency)}</strong>
           <span>Diferencia</span>
         </article>
       </div>
@@ -89,10 +90,10 @@ export function ShiftCloseSummary({
                 <td>{row.label}</td>
                 <td>{row.bookingsCount}</td>
                 <td className="report-money">
-                  {formatMinor(row.totalMinor)}
+                  {formatMinor(row.totalMinor, currency)}
                 </td>
                 <td className="report-money">
-                  {formatMinor(row.adjustmentMinor)}
+                  {formatMinor(row.adjustmentMinor, currency)}
                 </td>
               </tr>
             ))}
@@ -100,10 +101,10 @@ export function ShiftCloseSummary({
               <th scope="row">Subtotal de reservas</th>
               <td>{close.bookingsCount}</td>
               <td className="report-money">
-                {formatMinor(totals.bookingsMinor.toString())}
+                {formatMinor(totals.bookingsMinor.toString(), currency)}
               </td>
               <td className="report-money">
-                {formatMinor(totals.adjustmentsMinor.toString())}
+                {formatMinor(totals.adjustmentsMinor.toString(), currency)}
               </td>
             </tr>
           </tbody>
@@ -111,9 +112,9 @@ export function ShiftCloseSummary({
       </div>
       <p className="dash-empty">
         Total del cierre:{' '}
-        <strong>{formatMinor(totals.totalMinor.toString())}</strong>
+        <strong>{formatMinor(totals.totalMinor.toString(), currency)}</strong>
         {' · '}
-        Retiros: {formatCashMinor(cash.withdrawalsTotalMinor)}
+        Retiros: {formatCashMinor(cash.withdrawalsTotalMinor, currency)}
       </p>
     </>
   );

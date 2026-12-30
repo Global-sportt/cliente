@@ -410,19 +410,19 @@ export function BookingPaymentModal({
             <dl className="dash-payment-breakdown">
               <div>
                 <dt>Reserva</dt>
-                <dd>{formatMinor(breakdown.bookingAmountMinor)}</dd>
+                <dd>{formatMinor(breakdown.bookingAmountMinor, booking.currency)}</dd>
               </div>
               <div>
                 <dt>Comisión plataforma</dt>
-                <dd>{formatMinor(breakdown.platformFeeMinor)}</dd>
+                <dd>{formatMinor(breakdown.platformFeeMinor, booking.currency)}</dd>
               </div>
               <div>
                 <dt>Pasarela (estimada)</dt>
-                <dd>{formatMinor(breakdown.gatewayFeeEstimatedMinor)}</dd>
+                <dd>{formatMinor(breakdown.gatewayFeeEstimatedMinor, booking.currency)}</dd>
               </div>
               <div className="is-total">
                 <dt>Total a cobrar</dt>
-                <dd>{formatMinor(breakdown.totalMinor)}</dd>
+                <dd>{formatMinor(breakdown.totalMinor, booking.currency)}</dd>
               </div>
             </dl>
           )}
