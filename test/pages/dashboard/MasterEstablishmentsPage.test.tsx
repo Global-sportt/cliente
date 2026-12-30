@@ -246,8 +246,8 @@ describe('MasterEstablishmentsPage', () => {
     ).toBeTruthy();
   });
 
-  it('muestra en el diálogo el error de la API si falla el cambio', async () => {
-    api.updateAdminEstablishmentStatus.mockRejectedValue(
+  it('muestra el error en el diálogo y conserva el estado cuando falla el cambio', async () => {
+    api.updateAdminEstablishmentStatus.mockRejectedValueOnce(
       new Error('No se pudo cambiar el estado.'),
     );
     renderPage();
@@ -260,9 +260,48 @@ describe('MasterEstablishmentsPage', () => {
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Desactivar' }));
 
-    expect(
-      await within(dialog).findByText('No pudimos completar la solicitud.'),
-    ).toBeTruthy();
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'No pudimos completar la solicitud.',
+    );
+    const intacta = cardFor('Sede Norte');
+    expect(within(intacta).getByText('Activo')).toBeTruthy();
+    expect(within(intacta).getByRole('button', { name: 'Desactivar' })).toBeTruthy();
+    expect(within(intacta).queryByText('Suspendido')).toBeNull();
+
+    // El reintento desde el mismo diálogo sí completa el cambio.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Desactivar' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    const actualizada = cardFor('Sede Norte');
+    expect(await within(actualizada).findByText('Suspendido')).toBeTruthy();
+    expect(within(actualizada).getByRole('button', { name: 'Activar' })).toBeTruthy();
+  });
+
+  it('cierra el diálogo y refresca la sede si la API aplica el cambio sin cuerpo (204)', async () => {
+    api.updateAdminEstablishmentStatus.mockImplementationOnce(() => {
+      venues = venues.map((venue) =>
+        venue.id === 'e1' ? { ...venue, status: 'suspended' as const } : venue,
+      );
+      return Promise.resolve(null);
+    });
+    const client = renderPage();
+    client.setQueryData(establishmentKeys.detail('e1'), { ...baseVenue });
+
+    await screen.findByRole('heading', { name: 'Sede Norte' });
+    fireEvent.click(
+      within(cardFor('Sede Norte')).getByRole('button', { name: 'Desactivar' }),
+    );
+
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Desactivar' }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    const actualizada = cardFor('Sede Norte');
+    expect(await within(actualizada).findByText('Suspendido')).toBeTruthy();
+    expect(within(actualizada).getByRole('button', { name: 'Activar' })).toBeTruthy();
+    await waitFor(() =>
+      expect(client.getQueryState(establishmentKeys.detail('e1'))?.isInvalidated).toBe(true),
+    );
+    expect(api.fetchAdminEstablishments).toHaveBeenCalledTimes(2);
   });
 
   it('niega la vista y no consulta sedes a quien no es maestro', () => {

@@ -303,6 +303,76 @@ describe('establishments API client', () => {
     expect(request.method).toBe('patch');
     expect(request.data).toBe(JSON.stringify({ status: 'suspended' }));
   });
+
+  it('devuelve la sede actualizada que responde el cambio de estado', async () => {
+    const updated = { id: 'e1', name: 'Sede Norte', status: 'suspended' };
+    transport.setHandler(() => ({ status: 200, data: updated }));
+
+    await expect(
+      updateAdminEstablishmentStatus('e1', 'suspended'),
+    ).resolves.toEqual(updated);
+  });
+
+  it('trata un 204 sin cuerpo como cambio aplicado sin detalle', async () => {
+    transport.setHandler(() => makeHttp204Response());
+
+    await expect(
+      updateAdminEstablishmentStatus('e1', 'suspended'),
+    ).resolves.toBeNull();
+  });
+
+  it('renueva la sesión una vez y reintenta el cambio de estado con su CSRF', async () => {
+    document.cookie = 'reservas_csrf=csrf-status';
+    const updated = { id: 'e1', name: 'Sede Norte', status: 'suspended' };
+    let patchCalls = 0;
+    transport.setHandler((config) => {
+      if (config.url === '/auth/login') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: 'first' }, accessToken: 'first' },
+        };
+      }
+      if (config.url === '/auth/logout') return makeHttp204Response();
+      if (config.url === '/auth/refresh') {
+        return {
+          status: 200,
+          data: { user: { ...PREVIEW_USER, id: 'first' }, accessToken: 'first-2' },
+        };
+      }
+      if (config.url === '/admin/establishments/e1/status') {
+        patchCalls += 1;
+        if (patchCalls === 1) {
+          return {
+            status: 401,
+            data: { status: 401, code: 'UNAUTHENTICATED', message: 'Sesión vencida' },
+          };
+        }
+        return { status: 200, data: updated };
+      }
+      throw new Error(`Solicitud inesperada: ${config.url}`);
+    });
+
+    await login(mockEmail, mockPassword);
+    try {
+      await expect(
+        updateAdminEstablishmentStatus('e1', 'suspended'),
+      ).resolves.toEqual(updated);
+      expect(patchCalls).toBe(2);
+      expect(
+        transport.requests.filter(({ url }) => url === '/auth/refresh'),
+      ).toHaveLength(1);
+      const patches = transport.requests.filter(
+        ({ url }) => url === '/admin/establishments/e1/status',
+      );
+      expect(patches).toHaveLength(2);
+      expect(patches.map(({ headers }) => headers.get('X-CSRF-Token'))).toEqual([
+        'csrf-status',
+        'csrf-status',
+      ]);
+    } finally {
+      await logout();
+    }
+  });
 });
 
 describe('apiMessage', () => {

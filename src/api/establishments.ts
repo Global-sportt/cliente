@@ -155,15 +155,19 @@ export function fetchAdminEstablishments(): Promise<EstablishmentDetail[]> {
  * `active -> suspended` y `suspended -> active`; `pending` es un estado de
  * aprovisionamiento y responde 409 INVALID_STATE. Suspender no borra canchas,
  * horarios ni reservas.
+ *
+ * Devuelve la sede actualizada o `null` si la API aplica el cambio con 204 sin
+ * cuerpo: el consumidor decide cómo refrescar en ese caso.
  */
-export function updateAdminEstablishmentStatus(
+export async function updateAdminEstablishmentStatus(
   establishmentId: string,
   status: EstablishmentLifecycleStatus,
-): Promise<EstablishmentDetail> {
-  return requestForCurrentSession<EstablishmentDetail>(
+): Promise<EstablishmentDetail | null> {
+  const updated = await requestForCurrentSession<EstablishmentDetail | null | undefined>(
     `/admin/establishments/${encodeURIComponent(establishmentId)}/status`,
     { method: 'PATCH', data: { status } },
   );
+  return updated && typeof updated === 'object' ? updated : null;
 }
 
 export interface CreatedEstablishmentDefaultSpace {

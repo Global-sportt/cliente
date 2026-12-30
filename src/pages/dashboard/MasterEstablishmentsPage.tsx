@@ -75,22 +75,28 @@ export function MasterEstablishmentsPage() {
   const changeStatus = useMutation({
     mutationFn: (change: PendingChange) =>
       updateAdminEstablishmentStatus(change.venue.id, change.next),
-    onSuccess: async (updated) => {
+    onSuccess: async (updated, change) => {
       setPendingChange(null);
       // El selector de sede del Maestro comparte esta caché: se actualiza la
       // fila con la respuesta y se revalidan el listado y el detalle de la sede
       // (su estado también alimenta el aviso de sede suspendida de Canchas).
+      // Si la API responde 204 sin detalle, el cambio ya se aplicó: se refleja
+      // con los datos de la confirmación y la revalidación trae el estado real.
+      const patch: Partial<EstablishmentDetail> & { id: string } = updated ?? {
+        id: change.venue.id,
+        status: change.next,
+      };
       queryClient.setQueryData<EstablishmentDetail[]>(
         establishmentKeys.adminList,
         (current) =>
           current?.map((venue) =>
-            venue.id === updated.id ? { ...venue, ...updated } : venue,
+            venue.id === patch.id ? { ...venue, ...patch } : venue,
           ),
       );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: establishmentKeys.adminList }),
         queryClient.invalidateQueries({
-          queryKey: establishmentKeys.detail(updated.id),
+          queryKey: establishmentKeys.detail(patch.id),
         }),
       ]);
     },
