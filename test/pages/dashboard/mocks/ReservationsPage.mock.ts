@@ -249,3 +249,5 @@ export const sampleData = {
   bookingValue2: 12,
   panelEst1ReservasRoute: '/panel/est-1/reservas?reserva=bk-12',
 } as const;
+
+export const switchedVenue = { establishmentId: 'est-usd', currency: 'USD' };

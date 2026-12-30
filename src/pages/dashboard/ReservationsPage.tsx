@@ -325,6 +325,7 @@ export function ReservationsPage() {
     setListPage(1);
     setListCursorsByPage([null]);
     setSelected(null);
+    setSlotConflict([]);
   }, [data.establishmentId]);
 
   const pageOnlyCancelled =
@@ -347,6 +348,7 @@ export function ReservationsPage() {
       discountCode: string;
       /** Sesión que inició el alta: cada reserva se ata a ella. */
       startedBy: SessionScope;
+      establishmentId: string | null;
     }) => {
       const { ranges, discountCode: code, startedBy } = input;
       const playerId =
@@ -477,7 +479,8 @@ export function ReservationsPage() {
         queryKey: establishmentKeys.availability(data.establishmentId, courtId, date),
       });
     },
-    onError: (error) => {
+    onError: (error, input) => {
+      if (input.establishmentId !== data.establishmentId) return;
       const alternatives = slotTakenAlternatives(error);
       if (alternatives) {
         // El cruce lo detecta el servidor: el formulario (cancha, fecha,
@@ -683,7 +686,7 @@ export function ReservationsPage() {
       return;
     }
     setSlotConflict([]);
-    create.mutate({ ranges, discountCode: code, startedBy: currentSessionScope() });
+    create.mutate({ ranges, discountCode: code, startedBy: currentSessionScope(), establishmentId: data.establishmentId });
   }
 
   return (

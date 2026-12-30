@@ -54,7 +54,7 @@ export function CreditLedgerPage() {
   const toast = useToast();
   const establishmentId = data.establishmentId;
   const timeZone = data.timeZone ?? 'America/Bogota';
-  const currency = data.currency ?? 'COP';
+  const currency = data.currency;
   const canRead = permissions.requirePermission('credit:read', { scope: 'tenant' });
   const canManage = permissions.requirePermission('credit:manage', { scope: 'tenant' });
 
@@ -275,24 +275,43 @@ export function CreditLedgerPage() {
         className="credit-summary"
         aria-label="Resumen de los créditos cargados"
       >
-        <div className="credit-summary-item">
-          <span>Cartera</span>
-          <strong>{formatMinor(summary.totalMinor, currency)}</strong>
-        </div>
-        <div className="credit-summary-item">
-          <span>Abonado</span>
-          <strong>{formatMinor(summary.paidMinor, currency)}</strong>
-        </div>
-        <div className="credit-summary-item credit-summary-balance">
-          <span>Saldo pendiente</span>
-          <strong>{formatMinor(summary.balanceMinor, currency)}</strong>
-        </div>
-        <div className="credit-summary-item">
-          <span>Créditos</span>
-          <strong>
-            {summary.count} · {summary.openCount} abierto{summary.openCount === 1 ? '' : 's'}
-          </strong>
-        </div>
+        {!currency ? (
+          data.detail.isError ? (
+            <div role="alert">
+              <p>No se pudo cargar la moneda de la sede.</p>
+              <button
+                type="button"
+                className="button button-ghost button-compact"
+                onClick={() => void data.detail.refetch()}
+              >
+                Reintentar moneda de la sede
+              </button>
+            </div>
+          ) : (
+            <p role="status">Cargando moneda de la sede…</p>
+          )
+        ) : (
+          <>
+            <div className="credit-summary-item">
+              <span>Cartera</span>
+              <strong>{formatMinor(summary.totalMinor, currency)}</strong>
+            </div>
+            <div className="credit-summary-item">
+              <span>Abonado</span>
+              <strong>{formatMinor(summary.paidMinor, currency)}</strong>
+            </div>
+            <div className="credit-summary-item credit-summary-balance">
+              <span>Saldo pendiente</span>
+              <strong>{formatMinor(summary.balanceMinor, currency)}</strong>
+            </div>
+            <div className="credit-summary-item">
+              <span>Créditos</span>
+              <strong>
+                {summary.count} · {summary.openCount} abierto{summary.openCount === 1 ? '' : 's'}
+              </strong>
+            </div>
+          </>
+        )}
       </section>
 
       <div className="credit-toolbar">

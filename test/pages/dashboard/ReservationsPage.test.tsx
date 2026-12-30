@@ -32,9 +32,10 @@ import {
   makeInput3,
   makeEstablishmentBookingsResponse,
   makeBadRequestError,
+  switchedVenue,
 } from './mocks/ReservationsPage.mock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Booking, PaymentMethod } from '../../../src/api/venue';
@@ -551,6 +552,37 @@ describe('ReservationsPage', () => {
       ),
     ).toBeTruthy();
     expect(api.createTenantBooking).not.toHaveBeenCalled();
+  });
+
+  it('ignora un conflicto que llega después de cambiar de sede', async () => {
+    let rejectBooking!: (error: unknown) => void;
+    api.createTenantBooking.mockImplementation(() => new Promise((_resolve, reject) => { rejectBooking = reject; }));
+    const view = renderPage();
+    fireEvent.change(courtSelect(), makeInput());
+    await waitForSlots();
+    fireEvent.change(customerSelect(), makeInput2());
+    pickSlot(sampleData.zero);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+    await waitFor(() => expect(api.createTenantBooking).toHaveBeenCalledTimes(1));
+    api.data = { ...api.data, ...switchedVenue };
+    view.rerender();
+    await act(async () => { rejectBooking(new ApiError(409, makeSlotTakenError())); });
+    await waitFor(() => expect(view.client.getMutationCache().getAll().some(m => m.state.status === 'error')).toBe(true));
+    expect(document.querySelector('.dash-range.is-conflict')).toBeNull();
+  });
+
+  it('descarta alternativas de la sede anterior al cambiar de moneda', async () => {
+    api.createTenantBooking.mockRejectedValue(new ApiError(409, makeSlotTakenError()));
+    const view = renderPage();
+    fireEvent.change(courtSelect(), makeInput());
+    await waitForSlots();
+    fireEvent.change(customerSelect(), makeInput2());
+    pickSlot(sampleData.zero);
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Reserva' }));
+    await waitFor(() => expect(document.querySelector('.dash-range.is-conflict')).not.toBeNull());
+    api.data = { ...api.data, ...switchedVenue };
+    view.rerender();
+    await waitFor(() => expect(document.querySelector('.dash-range.is-conflict')).toBeNull());
   });
 
   it('conserva el formulario y ofrece alternativas cuando el servidor responde 409', async () => {
