@@ -1,4 +1,4 @@
-// @ts-nocheck -- gate deliberadamente rojo sobre develop hasta integrar el PR #38.
+// @ts-nocheck -- gate deliberadamente rojo si falta el PR #38 o cambia el contrato de caja/COP.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const requestMock = vi.hoisted(() => vi.fn());
@@ -59,8 +59,13 @@ describe('gate de contrato de caja cash-v1 (PR #38)', () => {
   });
 
   it('conteo: conserva importes exactos fuera del rango seguro y no inventa ceros', () => {
-    expect(shiftOps.cashCountFromPesos('100')).toBe(10000);
+    // COP usa pesos enteros (escala 0); otras monedas escalan por su exponente.
+    expect(shiftOps.cashCountFromPesos('100')).toBe(100);
+    expect(shiftOps.cashCountFromPesos('100', 'USD')).toBe(10000);
     expect(shiftOps.cashCountFromPesos('92233720368547758')).toBe(
+      '92233720368547758',
+    );
+    expect(shiftOps.cashCountFromPesos('92233720368547758', 'USD')).toBe(
       '9223372036854775800',
     );
     expect(shiftOps.cashCountFromPesos('')).toBeNull();
