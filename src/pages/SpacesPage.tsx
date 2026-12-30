@@ -32,7 +32,8 @@ const SPACE_STATUS_BADGES: Record<SpaceStatus, string> = {
   maintenance: 'badge-warn',
 };
 
-function formatMoney(minor: string | number, currency: string): string {
+function formatMoney(minor: string | number, currency?: string): string {
+  if (!currency) return '—';
   const amount = Number(minor) / 10 ** currencyExponent(currency);
   if (!Number.isFinite(amount)) return '—';
   try {
@@ -92,7 +93,7 @@ function todayInTimeZone(timeZone: string): string {
 
 interface SpaceCardProps {
   space: SpaceSummary;
-  currency: string;
+  currency?: string;
   canManage: boolean;
   onEdit: (space: SpaceSummary) => void;
   onShowAvailability: (space: SpaceSummary) => void;
@@ -251,6 +252,8 @@ export function SpacesPage() {
 
   const spaces = spacesQuery.data ?? [];
   const establishment = detailQuery.data;
+  // Sin la ficha de la sede no hay moneda real: no se asume COP en ningún importe.
+  const venueCurrency = establishment?.currency;
   const canManage = membership?.groups.includes('owner') ?? false;
 
   const effectiveSpaceId =
@@ -422,11 +425,11 @@ export function SpacesPage() {
           </div>
         )}
 
-        {formMode !== 'closed' && (
+        {formMode !== 'closed' && venueCurrency && (
           <CourtForm
             key={formMode === 'edit' ? editingSpace?.id : 'create'}
             establishmentId={establishmentId}
-            currency={establishment?.currency ?? 'COP'}
+            currency={venueCurrency}
             space={formMode === 'edit' ? editingSpace : null}
             onClose={closeForm}
             onSaved={(saved) => {
@@ -434,6 +437,11 @@ export function SpacesPage() {
               setSelectedSpaceId(saved.id);
             }}
           />
+        )}
+        {formMode !== 'closed' && !venueCurrency && (
+          <p className="notice notice-warn" role="status">
+            No pudimos cargar la moneda de la sede. Reintenta para crear o editar canchas.
+          </p>
         )}
 
         <section className="dash-card" aria-labelledby="spaces-title">
@@ -470,7 +478,7 @@ export function SpacesPage() {
                 <SpaceCard
                   key={space.id}
                   space={space}
-                  currency={establishment?.currency ?? 'COP'}
+                  currency={venueCurrency}
                   canManage={canManage}
                   onEdit={openEdit}
                   onShowAvailability={showAvailability}
