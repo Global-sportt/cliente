@@ -2,6 +2,7 @@ import type { PaymentMethod } from '../api/bookings';
 import type { Shift, ShiftClose } from '../api/shifts';
 import type { EstablishmentMembership } from '../api/venue';
 import { PAYMENT_METHOD_LABEL } from '../dashboard/bookingView';
+import { formatMinor } from '../dashboard/model';
 import { formatClock } from '../dashboard/venueTime';
 import { clockMinutes, parseClock, type ShiftInterval } from './day';
 
@@ -124,34 +125,43 @@ export function closeTotals(close: ShiftClose): CloseTotals {
 }
 
 export interface ShiftCashDisplay {
-  openingCashMinor: string;
-  cashSalesMinor: string;
-  withdrawalsTotalMinor: string;
-  shiftTotalMinor: string;
-  profitMinor: string;
-  expectedCashMinor: string;
+  openingCashMinor: string | null;
+  cashSalesMinor: string | null;
+  withdrawalsTotalMinor: string | null;
+  shiftTotalMinor: string | null;
+  profitMinor: string | null;
+  expectedCashMinor: string | null;
   countedCashMinor: string | null;
   cashDifferenceMinor: string | null;
+  declaredCashMinor: string | null;
+  verifiedOpeningCashMinor: string | null;
 }
 
-function cashField(value: string | undefined, fallback = '0'): string {
-  return value != null && value !== '' ? value : fallback;
+function cashField(value: string | undefined | null): string | null {
+  return value != null && value !== '' ? value : null;
+}
+
+/** Muestra un importe exacto; un dato ausente no se convierte en cero. */
+export function formatCashMinor(value: string | null | undefined): string {
+  return value == null || value === '' ? '—' : formatMinor(value);
 }
 
 /**
  * Totales de caja congelados por la API. No recalcula ganancia ni diferencia:
- * si la foto es anterior a estos campos, cae a 0.
+ * los campos ausentes quedan en `null` y la vista los muestra como «—».
  */
 export function closeCashDisplay(close: ShiftClose): ShiftCashDisplay {
   return {
     openingCashMinor: cashField(close.openingCashMinor),
     cashSalesMinor: cashField(close.cashSalesMinor),
     withdrawalsTotalMinor: cashField(close.withdrawalsTotalMinor),
-    shiftTotalMinor: cashField(close.shiftTotalMinor, close.totalMinor),
-    profitMinor: cashField(close.profitMinor, close.totalMinor),
+    shiftTotalMinor: cashField(close.shiftTotalMinor ?? close.totalMinor),
+    profitMinor: cashField(close.profitMinor ?? close.totalMinor),
     expectedCashMinor: cashField(close.expectedCashMinor),
-    countedCashMinor: close.countedCashMinor ?? null,
-    cashDifferenceMinor: close.cashDifferenceMinor ?? null,
+    countedCashMinor: cashField(close.countedCashMinor),
+    cashDifferenceMinor: cashField(close.cashDifferenceMinor),
+    declaredCashMinor: cashField(close.declaredCashMinor),
+    verifiedOpeningCashMinor: cashField(close.verifiedOpeningCashMinor),
   };
 }
 
@@ -161,11 +171,13 @@ export function liveCashDisplay(shift: Shift): ShiftCashDisplay {
     openingCashMinor: cashField(shift.openingCashMinor),
     cashSalesMinor: cashField(shift.cashSalesMinor),
     withdrawalsTotalMinor: cashField(shift.withdrawalsTotalMinor),
-    shiftTotalMinor: cashField(shift.shiftTotalMinor, shift.salesTotalMinor),
-    profitMinor: cashField(shift.profitMinor, shift.salesTotalMinor),
+    shiftTotalMinor: cashField(shift.shiftTotalMinor ?? shift.salesTotalMinor),
+    profitMinor: cashField(shift.profitMinor ?? shift.salesTotalMinor),
     expectedCashMinor: cashField(shift.expectedCashMinor),
     countedCashMinor: null,
     cashDifferenceMinor: null,
+    declaredCashMinor: null,
+    verifiedOpeningCashMinor: null,
   };
 }
 
@@ -263,6 +275,27 @@ export function pesosToMinor(value: string): number | null {
   const minor = pesos;
   if (!Number.isSafeInteger(minor)) return null;
   return minor;
+}
+
+const MAX_SAFE_MINOR = 9007199254740991n;
+const MAX_BIGINT_MINOR = 9223372036854775807n;
+
+/**
+ * Efectivo contado en pesos a unidades menores sin perder precisión.
+ *
+ * Un valor vacío no es un conteo: devuelve `null`. Si el importe cabe en el
+ * rango seguro de JS se envía como número; si no, se conserva la cadena
+ * decimal exacta que acepta `POST /close`.
+ */
+export function cashCountFromPesos(value: string): number | string | null {
+  const trimmed = value.trim().replace(/\./g, '').replace(/\s/g, '');
+  if (trimmed === '' || !/^\d+$/.test(trimmed)) return null;
+  const normalized = trimmed.replace(/^0+(?=\d)/, '');
+  const minor = normalized;
+  if (minor.length > 20) return null;
+  const amount = BigInt(minor);
+  if (amount > MAX_BIGINT_MINOR) return null;
+  return amount <= MAX_SAFE_MINOR ? Number(amount) : minor;
 }
 
 /** Mensaje de validación del alta de turno, o `null` si el rango es válido. */

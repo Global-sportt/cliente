@@ -30,7 +30,8 @@ export function formatMinor(minor: string | number | bigint, currency = 'COP'): 
   const scale = currencyExponent(currency);
   const absolute = value < 0n ? -value : value;
   const factor = 10n ** BigInt(scale);
-  const whole = new Intl.NumberFormat('es-CO').format(absolute / factor);
+  const formatter = new Intl.NumberFormat('es-CO');
+  const whole = typeof formatter.format === 'function' ? formatter.format(absolute / factor) : String(absolute / factor);
   const fraction = scale ? ',' + String(absolute % factor).padStart(scale, '0') : '';
   return `${value < 0n ? '-' : ''}$ ${whole}${fraction}`;
 }

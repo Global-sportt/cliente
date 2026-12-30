@@ -7,11 +7,10 @@ import { PANEL_ACCESS } from '../../auth/panelAccess';
 import { usePermissions } from '../../auth/usePermissions';
 import { ShiftCloseSummary } from '../../components/dashboard/ShiftCloseSummary';
 import { VenueSwitch } from '../../components/dashboard/VenueSwitch';
-import { formatMinor } from '../../dashboard/model';
 import { useVenueContext } from '../../dashboard/useVenueContext';
 import { formatDayLabel, shiftDate } from '../../dashboard/venueTime';
 import {
-  latestClose, liveCashDisplay, shiftPhase, shiftSchedule, sortShifts, SHIFT_PHASE_BADGE, SHIFT_PHASE_LABEL,
+  formatCashMinor, latestClose, liveCashDisplay, shiftPhase, shiftSchedule, sortShifts, SHIFT_PHASE_BADGE, SHIFT_PHASE_LABEL,
 } from '../../operacion/shifts';
 
 function reportSearch(shift: Shift) {
@@ -24,7 +23,7 @@ function ShiftSummary({ shift, timeZone }: { shift: Shift; timeZone: string }) {
   return (
     <>
       <p className="dash-empty">
-        Caja inicial: {formatMinor(shift.openingCashMinor ?? '0')}
+        Caja inicial: {formatCashMinor(shift.openingCashMinor)}
       </p>
       {open ? (
         <>
@@ -36,15 +35,15 @@ function ShiftSummary({ shift, timeZone }: { shift: Shift; timeZone: string }) {
           {(shift.status === 'open' || !close) && (
             <div className="dash-report-stats">
               <article>
-                <strong>{formatMinor(liveCashDisplay(shift).expectedCashMinor)}</strong>
+                <strong>{formatCashMinor(liveCashDisplay(shift).expectedCashMinor)}</strong>
                 <span>Efectivo esperado</span>
               </article>
               <article>
-                <strong>{formatMinor(liveCashDisplay(shift).profitMinor)}</strong>
+                <strong>{formatCashMinor(liveCashDisplay(shift).profitMinor)}</strong>
                 <span>Ganancia</span>
               </article>
               <article>
-                <strong>{formatMinor(liveCashDisplay(shift).withdrawalsTotalMinor)}</strong>
+                <strong>{formatCashMinor(liveCashDisplay(shift).withdrawalsTotalMinor)}</strong>
                 <span>Retiros</span>
               </article>
             </div>
@@ -123,7 +122,7 @@ export function ShiftOverviewPage() {
                     <th scope="row">{formatDayLabel(shift.date)}</th>
                     <td>{schedule}</td>
                     <td><span className={`badge ${SHIFT_PHASE_BADGE[phase]}`}>{SHIFT_PHASE_LABEL[phase]}</span></td>
-                    <td>{formatMinor(shift.openingCashMinor ?? '0')}</td>
+                    <td>{formatCashMinor(shift.openingCashMinor)}</td>
                     <td>
                       <button
                         type="button"
