@@ -121,5 +121,4 @@ export const makeMontoInput = () => ({ target: { value: '10000' } });
 
 export const mockPhotoUrl = 'https://cdn.example.test/ana.jpg';
 
-export const copCurrency = 'COP';
 export const usdCredit = credit({ currency: 'USD', totalMinor: '10000', paidMinor: '0', balanceMinor: '10000' });

@@ -73,6 +73,23 @@ export const makeClosedSummarizeCredits = () => [
   }),
 ];
 
+export const makeMixedSummarizeCredits = () => [
+  credit(),
+  credit({
+    id: 'cr-usd',
+    currency: 'USD',
+    totalMinor: '10000',
+    paidMinor: '4000',
+    balanceMinor: '6000',
+  }),
+  credit({
+    id: 'cr-2',
+    totalMinor: '10000',
+    paidMinor: '0',
+    balanceMinor: '10000',
+  }),
+];
+
 export const mockCompletedYears = '1990-04-18';
 
 export const mockCompletedYears2 = '2026-12-13';

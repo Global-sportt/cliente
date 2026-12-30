@@ -13,7 +13,6 @@ import {
   makeSessionChangedError,
   makeMontoInput,
   mockPhotoUrl,
-  copCurrency,
   usdCredit,
 } from './mocks/CreditLedgerPage.mock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -32,9 +31,6 @@ const api = vi.hoisted(() => ({
   fetchCustomerProfile: vi.fn(),
   registerCreditPayment: vi.fn(),
   saveBlob: vi.fn(),
-  currency: null as string | null,
-  detailError: false,
-  refetchVenue: vi.fn(),
   permissions: { read: true, manage: true },
 }));
 
@@ -57,8 +53,6 @@ vi.mock('../../../src/dashboard/useVenueData', () => ({
     establishmentId: initialStateData.estId,
     timeZone: initialStateData.timeZone,
     today: initialStateData.today,
-    currency: api.currency,
-    detail: { isError: api.detailError, refetch: api.refetchVenue },
   }),
 }));
 
@@ -79,24 +73,20 @@ const settledCredit = credit(makeClosedCredit());
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const tree = () => (
+  render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={makeCases()}>
         <ToastProvider>
           <CreditLedgerPage />
         </ToastProvider>
       </MemoryRouter>
-    </QueryClientProvider>
+    </QueryClientProvider>,
   );
-  const view = render(tree());
-  return { rerender: () => view.rerender(tree()) };
 }
 
 describe('CreditLedgerPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    api.currency = copCurrency;
-    api.detailError = false;
     api.permissions.read = true;
     api.permissions.manage = true;
     api.fetchCredits.mockResolvedValue(page([openCredit, settledCredit]));
@@ -119,31 +109,35 @@ describe('CreditLedgerPage', () => {
     vi.clearAllMocks();
   });
 
-  it('espera la moneda sin presentar el resumen USD como COP', async () => {
-    api.currency = null;
+  it('resume con la moneda del crédito aunque no dependa de la ficha de la sede', async () => {
     api.fetchCredits.mockResolvedValue(page([usdCredit]));
-    const view = renderPage();
-    await screen.findByText(usdCredit.customerName!);
-    const summary = screen.getByRole('region', { name: 'Resumen de los créditos cargados' });
-    expect(within(summary).getByText('Cargando moneda de la sede…')).toBeTruthy();
+    renderPage();
+    const summary = await screen.findByRole('region', {
+      name: 'Resumen de los créditos cargados',
+    });
+    expect(await within(summary).findByText('Cartera USD')).toBeTruthy();
+    expect(within(summary).getAllByText('$ 100,00').length).toBeGreaterThan(0);
     expect(within(summary).queryByText('$ 10.000')).toBeNull();
-    api.currency = usdCredit.currency;
-    view.rerender();
+    expect(within(summary).queryByRole('button', { name: /Reintentar/ })).toBeNull();
+  });
+
+  it('separa los totales por moneda cuando la cartera mezcla monedas', async () => {
+    api.fetchCredits.mockResolvedValue(page([openCredit, usdCredit]));
+    renderPage();
+    const summary = await screen.findByRole('region', {
+      name: 'Resumen de los créditos cargados',
+    });
+    expect(await within(summary).findByText('Cartera COP')).toBeTruthy();
+    expect(within(summary).getByText('Cartera USD')).toBeTruthy();
+    expect(within(summary).getByText('$ 90.000')).toBeTruthy();
     expect(within(summary).getAllByText('$ 100,00').length).toBeGreaterThan(0);
   });
 
-  it('permite reintentar la ficha cuando falla la carga de moneda', async () => {
-    api.currency = null;
-    api.detailError = true;
-    api.fetchCredits.mockResolvedValue(page([usdCredit]));
-    const view = renderPage();
-    await screen.findByText('No se pudo cargar la moneda de la sede.');
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar moneda de la sede' }));
-    expect(api.refetchVenue).toHaveBeenCalledTimes(1);
-    api.detailError = false;
-    api.currency = usdCredit.currency;
-    view.rerender();
-    await waitFor(() => expect(screen.queryByText('No se pudo cargar la moneda de la sede.')).toBeNull());
+  it('muestra la carga del resumen mientras llegan los créditos', () => {
+    api.fetchCredits.mockImplementation(() => new Promise(() => {}));
+    renderPage();
+    const summary = screen.getByRole('region', { name: 'Resumen de los créditos cargados' });
+    expect(within(summary).getByText('Cargando créditos…')).toBeTruthy();
   });
 
   it('combina cédula y rango al aplicar y limpia vuelve a la sede', async () => {

@@ -20,6 +20,7 @@ import {
   makeOpenCanCloseCredit2,
   makeClosedCanCloseCredit,
   makeClosedSummarizeCredits,
+  makeMixedSummarizeCredits,
   mockCompletedYears,
   mockCompletedYears2,
   mockCompletedYears3,
@@ -51,6 +52,7 @@ import {
   paymentAmountErrorMessage,
   pesosToMinor,
   summarizeCredits,
+  summarizeCreditsByCurrency,
   toCreditApiFilters,
 } from '../../src/credits/creditModel';
 
@@ -146,6 +148,24 @@ describe('montos y saldo', () => {
       openCount: 1,
       closedCount: 1,
     });
+  });
+
+  it('agrupa los totales por la moneda de cada crédito', () => {
+    expect(summarizeCreditsByCurrency(makeMixedSummarizeCredits())).toEqual([
+      {
+        currency: 'COP',
+        totalMinor: '9010000',
+        paidMinor: '3000000',
+        balanceMinor: '6010000',
+      },
+      {
+        currency: 'USD',
+        totalMinor: '10000',
+        paidMinor: '4000',
+        balanceMinor: '6000',
+      },
+    ]);
+    expect(summarizeCreditsByCurrency([])).toEqual([]);
   });
 
   it('convierte pesos escritos por la persona a unidades menores', () => {

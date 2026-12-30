@@ -181,6 +181,43 @@ export function summarizeCredits(credits: readonly Credit[]): CreditSummary {
   };
 }
 
+/** Totales de la cartera en la moneda congelada de cada crédito. */
+export interface CreditCurrencySummary {
+  currency: string;
+  totalMinor: string;
+  paidMinor: string;
+  balanceMinor: string;
+}
+
+/**
+ * Agrupa los totales por la moneda de cada crédito: una cartera con créditos
+ * de otra moneda no mezcla unidades menores ni se rotula con la moneda de la
+ * sede.
+ */
+export function summarizeCreditsByCurrency(
+  credits: readonly Credit[],
+): CreditCurrencySummary[] {
+  const groups = new Map<string, { total: bigint; paid: bigint; balance: bigint }>();
+
+  for (const credit of credits) {
+    const currency = credit.currency || 'COP';
+    const group = groups.get(currency) ?? { total: 0n, paid: 0n, balance: 0n };
+    group.total += bigintOrZero(credit.totalMinor);
+    group.paid += bigintOrZero(credit.paidMinor);
+    group.balance += bigintOrZero(credit.balanceMinor);
+    groups.set(currency, group);
+  }
+
+  return [...groups.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([currency, group]) => ({
+      currency,
+      totalMinor: group.total.toString(),
+      paidMinor: group.paid.toString(),
+      balanceMinor: group.balance.toString(),
+    }));
+}
+
 export function sortCreditsNewestFirst(credits: readonly Credit[]): Credit[] {
   return [...credits].sort((left, right) =>
     right.createdAt.localeCompare(left.createdAt),
