@@ -58,7 +58,7 @@ describe('recaudoReport', () => {
 
     expect(customers.map((customer) => customer.customerId)).toEqual(['p1', 'p2']);
     expect(customers[0]!.bookingsCount).toBe(2);
-    expect(customers[0]!.totalMinor).toBe(250000n);
+    expect(customers[0]!.totalMinor).toBe(2500n);
     expect(customers[1]!.displayName).toBeNull();
     expect(customers[1]!.email).toBe('b@t');
   });
@@ -71,7 +71,7 @@ describe('recaudoReport', () => {
 
     expect(customers).toHaveLength(1);
     expect(customers[0]!.bookingsCount).toBe(1);
-    expect(customers[0]!.totalMinor).toBe(100000n);
+    expect(customers[0]!.totalMinor).toBe(1000n);
   });
 
   it('desempata por valor cuando hay la misma cantidad de reservas', () => {

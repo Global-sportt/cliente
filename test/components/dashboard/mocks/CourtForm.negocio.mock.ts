@@ -18,15 +18,15 @@ export function spaceFixture(overrides: Partial<SpaceSummary> = {}): SpaceSummar
   };
 }
 
-export const mockEstablishmentId = "est-1";
+export const mockEstablishmentId = 'est-1';
 
 export const mockId = 'space-new';
 
 export const mockUploadSpaceImageResponse = 'https://cdn.example.com/nueva.png';
 
-export const makeLongInput = () => ('x'.repeat(81));
+export const makeLongInput = () => 'x'.repeat(81);
 
-export const makeLongInput2 = () => ('y'.repeat(41));
+export const makeLongInput2 = () => 'y'.repeat(41);
 
 export const makeNombreDeLaCanchaInput = () => ({
   target: { value: 'Cancha Sur' },
@@ -43,7 +43,7 @@ export const makeBufferEntreFranjasInput = () => ({
 });
 
 export const makeTarifaBasePorHoraInput = () => ({
-  target: { value: '45000,5' },
+  target: { value: '45000' },
 });
 
 export const makeTarifaBasePorHoraInput2 = () => ({
@@ -62,7 +62,7 @@ export const makeFotoDeLaCanchaInput2 = () => ({
 
 export const makeSpaceFixture2 = () => ({ basePriceMinor: null, presentationImageUrl: null });
 
-export const makeUint8Array = () => ([1, 2, 3]);
+export const makeUint8Array = () => [1, 2, 3];
 
 export const makeFile = () => ({
   type: 'image/png' as const,

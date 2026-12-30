@@ -63,10 +63,15 @@ export const makeOpenCanCloseCredit2 = () => ({ status: 'open' as const, balance
 
 export const makeClosedCanCloseCredit = () => ({ status: 'closed' as const, balanceMinor: '0' });
 
-export const makeClosedSummarizeCredits = () => ([
+export const makeClosedSummarizeCredits = () => [
   credit(),
-  credit({ id: 'cr-2', status: 'closed' as const, paidMinor: '9000000', balanceMinor: '0' }),
-]);
+  credit({
+    id: 'cr-2',
+    status: 'closed' as const,
+    paidMinor: '9000000',
+    balanceMinor: '0',
+  }),
+];
 
 export const mockCompletedYears = '1990-04-18';
 
@@ -87,7 +92,7 @@ export const sampleData = {
   amountInput: ' 1 200 ',
   zeroAmount: '0',
   emptyText: '',
-  amountInput2: '6000000',
+  amountInput2: '60000',
   negativeAmount: '-100',
   pesosToMinorInput: '+100',
   negativeAmount2: '-45.000',

@@ -7,7 +7,7 @@ export const space1: SpaceSummary = {
   sport: 'futbol5',
   slotMinutes: 60,
   bufferMinutes: 10,
-  basePriceMinor: '4500000',
+  basePriceMinor: '45000',
   status: 'active',
   presentationImageUrl: null,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -33,7 +33,7 @@ export const availability: SpaceAvailability = {
     {
       startsAt: '2026-12-05T15:00:00.000Z',
       endsAt: '2026-12-05T16:00:00.000Z',
-      priceMinor: '4500000',
+      priceMinor: '45000',
       currency: 'COP',
       available: true,
     },
@@ -47,11 +47,11 @@ export const availability: SpaceAvailability = {
   ],
 };
 
-export const makeCases = () => (['/panel/est-1/espacios']);
+export const makeCases = () => ['/panel/est-1/espacios'];
 
-export const makeActiveFetchMyEstablishmentsResponse = () => ([
+export const makeActiveFetchMyEstablishmentsResponse = () => [
   { id: 'est-1', name: 'Sede Norte', slug: 'norte', status: 'active' as const, groups: ['owner'] },
-]);
+];
 
 export const makeActiveFetchEstablishmentResponse = () => ({
   id: 'est-1',
@@ -63,7 +63,7 @@ export const makeActiveFetchEstablishmentResponse = () => ({
   createdAt: '2026-01-01T00:00:00.000Z',
 });
 
-export const makeSpacesResponse = () => ([space1, space2]);
+export const makeSpacesResponse = () => [space1, space2];
 
 export const mockId = 'space-new';
 
@@ -100,13 +100,13 @@ export const makeCanchaInput = () => ({
   target: { value: 'space-2' },
 });
 
-export const makeActiveFetchMyEstablishmentsResponse2 = () => ([
+export const makeActiveFetchMyEstablishmentsResponse2 = () => [
   { id: 'est-1', name: 'Sede Norte', slug: 'norte', status: 'active' as const, groups: ['staff'] },
-]);
+];
 
-export const makeInvitedFetchMyEstablishmentsResponse = () => ([
+export const makeInvitedFetchMyEstablishmentsResponse = () => [
   { id: 'est-1', name: 'Sede Norte', slug: 'norte', status: 'invited' as const, groups: ['owner'] },
-]);
+];
 
 export const makeInternalError = () => ({
   status: 500,

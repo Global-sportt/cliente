@@ -173,7 +173,7 @@ describe('SpacesPage', () => {
       slotMinutes: 60,
       bufferMinutes: 0,
       status: 'active',
-      basePriceMinor: 4500000,
+      basePriceMinor: 45000,
     });
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Nueva cancha' })).toBeNull(),

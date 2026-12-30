@@ -162,7 +162,7 @@ export function discountLabel(code: {
   discountValue: number;
 }): string {
   if (code.discountType === 'percent') return `${code.discountValue}%`;
-  const major = Math.round(code.discountValue / 100);
+  const major = code.discountValue;
   return `$ ${new Intl.NumberFormat('es-CO').format(major)}`;
 }
 

@@ -1,3 +1,4 @@
+import { currencyExponent } from '../lib/money';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -72,7 +73,9 @@ const STATUS_BADGES: Record<BookingStatus, string> = {
 };
 
 function formatMoney(minor: bigint | string, currency: string): string {
-  const amount = Number(typeof minor === 'bigint' ? minor : minorValue(minor)) / 100;
+  const amount =
+    Number(typeof minor === 'bigint' ? minor : minorValue(minor)) /
+    10 ** currencyExponent(currency);
   try {
     return new Intl.NumberFormat('es-CO', {
       style: 'currency',
@@ -264,7 +267,7 @@ export function CollectionsPage() {
       const suffix = mode === 'page' ? `pagina-${page}` : 'completo';
       await downloadRecaudoXlsx(
         rows,
-        recaudoSummaryFromReport(report.summary),
+        recaudoSummaryFromReport(report.summary, report.period.currency),
         `recaudo-${slugify(nombre)}-${report.period.from}-${report.period.to}-${suffix}.xlsx`,
       );
       toast.success({
@@ -312,7 +315,7 @@ export function CollectionsPage() {
     );
   }
 
-  const summary = recaudoSummaryFromReport(report!.summary);
+  const summary = recaudoSummaryFromReport(report!.summary, report!.period.currency);
   const periodTitle = formatMonthTitle(`${report!.month}-01`);
   const isUpdating = reportQuery.isFetching && !reportQuery.isPending;
 
@@ -326,9 +329,8 @@ export function CollectionsPage() {
               <p className="eyebrow">Panel del establecimiento</p>
               <h2>Recaudo</h2>
               <p>
-                Resumen mensual y movimientos de{' '}
-                {detailQuery.data?.name ?? 'la sede'}. Los valores cancelados no
-                suman.
+                Resumen mensual y movimientos de {detailQuery.data?.name ?? 'la sede'}. Los valores
+                cancelados no suman.
               </p>
             </div>
             <div className="recaudo-head-meta">
@@ -479,9 +481,7 @@ export function CollectionsPage() {
                 <span>{summary.cancelledCount} reservas no suman</span>
               </article>
             </div>
-            {isUpdating ? (
-              <p className="filter-warning">Actualizando el resumen…</p>
-            ) : null}
+            {isUpdating ? <p className="filter-warning">Actualizando el resumen…</p> : null}
           </section>
 
           <section
@@ -517,9 +517,7 @@ export function CollectionsPage() {
               </div>
             </div>
 
-            {isUpdating ? (
-              <p className="filter-warning">Actualizando listado…</p>
-            ) : null}
+            {isUpdating ? <p className="filter-warning">Actualizando listado…</p> : null}
 
             {pageRows.length === 0 ? (
               <div className="empty-state-inline">

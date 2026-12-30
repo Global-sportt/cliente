@@ -1,3 +1,4 @@
+import { currencyExponent } from '../lib/money';
 import type { PaymentLedgerEntry } from '../api/payments';
 import type { Booking, BookingStatus, PaymentMethod } from '../api/venue';
 import type { SheetData } from 'write-excel-file/browser';
@@ -86,12 +87,13 @@ export function movementRows(
         payment: PAYMENT_METHOD_LABEL[booking.paymentMethod],
         statusCode: booking.status,
         paymentMethod: booking.paymentMethod,
-        amount: Number(booking.totalMinor) / 100,
+        amount: Number(booking.totalMinor) / 10 ** currencyExponent(booking.currency),
         // La reserva trae `discountMinor` cuando aplicó un código; el importe
         // original se reconstruye sumándolo al cobrado.
-        discount: Number(booking.discountMinor ?? 0) / 100,
+        discount: Number(booking.discountMinor ?? 0) / 10 ** currencyExponent(booking.currency),
         baseAmount:
-          (Number(booking.totalMinor) + Number(booking.discountMinor ?? 0)) / 100,
+          (Number(booking.totalMinor) + Number(booking.discountMinor ?? 0)) /
+          10 ** currencyExponent(booking.currency),
         currency: booking.currency,
         code: booking.publicCode,
       };
@@ -134,11 +136,13 @@ export function movementRowsFromLedger(
         payment: PAYMENT_METHOD_LABEL[entry.paymentMethod],
         statusCode: entry.status,
         paymentMethod: entry.paymentMethod,
-        amount: Number(entry.totalMinor) / 100,
+        amount: Number(entry.totalMinor) / 10 ** currencyExponent(entry.currency),
         // `discountMinor` viaja siempre (`'0'` sin código): el ledger conserva
         // el importe original y el cobrado, sin recalcular nada en el cliente.
-        discount: Number(entry.discountMinor) / 100,
-        baseAmount: (Number(entry.totalMinor) + Number(entry.discountMinor)) / 100,
+        discount: Number(entry.discountMinor) / 10 ** currencyExponent(entry.currency),
+        baseAmount:
+          (Number(entry.totalMinor) + Number(entry.discountMinor)) /
+          10 ** currencyExponent(entry.currency),
         currency: entry.currency,
         code: entry.publicCode,
       };
@@ -194,7 +198,7 @@ export function recaudoSummary(bookings: readonly Booking[]): RecaudoSummary {
   };
 
   for (const booking of bookings) {
-    const amount = Number(booking.totalMinor) / 100;
+    const amount = Number(booking.totalMinor) / 10 ** currencyExponent(booking.currency);
     if (booking.status === 'cancelled') {
       summary.cancelled += amount;
       summary.cancelledCount += 1;
@@ -237,7 +241,7 @@ export function recaudoSummaryFromLedger(
   };
 
   for (const entry of entries) {
-    const amount = Number(entry.totalMinor) / 100;
+    const amount = Number(entry.totalMinor) / 10 ** currencyExponent(entry.currency);
     if (entry.status === 'cancelled') {
       summary.cancelled += amount;
       summary.cancelledCount += 1;

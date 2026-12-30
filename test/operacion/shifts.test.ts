@@ -194,7 +194,7 @@ describe('horas del alta', () => {
 describe('caja inicial', () => {
   it('convierte pesos enteros a unidades menores', () => {
     expect(pesosToMinor(sampleData.emptyText)).toBe(0);
-    expect(pesosToMinor(sampleData.amountWithPoint)).toBe(5_000_000);
+    expect(pesosToMinor(sampleData.amountWithPoint)).toBe(50_000);
     expect(pesosToMinor(sampleData.zeroAmount)).toBe(0);
   });
 

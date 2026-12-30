@@ -260,7 +260,7 @@ export function pesosToMinor(value: string): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const pesos = Number(trimmed);
   if (!Number.isSafeInteger(pesos)) return null;
-  const minor = pesos * 100;
+  const minor = pesos;
   if (!Number.isSafeInteger(minor)) return null;
   return minor;
 }

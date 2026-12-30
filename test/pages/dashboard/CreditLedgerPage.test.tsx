@@ -98,8 +98,8 @@ describe('CreditLedgerPage', () => {
     api.fetchCreditsExport.mockResolvedValue(new Blob(makeBlob()));
     api.registerCreditPayment.mockResolvedValue({
       ...openCredit,
-      paidMinor: '4000000',
-      balanceMinor: '5000000',
+      paidMinor: '40000',
+      balanceMinor: '50000',
     });
   });
 
@@ -224,7 +224,7 @@ describe('CreditLedgerPage', () => {
       expect(api.registerCreditPayment).toHaveBeenCalledWith(
         'est-1',
         'cr-open',
-        { amountMinor: '6000000', method: 'cash', note: null },
+        { amountMinor: '60000', method: 'cash', note: null },
         expect.any(String),
       ),
     );
@@ -261,7 +261,7 @@ describe('CreditLedgerPage', () => {
       expect(api.registerCreditPayment).toHaveBeenCalledWith(
         'est-1',
         'cr-open',
-        { amountMinor: '1000000', method: 'cash', note: null },
+        { amountMinor: '10000', method: 'cash', note: null },
         expect.any(String),
       ),
     );

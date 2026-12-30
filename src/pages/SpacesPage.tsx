@@ -1,3 +1,4 @@
+import { currencyExponent } from '../lib/money';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
@@ -32,7 +33,7 @@ const SPACE_STATUS_BADGES: Record<SpaceStatus, string> = {
 };
 
 function formatMoney(minor: string | number, currency: string): string {
-  const amount = Number(minor) / 100;
+  const amount = Number(minor) / 10 ** currencyExponent(currency);
   if (!Number.isFinite(amount)) return '—';
   try {
     return new Intl.NumberFormat('es-CO', {

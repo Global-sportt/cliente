@@ -1,7 +1,5 @@
-import type {
-  MonthlyReportBooking,
-  MonthlyReportResponse,
-} from '../api/monthlyReport';
+import { currencyExponent } from '../lib/money';
+import type { MonthlyReportBooking, MonthlyReportResponse } from '../api/monthlyReport';
 import type { BookingStatus, PaymentMethod } from '../api/bookings';
 import { PAYMENT_METHOD_LABEL, STATUS_LABEL } from './bookingView';
 import type { MovementRow, RecaudoSummary } from './exportMovements';
@@ -23,8 +21,10 @@ export function minorValue(value: string | null | undefined): bigint {
  */
 export function recaudoSummaryFromReport(
   summary: MonthlyReportResponse['summary'],
+  currency = 'COP',
 ): RecaudoSummary {
-  const toMajor = (minor: string): number => Number(minorValue(minor)) / 100;
+  const toMajor = (minor: string): number =>
+    Number(minorValue(minor)) / 10 ** currencyExponent(currency);
   const { nonCancelled, cancelled } = summary;
 
   return {
@@ -155,14 +155,14 @@ export function reportMovementRows(
       payment: PAYMENT_METHOD_LABEL[booking.paymentMethod],
       statusCode: booking.status,
       paymentMethod: booking.paymentMethod,
-      amount: Number(minorValue(booking.finalMinor)) / 100,
+      amount: Number(minorValue(booking.finalMinor)) / 10 ** currencyExponent(booking.currency),
       // El reporte mensual trae el descuento de cada reserva: el importe
       // original (`baseMinor`) se conserva para el export y el detalle.
-      discount: Number(minorValue(booking.discountMinor)) / 100,
+      discount:
+        Number(minorValue(booking.discountMinor)) / 10 ** currencyExponent(booking.currency),
       baseAmount:
-        (Number(minorValue(booking.finalMinor)) +
-          Number(minorValue(booking.discountMinor))) /
-        100,
+        (Number(minorValue(booking.finalMinor)) + Number(minorValue(booking.discountMinor))) /
+        10 ** currencyExponent(booking.currency),
       currency: booking.currency,
       code: booking.publicCode,
     }));

@@ -157,13 +157,13 @@ describe('CollectionsPage (Recaudo mensual)', () => {
 
     expect(api.fetchMonthlyReport).toHaveBeenCalledWith('est-1', NOW_MONTH);
 
-    expect(card('Total recaudado').getByText(money(12_800_000))).toBeTruthy();
+    expect(card('Total recaudado').getByText(money(128000))).toBeTruthy();
     expect(card('Total recaudado').getByText('14 reservas que suman')).toBeTruthy();
-    expect(card('Efectivo').getByText(money(12_000_000))).toBeTruthy();
-    expect(card('Transferencia').getByText(money(500_000))).toBeTruthy();
+    expect(card('Efectivo').getByText(money(120000))).toBeTruthy();
+    expect(card('Transferencia').getByText(money(5000))).toBeTruthy();
     // `no_show` suma para la API: la tarjeta solo puede salir del resumen.
-    expect(card('Tarjeta').getByText(money(300_000))).toBeTruthy();
-    expect(card('Canceladas').getByText(money(700_000))).toBeTruthy();
+    expect(card('Tarjeta').getByText(money(3000))).toBeTruthy();
+    expect(card('Canceladas').getByText(money(7000))).toBeTruthy();
     expect(card('Canceladas').getByText('1 reservas no suman')).toBeTruthy();
   });
 
@@ -177,7 +177,7 @@ describe('CollectionsPage (Recaudo mensual)', () => {
     expect(within(cancelled).getByText('Cancha Norte')).toBeTruthy();
     expect(within(cancelled).getByText('18:00 – 19:00')).toBeTruthy();
     expect(within(cancelled).getByText('Cliente 13')).toBeTruthy();
-    expect(within(cancelled).getByText(money(700_000))).toBeTruthy();
+    expect(within(cancelled).getByText(money(7000))).toBeTruthy();
     expect(within(cancelled).getByText('Tarjeta')).toBeTruthy();
     expect(within(cancelled).getByText('Cancelada')).toBeTruthy();
     expect(cancelled.className).toContain('report-row-cancelled');
@@ -197,7 +197,7 @@ describe('CollectionsPage (Recaudo mensual)', () => {
     await waitFor(() => expect(table().getByText('Cliente 13')).toBeTruthy());
     expect(table().queryByText('Cliente 12')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Siguiente' })).toBeNull();
-    expect(card('Total recaudado').getByText(money(12_800_000))).toBeTruthy();
+    expect(card('Total recaudado').getByText(money(128000))).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Pago'), makePagoInput());
 
@@ -243,9 +243,9 @@ describe('CollectionsPage (Recaudo mensual)', () => {
     expect(within(dialog).getByText('18:00 – 19:00')).toBeTruthy();
     expect(within(dialog).getByText('Cliente 05')).toBeTruthy();
     expect(within(dialog).getByText('Valor original')).toBeTruthy();
-    expect(within(dialog).getByText(money(1_100_000))).toBeTruthy();
-    expect(within(dialog).getByText(money(100_000))).toBeTruthy();
-    expect(within(dialog).getByText(money(1_000_000))).toBeTruthy();
+    expect(within(dialog).getByText(money(11000))).toBeTruthy();
+    expect(within(dialog).getByText(money(1000))).toBeTruthy();
+    expect(within(dialog).getByText(money(10000))).toBeTruthy();
     expect(within(dialog).getByText('Método de pago')).toBeTruthy();
     expect(within(dialog).getByText('Efectivo')).toBeTruthy();
     expect(within(dialog).getByText('Confirmada')).toBeTruthy();
@@ -276,7 +276,7 @@ describe('CollectionsPage (Recaudo mensual)', () => {
     expect(within(section).queryByText('Cliente 13')).toBeNull();
     expect(within(section).getByText('Cliente 01')).toBeTruthy();
     expect(within(section).getByText('2 reservas')).toBeTruthy();
-    expect(within(section).getAllByText(money(2_000_000)).length).toBeGreaterThan(0);
+    expect(within(section).getAllByText(money(20000)).length).toBeGreaterThan(0);
   });
 
   it('exporta la página visible y el mes completo con el resumen de la API', async () => {

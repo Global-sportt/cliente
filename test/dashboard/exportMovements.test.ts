@@ -152,7 +152,7 @@ describe('movementRows', () => {
       booking({
         id: `b-${index}`,
         publicCode: `MCK-${1000 + index}`,
-        totalMinor: index < 25 ? '6000000' : '7000000',
+        totalMinor: index < 25 ? '60000' : '70000',
       }),
     );
 

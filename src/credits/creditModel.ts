@@ -1,3 +1,4 @@
+import { currencyExponent as currencyDecimals } from '../lib/money';
 import type {
   Credit,
   CreditFilters,
@@ -208,37 +209,8 @@ export function matchesCreditFilters(
   return true;
 }
 
-/**
- * Monedas sin decimales (exponente 0 en ISO 4217). El portal guarda las
- * unidades menores con dos decimales implícitos, como el resto de la API, pero
- * al leer un monto escrito a mano sí distingue: en COP `1,50` no es un monto.
- */
-const ZERO_DECIMAL_CURRENCIES = new Set([
-  'COP',
-  'CLP',
-  'PYG',
-  'ISK',
-  'JPY',
-  'KRW',
-  'VND',
-  'XOF',
-  'XAF',
-  'XPF',
-  'UGX',
-  'RWF',
-  'VUV',
-  'KMF',
-  'DJF',
-  'GNF',
-  'BIF',
-]);
-
-/** Decimales con los que se escribe un monto de la moneda (0 o 2). */
-export function currencyDecimals(currency: string | null | undefined): 0 | 2 {
-  const code = (currency ?? '').trim().toUpperCase();
-  return ZERO_DECIMAL_CURRENCIES.has(code) ? 0 : 2;
-}
-
+/** Escala compartida con la API: COP en pesos enteros. */
+export { currencyExponent as currencyDecimals } from '../lib/money';
 /** Caracteres admitidos en un monto escrito a mano; el signo queda fuera. */
 const AMOUNT_ALLOWED = /^[\d.,'\s\u00a0]+$/;
 /**
@@ -286,7 +258,7 @@ export function amountToMinor(raw: string, currency = 'COP'): string | null {
   const digits = integerPart.replace(/\D/g, '');
   if (!digits || digits.length > AMOUNT_MAX_INTEGER_DIGITS) return null;
 
-  const minor = BigInt(`${digits}${fractionPart.padEnd(2, '0')}`);
+  const minor = BigInt(`${digits}${fractionPart.padEnd(decimals, '0')}`);
   if (minor <= 0n) return null;
   return minor.toString();
 }
@@ -299,17 +271,16 @@ export function pesosToMinor(raw: string): string | null {
 /** Saldo en unidades menores a un monto editable de la moneda. */
 export function minorToPesosInput(minor: string, currency = 'COP'): string {
   const value = bigintOrZero(minor);
-  if (currencyDecimals(currency) === 0) return (value / 100n).toString();
-  const major = value / 100n;
-  const cents = value % 100n;
+  const scale = currencyDecimals(currency);
+  if (scale === 0) return value.toString();
+  const factor = 10n ** BigInt(scale);
+  const major = value / factor;
+  const cents = value % factor;
   if (cents === 0n) return major.toString();
-  return `${major},${cents.toString().padStart(2, '0')}`;
+  return `${major},${cents.toString().padStart(scale, '0')}`;
 }
 
-export type PaymentAmountError =
-  | 'EMPTY'
-  | 'EXCEEDS_BALANCE'
-  | null;
+export type PaymentAmountError = 'EMPTY' | 'EXCEEDS_BALANCE' | null;
 
 export function paymentAmountError(
   raw: string,

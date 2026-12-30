@@ -1,3 +1,4 @@
+import { currencyExponent as currencyDecimals } from '../lib/money';
 import type {
   Competition,
   CompetitionInput,
@@ -120,11 +121,7 @@ export const PAYMENT_LABEL: Record<string, string> = {
 };
 
 /** Monedas sin decimales: el importe mínimo es la unidad entera. */
-const ZERO_DECIMAL_CURRENCIES = new Set(['COP', 'CLP', 'PYG', 'VES', 'CRC']);
-
-export function currencyDecimals(currency: string): number {
-  return ZERO_DECIMAL_CURRENCIES.has(currency.toUpperCase()) ? 0 : 2;
-}
+export { currencyExponent as currencyDecimals } from '../lib/money';
 
 /** Importe mínimo de la API → texto con separadores, sin símbolo de moneda. */
 export function formatEventFee(amountMinor: string | number, currency: string): string {
@@ -159,8 +156,8 @@ export function parseFeeToMinor(
       : { error: 'El costo no es un monto válido.' };
   }
   const normalized = trimmed.replace(',', '.');
-  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) {
-    return { error: 'El costo admite como máximo dos decimales.' };
+  if (!new RegExp('^\\d+(\\.\\d{1,' + decimals + '})?$').test(normalized)) {
+    return { error: decimals === 2 ? 'El costo admite como máximo dos decimales.' : `El costo admite como máximo ${decimals} decimales.` };
   }
   const minor = Math.round(Number(normalized) * 10 ** decimals);
   if (!Number.isSafeInteger(minor) || minor < 0) {
@@ -174,7 +171,7 @@ export function feeToFormValue(amountMinor: string, currency: string): string {
   if (decimals === 0) return amountMinor;
   const value = Number(amountMinor);
   if (!Number.isFinite(value)) return '';
-  return (value / 10 ** decimals).toFixed(2);
+  return (value / 10 ** decimals).toFixed(decimals);
 }
 
 const DATE_FORMAT = new Intl.DateTimeFormat('es-CO', {
@@ -377,7 +374,11 @@ export function applyEventType(
  */
 export function buildCompetitionInput(
   values: CompetitionFormValues,
-  options: { extraVenueIds: string[]; currency: string; timeZone?: string | null },
+  options: {
+    extraVenueIds: string[];
+    currency: string;
+    timeZone?: string | null;
+  },
 ): { errors: CompetitionFormErrors; input: CompetitionInput | null } {
   const errors: CompetitionFormErrors = {};
   const name = values.name.trim();

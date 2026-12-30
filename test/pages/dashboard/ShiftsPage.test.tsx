@@ -37,15 +37,13 @@ import {
   makeDesdeInput,
   makeHastaInput,
 } from './mocks/ShiftsPage.mock';
-import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shiftKeys, type Shift } from '../../../src/api/shifts';
@@ -398,7 +396,7 @@ describe('ShiftsPage', () => {
 
     await waitFor(() =>
       expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
-        countedCashMinor: 4_500_000,
+        countedCashMinor: 45000,
       }),
     );
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -447,7 +445,7 @@ describe('ShiftsPage', () => {
         startTime: '20:00',
         endTime: '23:00',
         responsibleUserId: 'user-leo',
-        openingCashMinor: 5_000_000,
+        openingCashMinor: 50000,
       }),
     );
   });
@@ -528,7 +526,7 @@ describe('ShiftsPage', () => {
 
     await waitFor(() =>
       expect(api.createWithdrawal).toHaveBeenCalledWith('est-1', 'shift-1', {
-        amountMinor: 1_000_000,
+        amountMinor: 10000,
         withdrawnByName: 'Caja',
       }),
     );

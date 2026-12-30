@@ -28,7 +28,7 @@ export const base = {
   totals: {
     state: 'ready' as const,
     reservations: 42,
-    income: { COP: 498750000n },
+    income: { COP: 4987500n },
     currency: 'COP',
     mixedCurrency: false,
     reservationTrend: 15,
@@ -66,7 +66,7 @@ export const mockEstablishmentId = 'e1';
 
 export const makePlan = () => ({ id: 'premium', name: 'Premium' });
 
-export const makeCapabilities = () => (['plans.promotions']);
+export const makeCapabilities = () => ['plans.promotions'];
 
 export const makeUseOwnerDashboardResponse = () => ({
   ...base,
@@ -82,7 +82,7 @@ export const makeUseOwnerDashboardResponse = () => ({
   activity: [],
 });
 
-export const makeFeed = () => ([
+export const makeFeed = () => [
   {
     id: 'p1',
     name: 'Noche de fútbol',
@@ -95,7 +95,7 @@ export const makeFeed = () => ([
     timeZone: 'America/Bogota' as const,
     venueName: 'Cancha La Estrella',
   },
-]);
+];
 
 export const makePlan2 = () => ({ id: 'free', name: 'Free' });
 

@@ -157,7 +157,7 @@ describe('CourtForm · validación de los datos de la cancha', () => {
     expect(api.createSpace).not.toHaveBeenCalled();
   });
 
-  it('convierte el precio a unidades menores aceptando coma decimal', async () => {
+  it('conserva el precio COP en pesos enteros', async () => {
     grantAll();
     renderForm(null);
 
@@ -169,11 +169,11 @@ describe('CourtForm · validación de los datos de la cancha', () => {
     await waitFor(() => expect(api.createSpace).toHaveBeenCalledTimes(1));
     expect(api.createSpace.mock.calls[0][1]).toMatchObject({
       name: 'Cancha Sur',
-      basePriceMinor: 4500050,
+      basePriceMinor: 45000,
     });
   });
 
-  it('rechaza un precio con más de dos decimales o en cero', () => {
+  it('rechaza un precio COP con decimales o en cero', () => {
     grantAll();
     renderForm(null);
 
@@ -183,7 +183,7 @@ describe('CourtForm · validación de los datos de la cancha', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
 
     expect(
-      screen.getByText('Ingresa un monto mayor que cero, con máximo dos decimales.'),
+      screen.getByText('Ingresa un monto mayor que cero, en pesos enteros.'),
     ).toBeTruthy();
     expect(api.createSpace).not.toHaveBeenCalled();
   });
@@ -223,11 +223,11 @@ describe('CourtForm · grilla y foto de una cancha existente', () => {
 
   it('mantiene el precio actual cuando la cancha no declara tarifa', async () => {
     grantAll();
-    const { onSaved } = renderForm(
-      spaceFixture(makeSpaceFixture2()),
-    );
+    const { onSaved } = renderForm(spaceFixture(makeSpaceFixture2()));
 
-    expect((screen.getByLabelText('Tarifa base por hora (COP)') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Tarifa base por hora (COP)') as HTMLInputElement).value).toBe(
+      '',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));

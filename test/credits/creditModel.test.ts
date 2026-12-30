@@ -148,8 +148,8 @@ describe('montos y saldo', () => {
   });
 
   it('convierte pesos escritos por la persona a unidades menores', () => {
-    expect(pesosToMinor(sampleData.amountWithPoint)).toBe('4500000');
-    expect(pesosToMinor(sampleData.amountInput)).toBe('120000');
+    expect(pesosToMinor(sampleData.amountWithPoint)).toBe('45000');
+    expect(pesosToMinor(sampleData.amountInput)).toBe('1200');
     expect(pesosToMinor(sampleData.zeroAmount)).toBeNull();
     expect(pesosToMinor(sampleData.emptyText)).toBeNull();
     expect(minorToPesosInput(sampleData.amountInput2)).toBe('60000');
@@ -168,16 +168,16 @@ describe('montos y saldo', () => {
   });
 
   it('conserva los formatos válidos de miles', () => {
-    expect(pesosToMinor(sampleData.amountInput3)).toBe('4500000');
-    expect(pesosToMinor(sampleData.amountWithPoint3)).toBe('4500000');
-    expect(pesosToMinor(sampleData.pesosToMinorInput4)).toBe('120000');
-    expect(pesosToMinor(sampleData.amountWithPoint4)).toBe('100000000');
+    expect(pesosToMinor(sampleData.amountInput3)).toBe('45000');
+    expect(pesosToMinor(sampleData.amountWithPoint3)).toBe('45000');
+    expect(pesosToMinor(sampleData.pesosToMinorInput4)).toBe('1200');
+    expect(pesosToMinor(sampleData.amountWithPoint4)).toBe('1000000');
   });
 
   it('acepta decimales solo en monedas que los tienen', () => {
     expect(currencyDecimals(sampleData.currencyCOP)).toBe(0);
     expect(currencyDecimals(sampleData.usd)).toBe(2);
-    expect(currencyDecimals(null)).toBe(2);
+    expect(currencyDecimals(null)).toBe(0);
     expect(amountToMinor(sampleData.amountWithComma, sampleData.currencyUSD)).toBe('150');
     expect(amountToMinor(sampleData.amountWithComma4, sampleData.currencyUSD)).toBe('50');
     expect(amountToMinor(sampleData.amountWithComma2, sampleData.currencyUSD)).toBe('123450');
@@ -197,7 +197,13 @@ describe('montos y saldo', () => {
   it('valida el abono con la moneda del crédito', () => {
     expect(paymentAmountError(sampleData.amountWithComma, sampleData.amountInput2, sampleData.currencyUSD)).toBeNull();
     expect(paymentAmountError(sampleData.amountWithComma, sampleData.amountInput2)).toBe('EMPTY');
-    expect(paymentAmountErrorMessage(sampleData.exceedsBalance, sampleData.amountInput2, sampleData.currencyUSD)).toContain('60000 USD');
+    expect(
+      paymentAmountErrorMessage(
+        sampleData.exceedsBalance,
+        sampleData.amountInput2,
+        sampleData.currencyUSD,
+      ),
+    ).toContain('600 USD');
   });
 
   it('rechaza abonos vacíos o por encima del saldo', () => {
