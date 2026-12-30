@@ -480,10 +480,15 @@ export function ShiftsPage() {
     shiftsQuery.data,
     loadPendingWithdrawals,
   ]);
-  const closedTotal = todayShifts.reduce((total, shift) => {
+  // Cada cierre congela su moneda: se agrupa por moneda para no sumar unidades
+  // menores de monedas distintas ni formatearlas con la moneda actual.
+  const closedTotalsByCurrency = todayShifts.reduce((totals, shift) => {
     const close = latestClose(shift);
-    return close ? total + closeTotals(close).totalMinor : total;
-  }, 0n);
+    if (!close) return totals;
+    const code = close.currency || 'COP';
+    totals.set(code, (totals.get(code) ?? 0n) + closeTotals(close).totalMinor);
+    return totals;
+  }, new Map<string, bigint>());
 
   // La operación diaria y las consultas de turnos usan rangos distintos.
   const invalidate = () =>
@@ -909,7 +914,14 @@ export function ShiftsPage() {
               <span>Canceladas hoy</span>
             </article>
             <article>
-              <strong>{formatMinor(closedTotal.toString(), currency)}</strong>
+              <strong>
+                {closedTotalsByCurrency.size
+                  ? [...closedTotalsByCurrency.entries()]
+                      .sort(([left], [right]) => left.localeCompare(right))
+                      .map(([code, total]) => formatMinor(total.toString(), code))
+                      .join(' · ')
+                  : formatMinor('0', currency)}
+              </strong>
               <span>Cobrado en turnos cerrados</span>
             </article>
           </div>
@@ -977,6 +989,7 @@ export function ShiftsPage() {
                       const phase = shiftPhase(shift);
                       const close = latestClose(shift);
                       const totals = close ? closeTotals(close) : null;
+                      const rowCurrency = close?.currency || currency;
                       return (
                         <tr key={shift.id}>
                           <td>
@@ -1038,10 +1051,10 @@ export function ShiftsPage() {
                               responsibleName(shift.responsibleUserId, memberships)
                             )}
                           </td>
-                          <td>{formatCashMinor(shift.openingCashMinor, currency)}</td>
+                          <td>{formatCashMinor(shift.openingCashMinor, rowCurrency)}</td>
                           <td>
                             {close && totals
-                              ? `${formatMinor(totals.totalMinor.toString(), currency)} · ${
+                              ? `${formatMinor(totals.totalMinor.toString(), rowCurrency)} · ${
                                   close.bookingsCount
                                 } reservas`
                               : 'Sin cierre'}

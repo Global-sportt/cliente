@@ -28,10 +28,12 @@ function ShiftSummary({
 }) {
   const close = latestClose(shift);
   const open = shift.status === 'open' || !close || Boolean(close.reopenedAt);
+  // El cierre vigente congela su moneda; el turno abierto usa la de la sede.
+  const openingCurrency = open ? currency : (close?.currency || currency);
   return (
     <>
       <p className="dash-empty">
-        Caja inicial: {formatCashMinor(shift.openingCashMinor, currency)}
+        Caja inicial: {formatCashMinor(shift.openingCashMinor, openingCurrency)}
       </p>
       {open ? (
         <>

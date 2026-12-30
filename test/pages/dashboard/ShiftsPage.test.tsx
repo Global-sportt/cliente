@@ -311,6 +311,7 @@ describe('Consultas de turnos', () => {
   it('usa la moneda congelada del cierre aunque la sede tenga otra', async () => {
     api.fetchShifts.mockResolvedValue([
       closedShift({
+        openingCashMinor: '5000',
         closes: [
           closeSnapshot({
             currency: 'USD',
@@ -337,6 +338,7 @@ describe('Consultas de turnos', () => {
     expect(totalLabel.querySelector('strong')?.textContent).toBe('$ 100,00');
     const openingLabel = screen.getByText('Caja inicial', { selector: 'span' });
     expect(openingLabel.previousElementSibling?.textContent).toBe('$ 50,00');
+    expect(screen.getByText('Caja inicial: $ 50,00')).toBeTruthy();
   });
 
   it('no presenta un cierre reabierto como el resumen vigente', async () => {
@@ -472,6 +474,51 @@ describe('ShiftsPage', () => {
     expect(screen.getAllByText('Cerrado').length).toBeGreaterThan(0);
     expect(screen.getByText('Cobrado en turnos cerrados').previousSibling?.textContent).toBe(
       '$ 70.000',
+    );
+  });
+
+  it('formatea el último cierre con la moneda congelada del cierre', async () => {
+    api.fetchShifts.mockResolvedValue([
+      closedShift({
+        openingCashMinor: '5000',
+        closes: [
+          closeSnapshot({
+            currency: 'USD',
+            totalMinor: '10000',
+            adjustmentsTotalMinor: '0',
+          }),
+        ],
+      }),
+    ]);
+    renderPage();
+
+    const table = await screen.findByRole('table', { name: /Turnos de hoy/ });
+    expect(within(table).getByText('$ 50,00')).toBeTruthy();
+    expect(within(table).getByText('$ 100,00 · 3 reservas')).toBeTruthy();
+  });
+
+  it('separa el cobrado en turnos cerrados por moneda', async () => {
+    api.fetchShifts.mockResolvedValue([
+      closedShift(),
+      closedShift({
+        id: 'shift-usd',
+        closes: [
+          closeSnapshot({
+            id: 'close-usd',
+            currency: 'USD',
+            totalMinor: '10000',
+            adjustmentsTotalMinor: '0',
+          }),
+        ],
+      }),
+    ]);
+    renderPage();
+
+    await screen.findAllByText('Cerrado');
+    await waitFor(() =>
+      expect(screen.getByText('Cobrado en turnos cerrados').previousSibling?.textContent).toBe(
+        '$ 70.000 · $ 100,00',
+      ),
     );
   });
 
