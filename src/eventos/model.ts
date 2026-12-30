@@ -159,11 +159,13 @@ export function parseFeeToMinor(
   if (!new RegExp('^\\d+(\\.\\d{1,' + decimals + '})?$').test(normalized)) {
     return { error: decimals === 2 ? 'El costo admite como máximo dos decimales.' : `El costo admite como máximo ${decimals} decimales.` };
   }
-  const minor = Math.round(Number(normalized) * 10 ** decimals);
-  if (!Number.isSafeInteger(minor) || minor < 0) {
+  // Aritmética entera: `Number` redondea los importes que superan 2^53.
+  const [whole, fraction = ''] = normalized.split('.');
+  const minor = BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, '0') || '0');
+  if (minor > BigInt(Number.MAX_SAFE_INTEGER)) {
     return { error: 'El costo no es un monto válido.' };
   }
-  return { minor };
+  return { minor: Number(minor) };
 }
 
 export function feeToFormValue(amountMinor: string, currency: string): string {
