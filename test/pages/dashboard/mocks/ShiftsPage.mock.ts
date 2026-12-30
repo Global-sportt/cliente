@@ -219,3 +219,8 @@ export const sampleData = {
   panelTurnosRoute3: '/panel/turnos?sede=est-1&turno=shift-2',
   sinCierre: 'Sin cierre',
 } as const;
+
+export const usdShiftCase = {
+  currency: 'USD', openingMinor: 5000000, withdrawalMinor: 1000000,
+  countMinor: 4500000, displayMinor: '12345', display: '$ 123,45',
+};

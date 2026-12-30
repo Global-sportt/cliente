@@ -120,3 +120,14 @@ export const sampleData = {
   amountInput6: '60001',
   amountInput7: '60000',
 } as const;
+
+export const scaledCreditInputs = [
+  { currency: 'KWD', text: '1.000.000', minor: '1000000000' },
+  { currency: 'CLF', text: '1.000.000', minor: '10000000000' },
+  { currency: 'KWD', text: '1,000,000', minor: '1000000000' },
+  { currency: 'CLF', text: '1,000,000', minor: '10000000000' },
+  { currency: 'KWD', text: '1500,500', minor: '1500500' },
+  { currency: 'CLF', text: '1500,5000', minor: '15005000' },
+  { currency: 'KWD', text: '1.000', minor: '1000' },
+  { currency: 'CLF', text: '1.000', minor: '10000' },
+];

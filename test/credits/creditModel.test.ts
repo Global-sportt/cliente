@@ -1,3 +1,4 @@
+import { scaledCreditInputs } from './mocks/creditModel.mock';
 import {
   sampleData,
   TZ,
@@ -275,5 +276,12 @@ describe('clave de idempotencia', () => {
     const second = newIdempotencyKey();
     expect(first).toMatch(/^credit-\d+-[0-9a-f]+$/);
     expect(first).not.toBe(second);
+  });
+});
+
+describe('agrupación y fracciones en monedas de escala alta', () => {
+  it.each(scaledCreditInputs)('$currency interpreta $text sin cambiar su importe', ({ currency, text, minor }) => {
+    expect(amountToMinor(text, currency)).toBe(minor);
+    expect(amountToMinor(minorToPesosInput(minor, currency), currency)).toBe(minor);
   });
 });

@@ -31,6 +31,7 @@ import {
   makeClosedShift2,
   makeDesdeInput,
   makeHastaInput,
+  usdShiftCase,
 } from './mocks/ShiftsPage.mock';
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -109,6 +110,7 @@ vi.mock('../../../src/auth/usePermissions', () => ({
 }));
 
 const venue = vi.hoisted(() => ({
+  currency: 'COP',
   establishmentId: 'est-1' as string | null,
   today: '2026-12-05' as string | null,
   timeZone: 'America/Bogota' as string | null,
@@ -118,6 +120,7 @@ const venue = vi.hoisted(() => ({
 vi.mock('../../../src/dashboard/useVenueData', () => ({
   useVenueData: () => ({
     establishmentId: venue.establishmentId,
+    currency: venue.currency,
     today: venue.today,
     timeZone: venue.timeZone,
     memberships: {
@@ -132,7 +135,7 @@ vi.mock('../../../src/dashboard/useVenueData', () => ({
 }));
 
 vi.mock('../../../src/dashboard/useVenueContext', () => ({
-  useVenueContext: () => ({ ...venue, venues: [] }),
+  useVenueContext: () => ({ ...venue, venues: [], detail: { data: { currency: venue.currency } } }),
 }));
 
 import { ShiftsPage } from '../../../src/pages/dashboard/ShiftsPage';
@@ -156,6 +159,7 @@ beforeEach(() => {
   perms.reassign = true;
   perms.agenda = true;
   perms.manageCash = true;
+  venue.currency = 'COP';
   venue.establishmentId = mockEstablishmentId;
   venue.today = mockToday;
   venue.timeZone = 'America/Bogota';
@@ -1838,4 +1842,70 @@ describe('ShiftsPage', () => {
     );
     expect(api.fetchShifts).not.toHaveBeenCalled();
   });
+});
+
+describe('propagación de moneda USD en caja', () => {
+  it('USD: abre el turno con la caja inicial en pesos', async () => {
+    venue.currency = usdShiftCase.currency;
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Inicio (hora de la sede)'), makeInicioInput());
+    fireEvent.change(screen.getByLabelText('Fin (hora de la sede)'), makeFinInput2());
+    fireEvent.change(screen.getByLabelText('Responsable'), makeResponsableInput());
+    fireEvent.change(screen.getByLabelText('Caja inicial (pesos)'), makeCajaInicialInput());
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir turno' }));
+
+    await waitFor(() =>
+      expect(api.openShift).toHaveBeenCalledWith('est-1', {
+        date: '2026-12-05',
+        startTime: '20:00',
+        endTime: '23:00',
+        responsibleUserId: 'user-leo',
+        openingCashMinor: usdShiftCase.openingMinor,
+      }),
+    );
+  });
+  it('USD: registra un retiro con versión y clave persistida', async () => {
+    venue.currency = usdShiftCase.currency;
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2, openingCashMinor: usdShiftCase.displayMinor })]);
+    renderPage();
+    await screen.findByText('Sin cierre');
+    expect(screen.getAllByText(usdShiftCase.display).length).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText('Retiro (pesos)'), makeRetiroInput());
+    fireEvent.change(screen.getByLabelText('Quién retira'), makeQuienRetiraInput());
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar retiro' }));
+
+    await waitFor(() =>
+      expect(api.createWithdrawal).toHaveBeenCalledWith(
+        'est-1',
+        'shift-1',
+        { openingVersion: 2, amountMinor: usdShiftCase.withdrawalMinor, withdrawnByName: 'Caja' },
+        expect.any(String),
+      ),
+    );
+    expect(String(api.createWithdrawal.mock.calls[0][3]).length).toBeGreaterThan(0);
+  });
+  it('USD: cierra el turno tras confirmar con la versión y totales observados', async () => {
+    venue.currency = usdShiftCase.currency;
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
+    const dialog = screen.getByRole('alertdialog');
+    fireEvent.change(within(dialog).getByLabelText('Efectivo contado (pesos)'), makeEfectivoContadoInput());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
+
+    await waitFor(() =>
+      expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
+        countedCashMinor: usdShiftCase.countMinor,
+        openingVersion: 1,
+        withdrawalsTotalMinor: '0',
+        cashSalesMinor: '0',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
 });
