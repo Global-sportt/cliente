@@ -149,7 +149,7 @@ export function PublicBookingPaymentPage() {
             </div>
             <div>
               <dt>Total</dt>
-              <dd>{formatMinor(booking.totalMinor)}</dd>
+              <dd>{formatMinor(booking.totalMinor, booking.currency)}</dd>
             </div>
           </dl>
           <Link className="button-primary" to="/">
@@ -202,7 +202,9 @@ export function PublicBookingPaymentPage() {
           <p>
             Código <strong>{booking.publicCode}</strong> · {schedule.schedule}
           </p>
-          <p className="public-payment-total">Total reserva: {formatMinor(booking.totalMinor)}</p>
+          <p className="public-payment-total">
+            Total reserva: {formatMinor(booking.totalMinor, booking.currency)}
+          </p>
         </header>
         <BookingPaymentModal
           variant="embedded"

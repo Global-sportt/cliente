@@ -1,3 +1,4 @@
+import { scaledCreditInputs } from './mocks/creditModel.mock';
 import {
   sampleData,
   TZ,
@@ -19,6 +20,7 @@ import {
   makeOpenCanCloseCredit2,
   makeClosedCanCloseCredit,
   makeClosedSummarizeCredits,
+  makeMixedSummarizeCredits,
   mockCompletedYears,
   mockCompletedYears2,
   mockCompletedYears3,
@@ -50,6 +52,7 @@ import {
   paymentAmountErrorMessage,
   pesosToMinor,
   summarizeCredits,
+  summarizeCreditsByCurrency,
   toCreditApiFilters,
 } from '../../src/credits/creditModel';
 
@@ -147,9 +150,27 @@ describe('montos y saldo', () => {
     });
   });
 
+  it('agrupa los totales por la moneda de cada crédito', () => {
+    expect(summarizeCreditsByCurrency(makeMixedSummarizeCredits())).toEqual([
+      {
+        currency: 'COP',
+        totalMinor: '9010000',
+        paidMinor: '3000000',
+        balanceMinor: '6010000',
+      },
+      {
+        currency: 'USD',
+        totalMinor: '10000',
+        paidMinor: '4000',
+        balanceMinor: '6000',
+      },
+    ]);
+    expect(summarizeCreditsByCurrency([])).toEqual([]);
+  });
+
   it('convierte pesos escritos por la persona a unidades menores', () => {
-    expect(pesosToMinor(sampleData.amountWithPoint)).toBe('4500000');
-    expect(pesosToMinor(sampleData.amountInput)).toBe('120000');
+    expect(pesosToMinor(sampleData.amountWithPoint)).toBe('45000');
+    expect(pesosToMinor(sampleData.amountInput)).toBe('1200');
     expect(pesosToMinor(sampleData.zeroAmount)).toBeNull();
     expect(pesosToMinor(sampleData.emptyText)).toBeNull();
     expect(minorToPesosInput(sampleData.amountInput2)).toBe('60000');
@@ -168,16 +189,16 @@ describe('montos y saldo', () => {
   });
 
   it('conserva los formatos válidos de miles', () => {
-    expect(pesosToMinor(sampleData.amountInput3)).toBe('4500000');
-    expect(pesosToMinor(sampleData.amountWithPoint3)).toBe('4500000');
-    expect(pesosToMinor(sampleData.pesosToMinorInput4)).toBe('120000');
-    expect(pesosToMinor(sampleData.amountWithPoint4)).toBe('100000000');
+    expect(pesosToMinor(sampleData.amountInput3)).toBe('45000');
+    expect(pesosToMinor(sampleData.amountWithPoint3)).toBe('45000');
+    expect(pesosToMinor(sampleData.pesosToMinorInput4)).toBe('1200');
+    expect(pesosToMinor(sampleData.amountWithPoint4)).toBe('1000000');
   });
 
   it('acepta decimales solo en monedas que los tienen', () => {
     expect(currencyDecimals(sampleData.currencyCOP)).toBe(0);
     expect(currencyDecimals(sampleData.usd)).toBe(2);
-    expect(currencyDecimals(null)).toBe(2);
+    expect(currencyDecimals(null)).toBe(0);
     expect(amountToMinor(sampleData.amountWithComma, sampleData.currencyUSD)).toBe('150');
     expect(amountToMinor(sampleData.amountWithComma4, sampleData.currencyUSD)).toBe('50');
     expect(amountToMinor(sampleData.amountWithComma2, sampleData.currencyUSD)).toBe('123450');
@@ -186,6 +207,19 @@ describe('montos y saldo', () => {
     expect(amountToMinor(sampleData.negativeAmount3, sampleData.currencyUSD)).toBeNull();
     expect(amountToMinor(sampleData.amountWithComma6, sampleData.currencyUSD)).toBeNull();
     expect(amountToMinor(sampleData.amountWithComma, sampleData.currencyCOP)).toBeNull();
+  });
+
+  it('respeta los decimales de monedas de 3 y 4 dígitos', () => {
+    expect(amountToMinor('1.000', 'KWD')).toBe('1000');
+    expect(amountToMinor('1.000.000', 'KWD')).toBe('1000000000');
+    expect(amountToMinor('1500,500', 'KWD')).toBe('1500500');
+    expect(amountToMinor('1,2345', 'CLF')).toBe('12345');
+    expect(amountToMinor('1.23', 'CLF')).toBe('12300');
+  });
+
+  it('rechaza fracciones con caracteres no numéricos', () => {
+    expect(amountToMinor("1,2'3", sampleData.currencyUSD)).toBeNull();
+    expect(amountToMinor("1,2'3", 'KWD')).toBeNull();
   });
 
   it('formatea el saldo con los decimales de la moneda', () => {
@@ -197,7 +231,13 @@ describe('montos y saldo', () => {
   it('valida el abono con la moneda del crédito', () => {
     expect(paymentAmountError(sampleData.amountWithComma, sampleData.amountInput2, sampleData.currencyUSD)).toBeNull();
     expect(paymentAmountError(sampleData.amountWithComma, sampleData.amountInput2)).toBe('EMPTY');
-    expect(paymentAmountErrorMessage(sampleData.exceedsBalance, sampleData.amountInput2, sampleData.currencyUSD)).toContain('60000 USD');
+    expect(
+      paymentAmountErrorMessage(
+        sampleData.exceedsBalance,
+        sampleData.amountInput2,
+        sampleData.currencyUSD,
+      ),
+    ).toContain('600 USD');
   });
 
   it('rechaza abonos vacíos o por encima del saldo', () => {
@@ -256,5 +296,12 @@ describe('clave de idempotencia', () => {
     const second = newIdempotencyKey();
     expect(first).toMatch(/^credit-\d+-[0-9a-f]+$/);
     expect(first).not.toBe(second);
+  });
+});
+
+describe('agrupación y fracciones en monedas de escala alta', () => {
+  it.each(scaledCreditInputs)('$currency interpreta $text sin cambiar su importe', ({ currency, text, minor }) => {
+    expect(amountToMinor(text, currency)).toBe(minor);
+    expect(amountToMinor(minorToPesosInput(minor, currency), currency)).toBe(minor);
   });
 });

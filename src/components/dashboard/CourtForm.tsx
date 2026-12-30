@@ -1,3 +1,4 @@
+import { minorToDecimalText, currencyExponent, amountInputToMinor } from '../../lib/money';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
@@ -57,7 +58,7 @@ type SpaceFormField = keyof SpaceFormValues;
 type SpaceFormErrors = Partial<Record<SpaceFormField | 'week', string>> &
   Record<string, string | undefined>;
 
-function initialValues(space: SpaceSummary | null): SpaceFormValues {
+function initialValues(space: SpaceSummary | null, currency: string): SpaceFormValues {
   return {
     name: space?.name ?? '',
     sport: space?.sport ?? '',
@@ -65,7 +66,7 @@ function initialValues(space: SpaceSummary | null): SpaceFormValues {
     bufferMinutes: String(space?.bufferMinutes ?? 0),
     basePrice:
       space?.basePriceMinor !== null && space?.basePriceMinor !== undefined
-        ? (Number(space.basePriceMinor) / 100).toFixed(2)
+        ? minorToDecimalText(space.basePriceMinor, currency)
         : '',
     status: space?.status ?? 'active',
     imageUrl: space?.presentationImageUrl ?? '',
@@ -73,18 +74,14 @@ function initialValues(space: SpaceSummary | null): SpaceFormValues {
 }
 
 /**
- * The API stores money in minor units. The form works in major units so the
- * operator types `45000`, not `4500000`.
+ * COP uses whole pesos in both the form and the API. Other currencies
+ * use their declared scale when converting form amounts.
  */
-function toMinorUnits(value: string): number | null {
-  const normalized = value.trim().replace(',', '.');
-  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
-  const [whole, fraction = ''] = normalized.split('.');
-  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-  return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
-}
 
-function buildSpaceInput(values: SpaceFormValues): {
+function buildSpaceInput(
+  values: SpaceFormValues,
+  currency: string,
+): {
   errors: SpaceFormErrors;
   input: SpaceInput | null;
 } {
@@ -117,10 +114,15 @@ function buildSpaceInput(values: SpaceFormValues): {
   const rawPrice = values.basePrice.trim();
   let basePriceMinor: number | undefined;
   if (rawPrice) {
-    const parsed = toMinorUnits(rawPrice);
+    const parsed = amountInputToMinor(rawPrice, currency);
     if (parsed === null) {
+      const scale = currencyExponent(currency);
       errors.basePrice =
-        'Ingresa un monto mayor que cero, con máximo dos decimales.';
+        currency === 'COP'
+          ? 'Ingresa un monto mayor que cero, en pesos enteros.'
+          : scale === 0
+            ? 'Ingresa un monto mayor que cero, en unidades enteras.'
+            : `Ingresa un monto mayor que cero, con máximo ${scale} decimales.`;
     } else {
       basePriceMinor = parsed;
     }
@@ -199,10 +201,7 @@ interface FormInstance {
  * La cancha creada por un intento solo se reutiliza en ese mismo intento, así
  * que un alta de otra sede o de otra cuenta no la adopta.
  */
-function attemptKey(input: {
-  startedBy: SessionScope;
-  establishmentId: string;
-}): string {
+function attemptKey(input: { startedBy: SessionScope; establishmentId: string }): string {
   return `${input.startedBy}::${input.establishmentId}`;
 }
 
@@ -256,9 +255,7 @@ export function CourtForm({
   const canSchedule = requirePermission('schedule:manage');
   const canUpload = requirePermission('establishment:update');
 
-  const [values, setValues] = useState<SpaceFormValues>(() =>
-    initialValues(space),
-  );
+  const [values, setValues] = useState<SpaceFormValues>(() => initialValues(space, currency));
   const [week, setWeek] = useState<CourtDayDraft[]>(() =>
     space ? weekFromHours(space.operatingHours) : defaultCourtWeek(),
   );
@@ -313,18 +310,21 @@ export function CourtForm({
       file: File | null;
       /** Sede a la que pertenece el envío: su listado es el que se invalida. */
       establishmentId: string;
+      /** Moneda con la que se construyó la tarifa: el reintento conserva su escala. */
+      currency: string;
       /** Sesión que envió el formulario: cada paso posterior se ata a ella. */
       startedBy: SessionScope;
     }) => {
       const { startedBy } = input;
-      // La sede del envío viaja en las variables: el reintento escribe en la
-      // misma sede y refresca su listado aunque la pantalla ya sea otra.
+      // La sede y la moneda del envío viajan en las variables: el reintento
+      // escribe en la misma sede y con la misma escala aunque la pantalla ya
+      // muestre otra sede o su moneda haya cambiado.
       const venueId = input.establishmentId;
       // Cada paso del alta (POST, foto firmada, PATCH y grilla) se comprueba
       // contra la sesión que envió el formulario: un 401 tardío no encadena el
       // siguiente paso bajo otra cuenta.
       assertSessionScope(startedBy);
-      const built = buildSpaceInput(input.values);
+      const built = buildSpaceInput(input.values, input.currency);
       if (!built.input) throw new Error('Datos incompletos.');
       // Con archivo elegido la URL anterior no cuenta: no se valida ni decide
       // nada, porque la foto la reemplaza la subida.
@@ -490,9 +490,7 @@ export function CourtForm({
 
   function updateDay(dayOfWeek: number, patch: Partial<CourtDayDraft>) {
     setWeek((current) =>
-      current.map((day) =>
-        day.dayOfWeek === dayOfWeek ? { ...day, ...patch } : day,
-      ),
+      current.map((day) => (day.dayOfWeek === dayOfWeek ? { ...day, ...patch } : day)),
     );
     setErrors((current) => ({ ...current, [`day-${dayOfWeek}`]: undefined, week: undefined }));
     if (mutation.isError) mutation.reset();
@@ -501,7 +499,7 @@ export function CourtForm({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canWrite) return;
-    const result = buildSpaceInput(values);
+    const result = buildSpaceInput(values, currency);
     const image = parseImageChoice(photoFile ? '' : values.imageUrl);
     // La grilla se valida siempre contra lo que la cancha ya tenía: los días
     // que el dueño no tocó conservan sus ventanas (incluidas las que el
@@ -529,6 +527,7 @@ export function CourtForm({
       imageUrl: values.imageUrl,
       file: photoFile,
       establishmentId,
+      currency,
       startedBy: currentSessionScope(),
     });
   };
@@ -572,8 +571,8 @@ export function CourtForm({
           </button>
         </div>
         <p className="field-hint" role="status">
-          Tu membresía no tiene permiso para {space ? 'editar' : 'crear'}{' '}
-          canchas en esta sede. Pide a un dueño que revise tu acceso.
+          Tu membresía no tiene permiso para {space ? 'editar' : 'crear'} canchas en esta sede. Pide
+          a un dueño que revise tu acceso.
         </p>
       </div>
     );
@@ -659,14 +658,16 @@ export function CourtForm({
         <Field
           label={`Tarifa base por hora (${currency})`}
           name="space-base-price"
-          inputMode="decimal"
+          inputMode={currency === 'COP' ? 'numeric' : 'decimal'}
           value={values.basePrice}
           onChange={(event) => update('basePrice', event.target.value)}
           error={fieldError('basePrice')}
           hint={
             space
               ? 'Déjala vacía para conservar la tarifa actual.'
-              : 'Opcional. Se guarda en unidades menores.'
+              : currency === 'COP'
+                ? 'Opcional. Ingresa el valor en pesos enteros.'
+                : 'Opcional. Ingresa el valor en la moneda indicada.'
           }
           placeholder="45000"
         />

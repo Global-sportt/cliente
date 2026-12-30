@@ -115,6 +115,8 @@ export const establishmentKeys = {
   adminList: ['admin', 'establishments'] as const,
   detail: (establishmentId: string) =>
     ['establishment', establishmentId] as const,
+  currency: (establishmentId: string) =>
+    ['establishment', establishmentId, 'currency'] as const,
   spaces: (establishmentId: string) => ['spaces', establishmentId] as const,
   availability: (establishmentId: string, spaceId: string, date: string) =>
     ['availability', establishmentId, spaceId, date] as const,

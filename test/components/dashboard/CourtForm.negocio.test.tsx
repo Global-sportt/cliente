@@ -24,6 +24,7 @@ import {
   makeAperturaMartesInput,
   makeNombreDeLaCanchaInput3,
   mockTree,
+  exactTariffs,
 } from './mocks/CourtForm.negocio.mock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -74,22 +75,27 @@ import { CourtForm } from '../../../src/components/dashboard/CourtForm';
 
 afterEach(cleanup);
 
-function renderForm(target: SpaceSummary | null = null) {
+function renderForm(target: SpaceSummary | null = null, currency = 'COP') {
   const onSaved = vi.fn();
   const onClose = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const tree = (nextCurrency: string) => (
     <QueryClientProvider client={client}>
       <CourtForm
         establishmentId={mockEstablishmentId}
-        currency="COP"
+        currency={nextCurrency}
         space={target}
         onClose={onClose}
         onSaved={onSaved}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { onSaved, onClose };
+  const utils = render(tree(currency));
+  return {
+    onSaved,
+    onClose,
+    rerenderWithCurrency: (nextCurrency: string) => utils.rerender(tree(nextCurrency)),
+  };
 }
 
 function grantAll() {
@@ -157,7 +163,7 @@ describe('CourtForm · validación de los datos de la cancha', () => {
     expect(api.createSpace).not.toHaveBeenCalled();
   });
 
-  it('convierte el precio a unidades menores aceptando coma decimal', async () => {
+  it('conserva el precio COP en pesos enteros', async () => {
     grantAll();
     renderForm(null);
 
@@ -169,11 +175,11 @@ describe('CourtForm · validación de los datos de la cancha', () => {
     await waitFor(() => expect(api.createSpace).toHaveBeenCalledTimes(1));
     expect(api.createSpace.mock.calls[0][1]).toMatchObject({
       name: 'Cancha Sur',
-      basePriceMinor: 4500050,
+      basePriceMinor: 45000,
     });
   });
 
-  it('rechaza un precio con más de dos decimales o en cero', () => {
+  it('rechaza un precio COP con decimales o en cero', () => {
     grantAll();
     renderForm(null);
 
@@ -183,9 +189,51 @@ describe('CourtForm · validación de los datos de la cancha', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
 
     expect(
-      screen.getByText('Ingresa un monto mayor que cero, con máximo dos decimales.'),
+      screen.getByText('Ingresa un monto mayor que cero, en pesos enteros.'),
     ).toBeTruthy();
     expect(api.createSpace).not.toHaveBeenCalled();
+  });
+
+  it('describe como unidades enteras las monedas sin decimales distintas de COP', () => {
+    grantAll();
+    renderForm(null, 'JPY');
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), makeNombreDeLaCanchaInput());
+    fireEvent.change(screen.getByLabelText('Deporte'), makeDeporteInput());
+    fireEvent.change(screen.getByLabelText('Tarifa base por hora (JPY)'), {
+      target: { value: '10.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    expect(
+      screen.getByText('Ingresa un monto mayor que cero, en unidades enteras.'),
+    ).toBeTruthy();
+    expect(api.createSpace).not.toHaveBeenCalled();
+  });
+
+  it('reintenta el alta con la moneda original aunque la sede muestre otra', async () => {
+    grantAll();
+    api.replaceOperatingHours.mockRejectedValueOnce(new Error('La grilla no se pudo guardar.'));
+    const { rerenderWithCurrency } = renderForm(null, 'COP');
+
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), makeNombreDeLaCanchaInput());
+    fireEvent.change(screen.getByLabelText('Deporte'), makeDeporteInput());
+    fireEvent.change(screen.getByLabelText('Tarifa base por hora (COP)'), makeTarifaBasePorHoraInput());
+    fireEvent.click(screen.getByRole('button', { name: 'Crear cancha' }));
+
+    await waitFor(() => expect(api.createSpace).toHaveBeenCalledTimes(1));
+    expect(api.createSpace.mock.calls[0][1]).toMatchObject({ basePriceMinor: 45000 });
+    expect(await screen.findByRole('button', { name: 'Reintentar' })).toBeTruthy();
+
+    rerenderWithCurrency('USD');
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    await waitFor(() => expect(api.updateSpace).toHaveBeenCalledTimes(1));
+    expect(api.updateSpace).toHaveBeenCalledWith(
+      'est-1',
+      mockId,
+      expect.objectContaining({ basePriceMinor: 45000 }),
+    );
   });
 
   it('rechaza una foto que no es http(s) ni ruta absoluta', async () => {
@@ -223,11 +271,11 @@ describe('CourtForm · grilla y foto de una cancha existente', () => {
 
   it('mantiene el precio actual cuando la cancha no declara tarifa', async () => {
     grantAll();
-    const { onSaved } = renderForm(
-      spaceFixture(makeSpaceFixture2()),
-    );
+    const { onSaved } = renderForm(spaceFixture(makeSpaceFixture2()));
 
-    expect((screen.getByLabelText('Tarifa base por hora (COP)') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Tarifa base por hora (COP)') as HTMLInputElement).value).toBe(
+      '',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
@@ -401,5 +449,18 @@ describe('CourtForm · grilla y foto de una cancha existente', () => {
       'space-new',
       expect.anything(),
     );
+  });
+});
+
+describe('tarifas exactas al editar', () => {
+  it.each(exactTariffs)('conserva el entero máximo seguro de $currency', async ({ currency, minor, text }) => {
+    grantAll();
+    const space = { ...spaceFixture(), basePriceMinor: minor };
+    renderForm(space, currency);
+    expect((screen.getByLabelText(`Tarifa base por hora (${currency})`) as HTMLInputElement).value).toBe(text);
+    fireEvent.change(screen.getByLabelText('Nombre de la cancha'), makeNombreDeLaCanchaInput2());
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(api.updateSpace).toHaveBeenCalledWith(mockEstablishmentId, space.id,
+      expect.objectContaining({ basePriceMinor: Number(minor) })));
   });
 });

@@ -82,7 +82,7 @@ export function BookingTransferInstructions({
         <div>
           <dt>Total</dt>
           <dd>
-            {formatMinor(data.totalMinor)} {data.currency}
+            {formatMinor(data.totalMinor, data.currency)} {data.currency}
           </dd>
         </div>
         {data.expiresAt ? (

@@ -144,6 +144,7 @@ export function ShiftsPage() {
   const establishmentId = data.establishmentId;
   const today = data.today;
   const timeZone = data.timeZone;
+  const currency = data.currency ?? 'COP';
 
   const establishedId = establishmentId ?? null;
   const activeEstablishmentRef = useRef<string | null>(establishedId);
@@ -479,10 +480,15 @@ export function ShiftsPage() {
     shiftsQuery.data,
     loadPendingWithdrawals,
   ]);
-  const closedTotal = todayShifts.reduce((total, shift) => {
+  // Cada cierre congela su moneda: se agrupa por moneda para no sumar unidades
+  // menores de monedas distintas ni formatearlas con la moneda actual.
+  const closedTotalsByCurrency = todayShifts.reduce((totals, shift) => {
     const close = latestClose(shift);
-    return close ? total + closeTotals(close).totalMinor : total;
-  }, 0n);
+    if (!close) return totals;
+    const code = close.currency || 'COP';
+    totals.set(code, (totals.get(code) ?? 0n) + closeTotals(close).totalMinor);
+    return totals;
+  }, new Map<string, bigint>());
 
   // La operación diaria y las consultas de turnos usan rangos distintos.
   const invalidate = () =>
@@ -851,7 +857,7 @@ export function ShiftsPage() {
       setOpenError('Elige un responsable activo de la sede.');
       return;
     }
-    const openingCashMinor = pesosToMinor(openCash);
+    const openingCashMinor = pesosToMinor(openCash, currency);
     if (openingCashMinor == null) {
       setOpenError('La caja inicial debe ser un entero en pesos, sin centavos.');
       return;
@@ -908,7 +914,14 @@ export function ShiftsPage() {
               <span>Canceladas hoy</span>
             </article>
             <article>
-              <strong>{formatMinor(closedTotal.toString())}</strong>
+              <strong>
+                {closedTotalsByCurrency.size
+                  ? [...closedTotalsByCurrency.entries()]
+                      .sort(([left], [right]) => left.localeCompare(right))
+                      .map(([code, total]) => formatMinor(total.toString(), code))
+                      .join(' · ')
+                  : formatMinor('0', currency)}
+              </strong>
               <span>Cobrado en turnos cerrados</span>
             </article>
           </div>
@@ -976,6 +989,7 @@ export function ShiftsPage() {
                       const phase = shiftPhase(shift);
                       const close = latestClose(shift);
                       const totals = close ? closeTotals(close) : null;
+                      const rowCurrency = close?.currency || currency;
                       return (
                         <tr key={shift.id}>
                           <td>
@@ -1037,10 +1051,10 @@ export function ShiftsPage() {
                               responsibleName(shift.responsibleUserId, memberships)
                             )}
                           </td>
-                          <td>{formatCashMinor(shift.openingCashMinor)}</td>
+                          <td>{formatCashMinor(shift.openingCashMinor, rowCurrency)}</td>
                           <td>
                             {close && totals
-                              ? `${formatMinor(totals.totalMinor.toString())} · ${
+                              ? `${formatMinor(totals.totalMinor.toString(), rowCurrency)} · ${
                                   close.bookingsCount
                                 } reservas`
                               : 'Sin cierre'}
@@ -1204,7 +1218,11 @@ export function ShiftsPage() {
 
             {selectedShift && (
               <p className="dash-empty">
-                Caja inicial: {formatCashMinor(selectedShift.openingCashMinor)}
+                Caja inicial:{' '}
+                {formatCashMinor(
+                  selectedShift.openingCashMinor,
+                  selectedClose?.currency ?? currency,
+                )}
               </p>
             )}
             {selectedShift?.pendingCashCountId && (
@@ -1223,15 +1241,27 @@ export function ShiftsPage() {
                     </p>
                     <div className="dash-report-stats">
                       <article>
-                        <strong>{formatCashMinor(liveCashDisplay(selectedShift).expectedCashMinor)}</strong>
+                        <strong>
+                          {formatCashMinor(
+                            liveCashDisplay(selectedShift).expectedCashMinor,
+                            currency,
+                          )}
+                        </strong>
                         <span>Efectivo esperado</span>
                       </article>
                       <article>
-                        <strong>{formatCashMinor(liveCashDisplay(selectedShift).profitMinor)}</strong>
+                        <strong>
+                          {formatCashMinor(liveCashDisplay(selectedShift).profitMinor, currency)}
+                        </strong>
                         <span>Ganancia</span>
                       </article>
                       <article>
-                        <strong>{formatCashMinor(liveCashDisplay(selectedShift).withdrawalsTotalMinor)}</strong>
+                        <strong>
+                          {formatCashMinor(
+                            liveCashDisplay(selectedShift).withdrawalsTotalMinor,
+                            currency,
+                          )}
+                        </strong>
                         <span>Retiros</span>
                       </article>
                     </div>
@@ -1239,7 +1269,7 @@ export function ShiftsPage() {
                       <ul className="dash-close-list">
                         {(selectedShift.withdrawals ?? []).map((withdrawal) => (
                           <li key={withdrawal.id}>
-                            <span>{formatMinor(withdrawal.amountMinor)}</span>
+                            <span>{formatMinor(withdrawal.amountMinor, currency)}</span>
                             <span>{withdrawalTaker(withdrawal)}</span>
                           </li>
                         ))}
@@ -1281,7 +1311,7 @@ export function ShiftsPage() {
                         {pendingWithdrawals.map((pending) => (
                           <li key={pending.key}>
                             <span>
-                              {formatMinor(String(pending.amountMinor))} ·{' '}
+                              {formatMinor(String(pending.amountMinor), currency)} ·{' '}
                               {pending.withdrawnByName}
                             </span>{' '}
                             <button
@@ -1335,7 +1365,7 @@ export function ShiftsPage() {
                                 ? 'Retiro confirmado'
                                 : 'Retiro rechazado'}{' '}
                               ·{' '}
-                              {formatMinor(String(cleanup.item.amountMinor))} ·{' '}
+                              {formatMinor(String(cleanup.item.amountMinor), currency)} ·{' '}
                               {cleanup.item.withdrawnByName}
                             </span>{' '}
                             <button
@@ -1369,7 +1399,7 @@ export function ShiftsPage() {
                         );
                         return;
                       }
-                      const amountMinor = pesosToMinor(withdrawAmount);
+                      const amountMinor = pesosToMinor(withdrawAmount, currency);
                       if (amountMinor == null || amountMinor < 1) {
                         setWithdrawError('El retiro debe ser un entero en pesos mayor que 0.');
                         return;
@@ -1467,7 +1497,9 @@ export function ShiftsPage() {
                 )}
               </>
             )}
-            {selectedClose && <ShiftCloseSummary close={selectedClose} timeZone={timeZone} />}
+            {selectedClose && (
+              <ShiftCloseSummary close={selectedClose} timeZone={timeZone} />
+            )}
           </section>
 
           {canClose &&
@@ -1520,7 +1552,7 @@ export function ShiftsPage() {
                           {scope.pending.map((pending) => (
                             <li key={pending.key}>
                               <span>
-                                {formatMinor(String(pending.amountMinor))} ·{' '}
+                                {formatMinor(String(pending.amountMinor), currency)} ·{' '}
                                 {pending.withdrawnByName}
                               </span>{' '}
                               <button
@@ -1573,7 +1605,7 @@ export function ShiftsPage() {
                                   ? 'Retiro confirmado'
                                   : 'Retiro rechazado'}{' '}
                                 ·{' '}
-                                {formatMinor(String(cleanup.item.amountMinor))} ·{' '}
+                                {formatMinor(String(cleanup.item.amountMinor), currency)} ·{' '}
                                 {cleanup.item.withdrawnByName}
                               </span>
                               <button
@@ -1706,7 +1738,7 @@ export function ShiftsPage() {
                         <td>{booking.playerName || 'Jugador'}</td>
                         <td>{STATUS_LABEL[booking.status]}</td>
                         <td className="report-money">
-                          {formatMinor(booking.totalMinor)}
+                          {formatMinor(booking.totalMinor, currency)}
                         </td>
                       </tr>
                     ))}
@@ -1737,7 +1769,7 @@ export function ShiftsPage() {
                       </small>
                     </span>
                     <span>{booking.playerName || 'Jugador'}</span>
-                    <span>{formatMinor(booking.totalMinor)}</span>
+                    <span>{formatMinor(booking.totalMinor, currency)}</span>
                     <em>Cancelada</em>
                   </li>
                 ))}
@@ -1796,7 +1828,7 @@ export function ShiftsPage() {
                         </td>
                         <td>{close.bookingsCount}</td>
                         <td className="report-money">
-                          {formatMinor(closeTotals(close).totalMinor.toString())}
+                          {formatMinor(closeTotals(close).totalMinor.toString(), close.currency)}
                         </td>
                         <td>{close.reopenedAt ? 'Reabierto' : 'Cerrado'}</td>
                       </tr>
@@ -1836,7 +1868,7 @@ export function ShiftsPage() {
         onConfirm={() => {
           if (!confirmAction) return;
           if (confirmAction.kind === 'close') {
-            const countedCashMinor = cashCountFromPesos(countedCash);
+            const countedCashMinor = cashCountFromPesos(countedCash, currency);
             if (countedCashMinor == null) {
               setCloseCashError(
                 'El efectivo contado debe ser un entero en pesos, sin centavos. No se completa un conteo omitido con cero.',
@@ -1864,7 +1896,7 @@ export function ShiftsPage() {
               .replace(/\./g, '')
               .replace(/\s/g, '');
             const parsed = /^\d+$/.test(normalizedOpening)
-              ? pesosToMinor(verifiedOpening)
+              ? pesosToMinor(verifiedOpening, currency)
               : null;
             if (parsed == null) {
               setReopenError(
@@ -1902,16 +1934,16 @@ export function ShiftsPage() {
             {closeBasis && (
               <p className="dash-empty">
                 Efectivo esperado:{' '}
-                {formatCashMinor(closeBasis.expectedCashMinor)}
+                {formatCashMinor(closeBasis.expectedCashMinor, currency)}
                 {' · '}
-                Ganancia: {formatCashMinor(closeBasis.profitMinor)}
+                Ganancia: {formatCashMinor(closeBasis.profitMinor, currency)}
               </p>
             )}
             {closeBasis && (
               <p className="dash-empty">
                 Versión {closeBasis.openingVersion} · efectivo de reservas{' '}
-                {formatCashMinor(closeBasis.cashSalesMinor)} · retiros{' '}
-                {formatCashMinor(closeBasis.withdrawalsTotalMinor)}
+                {formatCashMinor(closeBasis.cashSalesMinor, currency)} · retiros{' '}
+                {formatCashMinor(closeBasis.withdrawalsTotalMinor, currency)}
               </p>
             )}
             {closeBasis?.cashCountId && (

@@ -124,7 +124,7 @@ export function ClientBookingDetailPage() {
                 <dd>
                   {PAYMENT_METHOD_LABEL[booking.paymentMethod] ?? booking.paymentMethod}
                   {paymentStatus ? ` · ${PAYMENT_STATUS_LABEL[paymentStatus]}` : ''}
-                  {` · ${formatMinor(booking.totalMinor)}`}
+                  {` · ${formatMinor(booking.totalMinor, booking.currency)}`}
                 </dd>
               </div>
             </dl>

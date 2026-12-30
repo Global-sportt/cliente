@@ -142,3 +142,10 @@ export const sampleData = {
   negativeAmount: '-1',
   diez: 'diez',
 } as const;
+
+export const exactCashCounts = [
+  { input: '9.007.199.254.740.992', expected: '9007199254740992' },
+  { input: '9.223.372.036.854.775.807', expected: '9223372036854775807' },
+  { input: '9.223.372.036.854.775.808', expected: null },
+  { input: '10,5', expected: null },
+];

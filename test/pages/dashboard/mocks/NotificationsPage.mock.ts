@@ -14,7 +14,7 @@ export const notice: BookingNotice = {
   client: { id: 'player-1', displayName: 'Ana' },
   startsAt: '2026-12-05T15:00:00.000Z',
   endsAt: '2026-12-05T16:00:00.000Z',
-  totalMinor: '4500000',
+  totalMinor: '45000',
   currency: 'COP',
   paymentMethod: 'cash',
   recipient: { role: 'staff', status: 'delivered', readAt: null },
@@ -42,7 +42,7 @@ const booking = {
   endsAt: '2026-12-05T16:00:00.000Z',
   status: 'pending_payment' as const,
   paymentMethod: 'cash' as const,
-  totalMinor: '4500000',
+  totalMinor: '45000',
   currency: 'COP',
   expiresAt: null,
   createdAt: '2026-12-04T19:00:00.000Z',
@@ -67,11 +67,13 @@ export const otherCancelledNotice: BookingNotice = {
   bookingId: 'bk-3',
 };
 
-export const makeCases = () => (['/panel/notificaciones']);
+export const makeCases = () => ['/panel/notificaciones'];
 
 export const mockEstablishmentId = 'est-1';
 
-export const makePendingPaymentBookings = () => ([{ id: 'bk-1', status: 'pending_payment' as const }]);
+export const makePendingPaymentBookings = () => [
+  { id: 'bk-1', status: 'pending_payment' as const },
+];
 
 export const makeHttp200Items = () => ({ status: 200, data: { items: [dayCloseNotice] } });
 
@@ -97,7 +99,7 @@ export const makeHttp200Response2 = () => ({
   ],
 });
 
-export const makeCancelledBookings = () => ([{ id: 'bk-1', status: 'cancelled' as const }]);
+export const makeCancelledBookings = () => [{ id: 'bk-1', status: 'cancelled' as const }];
 
 export const makeDeliveredCancelled = () => ({
   ...notice,
@@ -128,12 +130,9 @@ export const makeBadRequestError2 = () => ({
 
 export const makeForbiddenError = () => ({ status: 403, data: { code: 'FORBIDDEN' as const } });
 
-export const makeGetQueryData = () => (['booking-notices', 'est-1']);
+export const makeGetQueryData = () => ['booking-notices', 'est-1'];
 
-export const makeGetQueryData2 = () => ([
-  'booking-notices',
-  'est-1',
-]);
+export const makeGetQueryData2 = () => ['booking-notices', 'est-1'];
 
 export const mockConfirmed = '2026-12-13T10:05:00.000Z';
 

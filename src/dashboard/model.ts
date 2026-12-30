@@ -1,3 +1,4 @@
+import { currencyExponent } from '../lib/money';
 import courtPhoto from '../assets/hero.jpg';
 
 export type CourtStatus = 'active' | 'inactive';
@@ -19,24 +20,20 @@ export interface ChartPoint {
   value: number;
 }
 
-export function formatMinor(minor: string | number | bigint): string {
+export function formatMinor(minor: string | number | bigint, currency: string): string {
   let value: bigint;
   try {
     value = typeof minor === 'bigint' ? minor : BigInt(String(minor).split('.')[0] || '0');
   } catch {
     return '—';
   }
-  const negative = value < 0n;
-  const absolute = negative ? -value : value;
-  const major = absolute / 100n;
-  const cents = absolute % 100n;
-  // Intl formatea BigInt sin pasar por Number: una diferencia fuera de
-  // 2^53 se muestra exacta en el detalle y en el histórico.
+  const scale = currencyExponent(currency);
+  const absolute = value < 0n ? -value : value;
+  const factor = 10n ** BigInt(scale);
   const formatter = new Intl.NumberFormat('es-CO');
-  const formatted =
-    typeof formatter.format === 'function' ? formatter.format(major) : major.toString();
-  const text = cents === 0n ? formatted : `${formatted},${cents.toString().padStart(2, '0')}`;
-  return `${negative ? '-' : ''}$ ${text}`;
+  const whole = typeof formatter.format === 'function' ? formatter.format(absolute / factor) : String(absolute / factor);
+  const fraction = scale ? ',' + String(absolute % factor).padStart(scale, '0') : '';
+  return `${value < 0n ? '-' : ''}$ ${whole}${fraction}`;
 }
 
 export function formatCount(value: number): string {

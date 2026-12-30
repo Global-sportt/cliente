@@ -1,5 +1,12 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { ApiError, shouldRetry } from '../../api/client';
+import {
+  establishmentKeys,
+  fetchEstablishment,
+  fetchPublicEstablishment,
+} from '../../api/establishments';
 import { SpaceImage } from '../../components/SpaceImage';
 import { CourtForm } from '../../components/dashboard/CourtForm';
 import { useOwnerCourts } from '../../dashboard/useOwnerCourts';
@@ -14,6 +21,32 @@ export function CourtsPage() {
     setTargetVenueId((current) => current || venue?.id || venues[0]?.id || '');
     setCreating(true);
   };
+
+  // La moneda es de la sede elegida, no necesariamente la activa: se consulta
+  // su ficha antes de habilitar el formulario para no cotizar en COP por error.
+  const venueDetail = useQuery({
+    // Clave propia: aquí solo se guarda la moneda y no debe pisar la ficha
+    // completa de `establishmentKeys.detail` que usan otras pantallas.
+    queryKey: establishmentKeys.currency(targetVenueId || 'none'),
+    queryFn: async () => {
+      try {
+        const detail = await fetchEstablishment(targetVenueId);
+        return { currency: detail.currency };
+      } catch (error) {
+        // Mis Canchas exige space:read, no establishment:read. Si la ficha
+        // interna responde 403, el perfil público de la sede sí publica su
+        // moneda y permite cotizar sin abrir datos privados.
+        const targetVenue = venues.find((item) => item.id === targetVenueId);
+        if (error instanceof ApiError && error.status === 403 && targetVenue?.slug) {
+          const profile = await fetchPublicEstablishment(targetVenue.slug);
+          return { currency: profile.currency };
+        }
+        throw error;
+      }
+    },
+    enabled: creating && Boolean(targetVenueId),
+    retry: shouldRetry,
+  });
 
   return (
     <section className="dash-page">
@@ -100,14 +133,42 @@ export function CourtsPage() {
                 </select>
               </label>
             )}
-            <CourtForm
-              key={targetVenueId}
-              establishmentId={targetVenueId}
-              currency="COP"
-              space={null}
-              onClose={() => setCreating(false)}
-              onSaved={() => setCreating(false)}
-            />
+            {venueDetail.isPending && (
+              <p className="dash-empty">Cargando la moneda de la sede…</p>
+            )}
+            {venueDetail.isError && (
+              <div role="alert">
+                <p className="dash-form-error">
+                  No pudimos cargar la configuración de la sede.
+                </p>
+                <button
+                  type="button"
+                  className="button button-ghost button-compact"
+                  onClick={() => void venueDetail.refetch()}
+                >
+                  Reintentar
+                </button>
+              </div>
+            )}
+            {!venueDetail.data && (
+              <button
+                type="button"
+                className="button button-ghost button-compact"
+                onClick={() => setCreating(false)}
+              >
+                Cancelar
+              </button>
+            )}
+            {venueDetail.data && (
+              <CourtForm
+                key={targetVenueId}
+                establishmentId={targetVenueId}
+                currency={venueDetail.data.currency}
+                space={null}
+                onClose={() => setCreating(false)}
+                onSaved={() => setCreating(false)}
+              />
+            )}
           </div>
         </div>
       )}

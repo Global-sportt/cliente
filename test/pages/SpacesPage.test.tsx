@@ -173,7 +173,7 @@ describe('SpacesPage', () => {
       slotMinutes: 60,
       bufferMinutes: 0,
       status: 'active',
-      basePriceMinor: 4500000,
+      basePriceMinor: 45000,
     });
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Nueva cancha' })).toBeNull(),
@@ -297,6 +297,21 @@ describe('SpacesPage', () => {
     expect(
       await screen.findByText(/Esta sede está suspendida/),
     ).toBeTruthy();
+  });
+
+  it('no monta el formulario de tarifas si falta la moneda de la sede', async () => {
+    api.fetchEstablishment.mockRejectedValue(new ApiError(500, makeInternalError()));
+    renderPage();
+
+    await screen.findByRole('button', { name: 'Reintentar' }, { timeout: 3000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Nueva cancha' }));
+
+    expect(
+      await screen.findByText(/No pudimos cargar la moneda de la sede/),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText(/Tarifa base por hora/)).toBeNull();
+    expect(screen.queryByText('$ 45.000')).toBeNull();
+    expect(api.createSpace).not.toHaveBeenCalled();
   });
 
   it('reconsulta la disponibilidad de la cancha ya seleccionada al guardar su tarifa', async () => {

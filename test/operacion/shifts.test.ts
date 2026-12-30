@@ -1,3 +1,4 @@
+import { exactCashCounts } from './mocks/shifts.mock';
 import {
   sampleData,
   TZ,
@@ -167,13 +168,13 @@ describe('foto de cierre', () => {
     expect(formatCashMinor(cash.withdrawalsTotalMinor)).toBe('—');
     expect(formatCashMinor(cash.countedCashMinor)).toBe('—');
     expect(formatCashMinor(cash.cashDifferenceMinor)).toBe('—');
-    expect(formatCashMinor(cash.shiftTotalMinor)).toBe(formatMinor('7500000'));
+    expect(formatCashMinor(cash.shiftTotalMinor)).toBe(formatMinor('7500000', 'COP'));
   });
 
   it('muestra diferencias fuera de 2^53 sin truncar', () => {
     const wide = '9232379236109516802';
-    expect(formatMinor(wide)).toBe('$ 92.323.792.361.095.168,02');
-    expect(formatCashMinor('-9223372036854775809')).toBe('-$ 92.233.720.368.547.758,09');
+    expect(formatMinor(wide, 'COP')).toBe('$ 9.232.379.236.109.516.802');
+    expect(formatCashMinor('-9223372036854775809')).toBe('-$ 9.223.372.036.854.775.809');
   });
 
   it('aplana el histórico de todas las fotos, la más reciente primero', () => {
@@ -225,7 +226,7 @@ describe('horas del alta', () => {
 describe('caja inicial', () => {
   it('convierte pesos enteros a unidades menores', () => {
     expect(pesosToMinor(sampleData.emptyText)).toBe(0);
-    expect(pesosToMinor(sampleData.amountWithPoint)).toBe(5_000_000);
+    expect(pesosToMinor(sampleData.amountWithPoint)).toBe(50_000);
     expect(pesosToMinor(sampleData.zeroAmount)).toBe(0);
   });
 
@@ -233,6 +234,13 @@ describe('caja inicial', () => {
     expect(pesosToMinor(sampleData.amountWithComma)).toBeNull();
     expect(pesosToMinor(sampleData.negativeAmount)).toBeNull();
     expect(pesosToMinor(sampleData.diez)).toBeNull();
+  });
+
+  it('escala según los decimales de la moneda de la sede', () => {
+    expect(pesosToMinor('45.000', 'COP')).toBe(45_000);
+    expect(pesosToMinor('45.000', 'USD')).toBe(4_500_000);
+    expect(pesosToMinor('1.500', 'KWD')).toBe(1_500_000);
+    expect(pesosToMinor('1.500', 'CLF')).toBe(15_000_000);
   });
 });
 
@@ -244,14 +252,18 @@ describe('efectivo contado exacto', () => {
 
   it('convierte importes normales a número seguro', () => {
     expect(cashCountFromPesos('0')).toBe(0);
-    expect(cashCountFromPesos('45.000')).toBe(4_500_000);
+    expect(cashCountFromPesos('45.000')).toBe(45_000);
     expect(cashCountFromPesos('90.071.992.547.409,91')).toBeNull();
   });
 
-  it('conserva una cadena decimal exacta por encima del rango seguro', () => {
-    expect(cashCountFromPesos('90.071.992.547.410')).toBe('9007199254741000');
-    expect(cashCountFromPesos('92.233.720.368.547.758')).toBe('9223372036854775800');
-    expect(cashCountFromPesos('92.233.720.368.547.759')).toBeNull();
-    expect(cashCountFromPesos('10,5')).toBeNull();
+  it('escala según los decimales de la moneda de la sede', () => {
+    expect(cashCountFromPesos('45.000', 'COP')).toBe(45_000);
+    expect(cashCountFromPesos('45.000', 'USD')).toBe(4_500_000);
+    expect(cashCountFromPesos('1.500', 'KWD')).toBe(1_500_000);
+    expect(cashCountFromPesos('90071992547410', 'USD')).toBe('9007199254741000');
+  });
+
+  it.each(exactCashCounts)('valida el rango exacto para $input', ({ input, expected }) => {
+    expect(cashCountFromPesos(input)).toBe(expected);
   });
 });

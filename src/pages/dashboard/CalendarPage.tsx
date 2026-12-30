@@ -201,7 +201,7 @@ export function CalendarPage() {
           <>
             <p className="dash-agenda-total">
               {agenda.data.totals.bookings} reservas · {dayEvents.length} eventos ·{' '}
-              {formatMinor(agenda.data.totals.revenueMinor)} en ingresos del día
+              {formatMinor(agenda.data.totals.revenueMinor, agenda.data.currency)} en ingresos del día
             </p>
           </>
         )}
@@ -339,7 +339,7 @@ function agendaView(
     court: booking.space.name,
     when: range.when,
     schedule: range.schedule,
-    priceLabel: formatMinor(booking.totalMinor),
+    priceLabel: formatMinor(booking.totalMinor, booking.currency),
     client: personName(booking.player.displayName, booking.player.email, 'Jugador'),
     administrator: null,
     status: booking.status,

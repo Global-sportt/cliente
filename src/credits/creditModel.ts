@@ -1,3 +1,4 @@
+import { currencyExponent as currencyDecimals } from '../lib/money';
 import type {
   Credit,
   CreditFilters,
@@ -180,6 +181,43 @@ export function summarizeCredits(credits: readonly Credit[]): CreditSummary {
   };
 }
 
+/** Totales de la cartera en la moneda congelada de cada crédito. */
+export interface CreditCurrencySummary {
+  currency: string;
+  totalMinor: string;
+  paidMinor: string;
+  balanceMinor: string;
+}
+
+/**
+ * Agrupa los totales por la moneda de cada crédito: una cartera con créditos
+ * de otra moneda no mezcla unidades menores ni se rotula con la moneda de la
+ * sede.
+ */
+export function summarizeCreditsByCurrency(
+  credits: readonly Credit[],
+): CreditCurrencySummary[] {
+  const groups = new Map<string, { total: bigint; paid: bigint; balance: bigint }>();
+
+  for (const credit of credits) {
+    const currency = credit.currency || 'COP';
+    const group = groups.get(currency) ?? { total: 0n, paid: 0n, balance: 0n };
+    group.total += bigintOrZero(credit.totalMinor);
+    group.paid += bigintOrZero(credit.paidMinor);
+    group.balance += bigintOrZero(credit.balanceMinor);
+    groups.set(currency, group);
+  }
+
+  return [...groups.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([currency, group]) => ({
+      currency,
+      totalMinor: group.total.toString(),
+      paidMinor: group.paid.toString(),
+      balanceMinor: group.balance.toString(),
+    }));
+}
+
 export function sortCreditsNewestFirst(credits: readonly Credit[]): Credit[] {
   return [...credits].sort((left, right) =>
     right.createdAt.localeCompare(left.createdAt),
@@ -208,37 +246,8 @@ export function matchesCreditFilters(
   return true;
 }
 
-/**
- * Monedas sin decimales (exponente 0 en ISO 4217). El portal guarda las
- * unidades menores con dos decimales implícitos, como el resto de la API, pero
- * al leer un monto escrito a mano sí distingue: en COP `1,50` no es un monto.
- */
-const ZERO_DECIMAL_CURRENCIES = new Set([
-  'COP',
-  'CLP',
-  'PYG',
-  'ISK',
-  'JPY',
-  'KRW',
-  'VND',
-  'XOF',
-  'XAF',
-  'XPF',
-  'UGX',
-  'RWF',
-  'VUV',
-  'KMF',
-  'DJF',
-  'GNF',
-  'BIF',
-]);
-
-/** Decimales con los que se escribe un monto de la moneda (0 o 2). */
-export function currencyDecimals(currency: string | null | undefined): 0 | 2 {
-  const code = (currency ?? '').trim().toUpperCase();
-  return ZERO_DECIMAL_CURRENCIES.has(code) ? 0 : 2;
-}
-
+/** Escala compartida con la API: COP en pesos enteros. */
+export { currencyExponent as currencyDecimals } from '../lib/money';
 /** Caracteres admitidos en un monto escrito a mano; el signo queda fuera. */
 const AMOUNT_ALLOWED = /^[\d.,'\s\u00a0]+$/;
 /**
@@ -257,7 +266,10 @@ const AMOUNT_MAX_INTEGER_DIGITS = 14;
  * que la moneda no admite (`1,50` en COP) se rechazan en vez de convertirse en
  * otro número. Formatos válidos se conservan: agrupación de miles (`45.000`,
  * `1 200`, `1'200`) y, solo en monedas con decimales, `1,50`, `1.234,50` o
- * `1,234.50`. Un separador seguido de tres dígitos siempre agrupa miles.
+ * `1,234.50`. Un separador repetido agrupa miles (`1.000.000`). Un único
+ * separador seguido de hasta tantos dígitos como decimales tenga la moneda es
+ * decimal (`1.000` en KWD es 1,000 KWD); si la cola no cabe en la escala, el
+ * separador agrupa miles (`1.234` en USD es 1.234 USD).
  *
  * Devuelve null para vacío, cero, negativos o texto no numérico.
  */
@@ -272,21 +284,25 @@ export function amountToMinor(raw: string, currency = 'COP'): string | null {
   let fractionPart = '';
 
   if (lastSeparator > 0) {
+    const separator = compact[lastSeparator];
+    const repeated = compact.split(separator).length > 2;
     const tail = compact.slice(lastSeparator + 1);
     const head = compact.slice(0, lastSeparator);
-    // Decimal solo si la moneda lo admite y la cola trae 1 o 2 dígitos.
-    if (decimals > 0 && tail.length >= 1 && tail.length <= decimals) {
+    // Decimal solo si el separador no se repite, la moneda lo admite y la cola
+    // trae entre 1 y `decimals` dígitos.
+    if (!repeated && decimals > 0 && tail.length >= 1 && tail.length <= decimals) {
       integerPart = head;
       fractionPart = tail;
     }
   }
 
+  if (fractionPart && !/^\d+$/.test(fractionPart)) return null;
   if (!AMOUNT_GROUPING.test(integerPart)) return null;
 
   const digits = integerPart.replace(/\D/g, '');
   if (!digits || digits.length > AMOUNT_MAX_INTEGER_DIGITS) return null;
 
-  const minor = BigInt(`${digits}${fractionPart.padEnd(2, '0')}`);
+  const minor = BigInt(`${digits}${fractionPart.padEnd(decimals, '0')}`);
   if (minor <= 0n) return null;
   return minor.toString();
 }
@@ -299,17 +315,16 @@ export function pesosToMinor(raw: string): string | null {
 /** Saldo en unidades menores a un monto editable de la moneda. */
 export function minorToPesosInput(minor: string, currency = 'COP'): string {
   const value = bigintOrZero(minor);
-  if (currencyDecimals(currency) === 0) return (value / 100n).toString();
-  const major = value / 100n;
-  const cents = value % 100n;
+  const scale = currencyDecimals(currency);
+  if (scale === 0) return value.toString();
+  const factor = 10n ** BigInt(scale);
+  const major = value / factor;
+  const cents = value % factor;
   if (cents === 0n) return major.toString();
-  return `${major},${cents.toString().padStart(2, '0')}`;
+  return `${major},${cents.toString().padStart(scale, '0')}`;
 }
 
-export type PaymentAmountError =
-  | 'EMPTY'
-  | 'EXCEEDS_BALANCE'
-  | null;
+export type PaymentAmountError = 'EMPTY' | 'EXCEEDS_BALANCE' | null;
 
 export function paymentAmountError(
   raw: string,

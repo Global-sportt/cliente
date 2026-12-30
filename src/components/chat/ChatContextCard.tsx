@@ -62,7 +62,7 @@ export function ChatContextCard({
           <dt>Pago</dt>
           <dd>
             {chatPaymentLabel(context)}
-            {context.totalMinor ? ` · ${formatMinor(context.totalMinor)}` : ''}
+            {context.totalMinor ? ` · ${formatMinor(context.totalMinor, context.currency)}` : ''}
           </dd>
         </div>
       </dl>

@@ -31,6 +31,7 @@ import {
   makeClosedShift2,
   makeDesdeInput,
   makeHastaInput,
+  usdShiftCase,
 } from './mocks/ShiftsPage.mock';
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -109,6 +110,7 @@ vi.mock('../../../src/auth/usePermissions', () => ({
 }));
 
 const venue = vi.hoisted(() => ({
+  currency: 'COP',
   establishmentId: 'est-1' as string | null,
   today: '2026-12-05' as string | null,
   timeZone: 'America/Bogota' as string | null,
@@ -118,6 +120,7 @@ const venue = vi.hoisted(() => ({
 vi.mock('../../../src/dashboard/useVenueData', () => ({
   useVenueData: () => ({
     establishmentId: venue.establishmentId,
+    currency: venue.currency,
     today: venue.today,
     timeZone: venue.timeZone,
     memberships: {
@@ -132,7 +135,7 @@ vi.mock('../../../src/dashboard/useVenueData', () => ({
 }));
 
 vi.mock('../../../src/dashboard/useVenueContext', () => ({
-  useVenueContext: () => ({ ...venue, venues: [] }),
+  useVenueContext: () => ({ ...venue, venues: [], detail: { data: { currency: venue.currency } } }),
 }));
 
 import { ShiftsPage } from '../../../src/pages/dashboard/ShiftsPage';
@@ -156,6 +159,7 @@ beforeEach(() => {
   perms.reassign = true;
   perms.agenda = true;
   perms.manageCash = true;
+  venue.currency = 'COP';
   venue.establishmentId = mockEstablishmentId;
   venue.today = mockToday;
   venue.timeZone = 'America/Bogota';
@@ -185,28 +189,28 @@ function closeSnapshot(overrides: Partial<ShiftClose> = {}): ShiftClose {
     bookingsCount: 3,
     noShowCount: 1,
     cancelledCount: 2,
-    totalMinor: '7500000',
-    adjustmentsTotalMinor: '-500000',
+    totalMinor: '75000',
+    adjustmentsTotalMinor: '-5000',
     currency: 'COP',
     openingCashMinor: '0',
-    cashSalesMinor: '5000000',
+    cashSalesMinor: '50000',
     withdrawalsTotalMinor: '0',
     refundsTotalMinor: '0',
-    shiftTotalMinor: '7500000',
-    profitMinor: '7500000',
-    expectedCashMinor: '4500000',
+    shiftTotalMinor: '75000',
+    profitMinor: '75000',
+    expectedCashMinor: '45000',
     verifiedOpeningCashMinor: null,
     cashCountId: null,
     declaredCashMinor: null,
     declaredAt: null,
-    countedCashMinor: '4500000',
+    countedCashMinor: '45000',
     cashDifferenceMinor: '0',
     paymentTotals: [
-      { paymentMethod: 'cash', bookingsCount: 2, totalMinor: '5000000' },
-      { paymentMethod: 'transfer', bookingsCount: 1, totalMinor: '2500000' },
+      { paymentMethod: 'cash', bookingsCount: 2, totalMinor: '50000' },
+      { paymentMethod: 'transfer', bookingsCount: 1, totalMinor: '25000' },
     ],
     adjustments: [
-      { paymentMethod: 'cash', amountMinor: '-500000', reason: 'Devolución' },
+      { paymentMethod: 'cash', amountMinor: '-5000', reason: 'Devolución' },
     ],
     ...overrides,
   };
@@ -302,6 +306,39 @@ describe('Consultas de turnos', () => {
     fireEvent.click(within(openRow!).getByRole('button', { name: /Ver caja/ }));
     expect(screen.getByText(/cuando se cierre el turno/)).toBeTruthy();
     expect(screen.queryByText(/Total del cierre/)).toBeNull();
+  });
+
+  it('usa la moneda congelada del cierre aunque la sede tenga otra', async () => {
+    api.fetchShifts.mockResolvedValue([
+      closedShift({
+        openingCashMinor: '5000',
+        closes: [
+          closeSnapshot({
+            currency: 'USD',
+            totalMinor: '10000',
+            adjustmentsTotalMinor: '0',
+            openingCashMinor: '5000',
+            cashSalesMinor: '10000',
+            withdrawalsTotalMinor: '0',
+            profitMinor: '10000',
+            expectedCashMinor: '15000',
+            countedCashMinor: '15000',
+            cashDifferenceMinor: '0',
+            paymentTotals: [
+              { paymentMethod: 'cash', bookingsCount: 1, totalMinor: '10000' },
+            ],
+            adjustments: [],
+          }),
+        ],
+      }),
+    ]);
+    renderOverview();
+
+    const totalLabel = await screen.findByText(/Total del cierre/);
+    expect(totalLabel.querySelector('strong')?.textContent).toBe('$ 100,00');
+    const openingLabel = screen.getByText('Caja inicial', { selector: 'span' });
+    expect(openingLabel.previousElementSibling?.textContent).toBe('$ 50,00');
+    expect(screen.getByText('Caja inicial: $ 50,00')).toBeTruthy();
   });
 
   it('no presenta un cierre reabierto como el resumen vigente', async () => {
@@ -440,6 +477,51 @@ describe('ShiftsPage', () => {
     );
   });
 
+  it('formatea el último cierre con la moneda congelada del cierre', async () => {
+    api.fetchShifts.mockResolvedValue([
+      closedShift({
+        openingCashMinor: '5000',
+        closes: [
+          closeSnapshot({
+            currency: 'USD',
+            totalMinor: '10000',
+            adjustmentsTotalMinor: '0',
+          }),
+        ],
+      }),
+    ]);
+    renderPage();
+
+    const table = await screen.findByRole('table', { name: /Turnos de hoy/ });
+    expect(within(table).getByText('$ 50,00')).toBeTruthy();
+    expect(within(table).getByText('$ 100,00 · 3 reservas')).toBeTruthy();
+  });
+
+  it('separa el cobrado en turnos cerrados por moneda', async () => {
+    api.fetchShifts.mockResolvedValue([
+      closedShift(),
+      closedShift({
+        id: 'shift-usd',
+        closes: [
+          closeSnapshot({
+            id: 'close-usd',
+            currency: 'USD',
+            totalMinor: '10000',
+            adjustmentsTotalMinor: '0',
+          }),
+        ],
+      }),
+    ]);
+    renderPage();
+
+    await screen.findAllByText('Cerrado');
+    await waitFor(() =>
+      expect(screen.getByText('Cobrado en turnos cerrados').previousSibling?.textContent).toBe(
+        '$ 70.000 · $ 100,00',
+      ),
+    );
+  });
+
   it('cierra el turno tras confirmar con la versión y totales observados', async () => {
     renderPage();
     await screen.findByText('Sin cierre');
@@ -451,7 +533,7 @@ describe('ShiftsPage', () => {
 
     await waitFor(() =>
       expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
-        countedCashMinor: 4_500_000,
+        countedCashMinor: 45000,
         openingVersion: 1,
         withdrawalsTotalMinor: '0',
         cashSalesMinor: '0',
@@ -487,7 +569,7 @@ describe('ShiftsPage', () => {
 
     await waitFor(() =>
       expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
-        countedCashMinor: '9223372036854775800',
+        countedCashMinor: '92233720368547758',
         openingVersion: 1,
         withdrawalsTotalMinor: '0',
         cashSalesMinor: '0',
@@ -500,8 +582,8 @@ describe('ShiftsPage', () => {
       openShift({
         openingVersion: 2,
         pendingCashCountId: 'count-1',
-        cashSalesMinor: '5000000',
-        withdrawalsTotalMinor: '1000000',
+        cashSalesMinor: '50000',
+        withdrawalsTotalMinor: '10000',
       }),
     ]);
     renderPage();
@@ -516,10 +598,10 @@ describe('ShiftsPage', () => {
 
     await waitFor(() =>
       expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
-        countedCashMinor: 3_000_000,
+        countedCashMinor: 30000,
         openingVersion: 2,
-        withdrawalsTotalMinor: '1000000',
-        cashSalesMinor: '5000000',
+        withdrawalsTotalMinor: '10000',
+        cashSalesMinor: '50000',
         cashCountId: 'count-1',
       }),
     );
@@ -560,8 +642,8 @@ describe('ShiftsPage', () => {
       .mockResolvedValue([
         openShift({
           openingVersion: 2,
-          cashSalesMinor: '5000000',
-          withdrawalsTotalMinor: '1000000',
+          cashSalesMinor: '50000',
+          withdrawalsTotalMinor: '10000',
         }),
       ]);
     api.closeShift
@@ -587,7 +669,7 @@ describe('ShiftsPage', () => {
     await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
     expect((await screen.findByRole('status')).textContent).toContain('Cambió la caja');
     expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
-      countedCashMinor: 4_500_000,
+      countedCashMinor: 45000,
       openingVersion: 1,
       withdrawalsTotalMinor: '0',
       cashSalesMinor: '0',
@@ -602,10 +684,10 @@ describe('ShiftsPage', () => {
 
     await waitFor(() => expect(api.closeShift).toHaveBeenCalledTimes(2));
     expect(api.closeShift).toHaveBeenLastCalledWith('est-1', 'shift-1', {
-      countedCashMinor: 5_000_000,
+      countedCashMinor: 50000,
       openingVersion: 2,
-      withdrawalsTotalMinor: '1000000',
-      cashSalesMinor: '5000000',
+      withdrawalsTotalMinor: '10000',
+      cashSalesMinor: '50000',
     });
   });
 
@@ -652,7 +734,7 @@ describe('ShiftsPage', () => {
         startTime: '20:00',
         endTime: '23:00',
         responsibleUserId: 'user-leo',
-        openingCashMinor: 5_000_000,
+        openingCashMinor: 50000,
       }),
     );
   });
@@ -715,7 +797,7 @@ describe('ShiftsPage', () => {
     await waitFor(() =>
       expect(api.reopenShift).toHaveBeenCalledWith('est-1', 'shift-2', {
         closeId: 'close-1',
-        verifiedOpeningCashMinor: 5_000_000,
+        verifiedOpeningCashMinor: 50000,
       }),
     );
   });
@@ -861,7 +943,7 @@ describe('ShiftsPage', () => {
       expect(api.createWithdrawal).toHaveBeenCalledWith(
         'est-1',
         'shift-1',
-        { openingVersion: 2, amountMinor: 1_000_000, withdrawnByName: 'Caja' },
+        { openingVersion: 2, amountMinor: 10000, withdrawnByName: 'Caja' },
         expect.any(String),
       ),
     );
@@ -875,7 +957,7 @@ describe('ShiftsPage', () => {
       .mockResolvedValueOnce({
         id: 'w-1',
         openingVersion: 2,
-        amountMinor: '1000000',
+        amountMinor: '10000',
         withdrawnAt: '2026-12-05T16:00:00.000Z',
         recordedByUserId: 'user-ana',
         withdrawnByUserId: null,
@@ -901,7 +983,7 @@ describe('ShiftsPage', () => {
     expect(second).toEqual(first);
     expect(second[2]).toEqual({
       openingVersion: 2,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja',
     });
   });
@@ -911,13 +993,13 @@ describe('ShiftsPage', () => {
     const first: PendingWithdrawal = {
       key: 'key-a',
       openingVersion: 2,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja A',
     };
     const second: PendingWithdrawal = {
       key: 'key-b',
       openingVersion: 2,
-      amountMinor: 2_000_000,
+      amountMinor: 20000,
       withdrawnByName: 'Caja B',
     };
     savePendingWithdrawal('est-1', 'shift-1', first);
@@ -936,7 +1018,7 @@ describe('ShiftsPage', () => {
       expect(api.createWithdrawal).toHaveBeenCalledWith(
         'est-1',
         'shift-1',
-        { openingVersion: 2, amountMinor: 1_000_000, withdrawnByName: 'Caja A' },
+        { openingVersion: 2, amountMinor: 10000, withdrawnByName: 'Caja A' },
         'key-a',
       ),
     );
@@ -949,7 +1031,7 @@ describe('ShiftsPage', () => {
     expect(api.createWithdrawal).toHaveBeenLastCalledWith(
       'est-1',
       'shift-1',
-      { openingVersion: 2, amountMinor: 2_000_000, withdrawnByName: 'Caja B' },
+      { openingVersion: 2, amountMinor: 20000, withdrawnByName: 'Caja B' },
       'key-b',
     );
     await waitFor(() =>
@@ -1010,7 +1092,7 @@ describe('ShiftsPage', () => {
     focusManager.setFocused(false);
     focusManager.setFocused(true);
     await waitFor(() => expect(api.fetchShifts).toHaveBeenCalledTimes(2));
-    await screen.findByText('Caja inicial: $ 123,45');
+    await screen.findByText('Caja inicial: $ 12.345');
     expect(keySpy).toHaveBeenCalled();
     expect(
       screen.getByText(/No se pudieron leer los retiros pendientes/),
@@ -1022,7 +1104,7 @@ describe('ShiftsPage', () => {
     api.createWithdrawal.mockResolvedValueOnce({
       id: 'w-1',
       openingVersion: 2,
-      amountMinor: '1000000',
+      amountMinor: '10000',
       withdrawnAt: '2026-12-05T16:00:00.000Z',
       recordedByUserId: 'user-ana',
       withdrawnByUserId: null,
@@ -1039,7 +1121,7 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-1', {
       key: 'key-pending',
       openingVersion: 2,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja',
     });
     api.createWithdrawal.mockRejectedValueOnce(
@@ -1065,7 +1147,7 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-1', {
       key: 'key-a',
       openingVersion: 2,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja',
     });
     const keySpy = vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
@@ -1095,7 +1177,7 @@ describe('ShiftsPage', () => {
     const created = {
       id: 'w-1',
       openingVersion: 2,
-      amountMinor: '1000000',
+      amountMinor: '10000',
       withdrawnAt: '2026-12-05T16:00:00.000Z',
       recordedByUserId: 'user-ana',
       withdrawnByUserId: null,
@@ -1149,7 +1231,7 @@ describe('ShiftsPage', () => {
     const created = {
       id: 'w-1',
       openingVersion: 2,
-      amountMinor: '1000000',
+      amountMinor: '10000',
       withdrawnAt: '2026-12-05T16:00:00.000Z',
       recordedByUserId: 'user-ana',
       withdrawnByUserId: null,
@@ -1209,7 +1291,7 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-1', {
       key: 'key-pending',
       openingVersion: 2,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja',
     });
     api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2 })]);
@@ -1255,7 +1337,7 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-1', {
       key: 'key-pending',
       openingVersion: 2,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja',
     });
     api.fetchShifts
@@ -1264,7 +1346,7 @@ describe('ShiftsPage', () => {
     api.createWithdrawal.mockResolvedValue({
       id: 'w-1',
       openingVersion: 2,
-      amountMinor: '1000000',
+      amountMinor: '10000',
       withdrawnAt: '2026-12-05T16:00:00.000Z',
       recordedByUserId: 'user-ana',
       withdrawnByUserId: null,
@@ -1294,7 +1376,7 @@ describe('ShiftsPage', () => {
         'shift-1',
         {
           openingVersion: 2,
-          amountMinor: 1_000_000,
+          amountMinor: 10000,
           withdrawnByName: 'Caja',
         },
         'key-pending',
@@ -1329,7 +1411,7 @@ describe('ShiftsPage', () => {
       {
         key: 'key-clean',
         openingVersion: 1,
-        amountMinor: 2_000_000,
+        amountMinor: 20000,
         withdrawnByName: 'Caja vieja',
       },
       'confirmed',
@@ -1378,7 +1460,7 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-old', {
       key: 'key-pending',
       openingVersion: 1,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja vieja',
     });
     venue.today = '2027-01-02';
@@ -1438,13 +1520,13 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-old', {
       key: 'key-a',
       openingVersion: 1,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja A',
     });
     savePendingWithdrawal('est-1', 'shift-old', {
       key: 'key-b',
       openingVersion: 1,
-      amountMinor: 2_000_000,
+      amountMinor: 20000,
       withdrawnByName: 'Caja B',
     });
     venue.today = '2027-01-02';
@@ -1481,7 +1563,7 @@ describe('ShiftsPage', () => {
       {
         key: 'key-b',
         openingVersion: 1,
-        amountMinor: 2_000_000,
+        amountMinor: 20000,
         withdrawnByName: 'Caja B',
       },
     ]);
@@ -1491,7 +1573,7 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-old', {
       key: 'key-old',
       openingVersion: 1,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja vieja',
     });
     venue.today = '2027-01-02';
@@ -1525,7 +1607,7 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-new', {
       key: 'key-new',
       openingVersion: 2,
-      amountMinor: 2_000_000,
+      amountMinor: 20000,
       withdrawnByName: 'Caja nueva',
     });
     keySpy.mockRestore();
@@ -1544,13 +1626,13 @@ describe('ShiftsPage', () => {
     savePendingWithdrawal('est-1', 'shift-1', {
       key: 'key-a',
       openingVersion: 2,
-      amountMinor: 1_000_000,
+      amountMinor: 10000,
       withdrawnByName: 'Caja A',
     });
     savePendingWithdrawal('est-2', 'shift-b-old', {
       key: 'key-b',
       openingVersion: 1,
-      amountMinor: 2_000_000,
+      amountMinor: 20000,
       withdrawnByName: 'Caja B',
     });
     api.fetchShifts.mockImplementation((id: string) =>
@@ -1619,7 +1701,7 @@ describe('ShiftsPage', () => {
             resolve({
               id: 'w-1',
               openingVersion: 2,
-              amountMinor: '1000000',
+              amountMinor: '10000',
               withdrawnAt: '2026-12-05T16:00:00.000Z',
               recordedByUserId: 'user-ana',
               withdrawnByUserId: null,
@@ -1669,10 +1751,10 @@ describe('ShiftsPage', () => {
     api.fetchShifts.mockResolvedValue([
       openShift({
         openingVersion: 2,
-        cashSalesMinor: '5000000',
-        withdrawalsTotalMinor: '1000000',
-        expectedCashMinor: '4000000',
-        profitMinor: '5000000',
+        cashSalesMinor: '50000',
+        withdrawalsTotalMinor: '10000',
+        expectedCashMinor: '40000',
+        profitMinor: '50000',
       }),
     ]);
     renderPage();
@@ -1689,10 +1771,10 @@ describe('ShiftsPage', () => {
     api.fetchShifts.mockResolvedValue([
       openShift({
         openingVersion: 2,
-        cashSalesMinor: '9000000',
-        withdrawalsTotalMinor: '1000000',
-        expectedCashMinor: '9900000',
-        profitMinor: '9900000',
+        cashSalesMinor: '90000',
+        withdrawalsTotalMinor: '10000',
+        expectedCashMinor: '99000',
+        profitMinor: '99000',
       }),
     ]);
     focusManager.setFocused(false);
@@ -1716,10 +1798,10 @@ describe('ShiftsPage', () => {
     );
     await waitFor(() =>
       expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
-        countedCashMinor: 4_000_000,
+        countedCashMinor: 40000,
         openingVersion: 2,
-        withdrawalsTotalMinor: '1000000',
-        cashSalesMinor: '5000000',
+        withdrawalsTotalMinor: '10000',
+        cashSalesMinor: '50000',
       }),
     );
   });
@@ -1807,4 +1889,70 @@ describe('ShiftsPage', () => {
     );
     expect(api.fetchShifts).not.toHaveBeenCalled();
   });
+});
+
+describe('propagación de moneda USD en caja', () => {
+  it('USD: abre el turno con la caja inicial en pesos', async () => {
+    venue.currency = usdShiftCase.currency;
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.change(screen.getByLabelText('Inicio (hora de la sede)'), makeInicioInput());
+    fireEvent.change(screen.getByLabelText('Fin (hora de la sede)'), makeFinInput2());
+    fireEvent.change(screen.getByLabelText('Responsable'), makeResponsableInput());
+    fireEvent.change(screen.getByLabelText('Caja inicial (pesos)'), makeCajaInicialInput());
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir turno' }));
+
+    await waitFor(() =>
+      expect(api.openShift).toHaveBeenCalledWith('est-1', {
+        date: '2026-12-05',
+        startTime: '20:00',
+        endTime: '23:00',
+        responsibleUserId: 'user-leo',
+        openingCashMinor: usdShiftCase.openingMinor,
+      }),
+    );
+  });
+  it('USD: registra un retiro con versión y clave persistida', async () => {
+    venue.currency = usdShiftCase.currency;
+    api.fetchShifts.mockResolvedValue([openShift({ openingVersion: 2, openingCashMinor: usdShiftCase.displayMinor })]);
+    renderPage();
+    await screen.findByText('Sin cierre');
+    expect(screen.getAllByText(usdShiftCase.display).length).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText('Retiro (pesos)'), makeRetiroInput());
+    fireEvent.change(screen.getByLabelText('Quién retira'), makeQuienRetiraInput());
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar retiro' }));
+
+    await waitFor(() =>
+      expect(api.createWithdrawal).toHaveBeenCalledWith(
+        'est-1',
+        'shift-1',
+        { openingVersion: 2, amountMinor: usdShiftCase.withdrawalMinor, withdrawnByName: 'Caja' },
+        expect.any(String),
+      ),
+    );
+    expect(String(api.createWithdrawal.mock.calls[0][3]).length).toBeGreaterThan(0);
+  });
+  it('USD: cierra el turno tras confirmar con la versión y totales observados', async () => {
+    venue.currency = usdShiftCase.currency;
+    renderPage();
+    await screen.findByText('Sin cierre');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
+    const dialog = screen.getByRole('alertdialog');
+    fireEvent.change(within(dialog).getByLabelText('Efectivo contado (pesos)'), makeEfectivoContadoInput());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
+
+    await waitFor(() =>
+      expect(api.closeShift).toHaveBeenCalledWith('est-1', 'shift-1', {
+        countedCashMinor: usdShiftCase.countMinor,
+        openingVersion: 1,
+        withdrawalsTotalMinor: '0',
+        cashSalesMinor: '0',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
 });

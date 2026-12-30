@@ -1,3 +1,4 @@
+import { majorToMinor } from '../../lib/money';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchAllRecaudoMovements,
@@ -292,7 +293,16 @@ export function ReportsPage() {
           <span>Reservas este mes</span>
         </article>
         <article>
-          <strong>{figure(data.establishmentId, data.bookings.isPending || !month, data.bookings.isError, month ? formatMinor(month.income) : formatMinor(0))}</strong>
+          <strong>
+            {figure(
+              data.establishmentId,
+              data.bookings.isPending || !month,
+              data.bookings.isError,
+              month
+                ? formatMinor(month.income, data.currency ?? 'COP')
+                : formatMinor(0, data.currency ?? 'COP'),
+            )}
+          </strong>
           <span>Ingresos del mes</span>
         </article>
         <article>
@@ -378,7 +388,9 @@ export function ReportsPage() {
             if (currentTarget) dayAction.mutate(currentTarget);
           }}
         />
-        {data.dayCloses.isPending && data.establishmentId && <p className="dash-empty">Cargando cierres…</p>}
+        {data.dayCloses.isPending && data.establishmentId && (
+          <p className="dash-empty">Cargando cierres…</p>
+        )}
         {data.dayCloses.isError && <p className="dash-empty">{apiMessage(data.dayCloses.error)}</p>}
         {dayAction.isError && !isOpenShiftsConflict(dayAction.error) && (
           <p className="dash-form-error">{apiMessage(dayAction.error)}</p>
@@ -421,14 +433,14 @@ export function ReportsPage() {
                   <strong>{item.date}</strong>
                   <small>{closedByLabel(item.closedByUserId)}</small>
                 </span>
-                <span>{formatMinor(item.totalMinor)}</span>
+                <span>{formatMinor(item.totalMinor, item.currency)}</span>
                 {/* Turnos agregados por la API en el cierre: se muestran tal
                     como llegan (total, ajustes y abiertos), sin recalcular. */}
                 <span className="dash-close-shifts">
                   {Number(item.shiftsCount ?? 0)} turno
                   {Number(item.shiftsCount ?? 0) === 1 ? '' : 's'} ·{' '}
-                  {formatMinor(item.shiftsTotalMinor ?? '0')} · ajustes{' '}
-                  {formatMinor(item.shiftAdjustmentsMinor ?? '0')}
+                  {formatMinor(item.shiftsTotalMinor ?? '0', item.currency)} · ajustes{' '}
+                  {formatMinor(item.shiftAdjustmentsMinor ?? '0', item.currency)}
                   {Number(item.openShiftsCount ?? 0) > 0
                     ? ` · ${Number(item.openShiftsCount)} abierto${
                         Number(item.openShiftsCount) === 1 ? '' : 's'
@@ -458,8 +470,8 @@ export function ReportsPage() {
       <section className="dash-card dash-mvp-card" aria-labelledby="customers-title">
         <MvpSectionHeader />
         <p>
-          Los 10 clientes con más reservas de la sede. Usa <Link to="/panel/codigos">códigos promocionales</Link> y
-          compártelos con ellos.
+          Los 10 clientes con más reservas de la sede. Usa{' '}
+          <Link to="/panel/codigos">códigos promocionales</Link> y compártelos con ellos.
         </p>
         {data.customers.isPending && data.establishmentId && (
           <p className="dash-empty">Cargando clientes…</p>
@@ -493,6 +505,8 @@ export function ReportsPage() {
       <MovementsDialog
         open={movementsView !== null}
         rows={movements}
+        currency={data.currency ?? 'COP'}
+        closeCurrency={drillClose?.currency}
         initialDate={movementsView && movementsView !== 'all' ? movementsView : ''}
         closeTotalMinor={drillClose?.totalMinor ?? null}
         referencesReady={
@@ -513,6 +527,8 @@ function MovementsDialog({
   rows,
   initialDate,
   closeTotalMinor,
+  currency,
+  closeCurrency,
   referencesReady,
   error,
   onRetry,
@@ -524,6 +540,8 @@ function MovementsDialog({
   rows: readonly MovementRow[];
   initialDate: string;
   closeTotalMinor: string | null;
+  currency: string;
+  closeCurrency?: string;
   referencesReady: boolean;
   error: string | null;
   onRetry: () => void;
@@ -554,16 +572,37 @@ function MovementsDialog({
     setPage(1);
   }, [date, payment, status]);
 
-  const totalMinor = filtered.reduce(
-    (sum, row) => sum + Math.round(row.amount * 100),
-    0,
-  );
-  const totalLabel = formatMinor(totalMinor);
+  const totalsByCurrency = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const row of filtered) {
+      const amount = majorToMinor(row.amount, row.currency);
+      totals.set(row.currency, (totals.get(row.currency) ?? 0) + amount);
+    }
+    return totals;
+  }, [filtered]);
+  const totalEntries = [...totalsByCurrency.entries()];
+  const totalLabel =
+    totalEntries.length === 0
+      ? formatMinor(0, currency)
+      : totalEntries.length === 1
+        ? formatMinor(totalEntries[0]![1], totalEntries[0]![0])
+        : totalEntries
+            .map(
+              ([rowCurrency, amount]) =>
+                `${rowCurrency} ${formatMinor(amount, rowCurrency)}`,
+            )
+            .join(' · ');
+  const frozenCurrency = closeCurrency ?? currency;
+  const totalMinor = totalEntries.length === 1 ? totalEntries[0]![1] : null;
+  const rowsUseCloseCurrency =
+    totalEntries.length === 0 ||
+    (totalEntries.length === 1 && totalEntries[0]![0] === frozenCurrency);
   const dialogTitle = date ? `Movimientos del ${date}` : 'Movimientos de la sede';
   const closeMismatch =
     closeTotalMinor !== null &&
     date === initialDate &&
-    Number(closeTotalMinor) !== totalMinor;
+    rowsUseCloseCurrency &&
+    Number(closeTotalMinor) !== (totalMinor ?? 0);
 
   return (
     <ContentDialog open={open} labelledBy="movements-title" onClose={onClose}>
@@ -617,7 +656,7 @@ function MovementsDialog({
           </div>
           {closeMismatch && (
             <p className="movements-warning" role="status">
-              El cierre de ese día registró {formatMinor(Number(closeTotalMinor))}; los movimientos
+              El cierre de ese día registró {formatMinor(closeTotalMinor, frozenCurrency)}; los movimientos
               con los filtros actuales suman {totalLabel}. La diferencia puede deberse a los filtros
               aplicados o a cambios posteriores al cierre, así que el archivo no es la foto del
               cierre.
@@ -664,11 +703,12 @@ function MovementsDialog({
                       <td>{row.status}</td>
                       <td>{row.payment}</td>
                       <td>
-                        {formatMinor(Math.round(row.amount * 100))}
+                        {formatMinor(majorToMinor(row.amount, row.currency), row.currency)}
                         {row.discount > 0 ? (
                           <small className="report-discount-note">
                             {' '}
-                            antes {formatMinor(Math.round(row.baseAmount * 100))}
+                            antes{' '}
+                            {formatMinor(majorToMinor(row.baseAmount, row.currency), row.currency)}
                           </small>
                         ) : null}
                       </td>

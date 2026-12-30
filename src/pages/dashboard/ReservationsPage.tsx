@@ -110,7 +110,7 @@ export function ReservationsPage() {
       queryClient.setQueryData(creditKeys.detail(tenantId, credit.id), credit);
       toast.success({
         title: 'Crédito abierto',
-        message: `Cuenta por cobrar por ${formatMinor(credit.balanceMinor)}. Ya está en Cartera.`,
+        message: `Cuenta por cobrar por ${formatMinor(credit.balanceMinor, credit.currency)}. Ya está en Cartera.`,
       });
     },
     onError: (error) => {
@@ -156,6 +156,7 @@ export function ReservationsPage() {
   const slotGrid = availability.data?.slots ?? [];
   const selection = selectSlots(slotGrid, chosen);
   const timeZone = availability.data?.timezone ?? data.timeZone ?? 'America/Bogota';
+  const currency = availability.data?.currency ?? data.currency ?? 'COP';
 
   // Un aviso de la bandeja enlaza a `/panel/reservas?reserva=<id>`. Se resuelve
   // la reserva aunque no esté en la página actual del listado; la API sigue
@@ -181,7 +182,7 @@ export function ReservationsPage() {
         data.courts,
         data.customers.data ?? [],
         data.memberships.data ?? [],
-        formatMinor(booking.totalMinor),
+        formatMinor(booking.totalMinor, booking.currency),
       );
     });
   }, [
@@ -309,7 +310,7 @@ export function ReservationsPage() {
           data.courts,
           data.customers.data ?? [],
           data.memberships.data ?? [],
-          formatMinor(booking.totalMinor),
+          formatMinor(booking.totalMinor, booking.currency),
         ),
       );
   }, [
@@ -324,6 +325,7 @@ export function ReservationsPage() {
     setListPage(1);
     setListCursorsByPage([null]);
     setSelected(null);
+    setSlotConflict([]);
   }, [data.establishmentId]);
 
   const pageOnlyCancelled =
@@ -346,6 +348,7 @@ export function ReservationsPage() {
       discountCode: string;
       /** Sesión que inició el alta: cada reserva se ata a ella. */
       startedBy: SessionScope;
+      establishmentId: string | null;
     }) => {
       const { ranges, discountCode: code, startedBy } = input;
       const playerId =
@@ -476,7 +479,8 @@ export function ReservationsPage() {
         queryKey: establishmentKeys.availability(data.establishmentId, courtId, date),
       });
     },
-    onError: (error) => {
+    onError: (error, input) => {
+      if (input.establishmentId !== data.establishmentId) return;
       const alternatives = slotTakenAlternatives(error);
       if (alternatives) {
         // El cruce lo detecta el servidor: el formulario (cancha, fecha,
@@ -590,7 +594,7 @@ export function ReservationsPage() {
           data.courts,
           data.customers.data ?? [],
           data.memberships.data ?? [],
-          formatMinor(booking.totalMinor),
+          formatMinor(booking.totalMinor, booking.currency),
         ),
       );
       toast.success({
@@ -682,7 +686,7 @@ export function ReservationsPage() {
       return;
     }
     setSlotConflict([]);
-    create.mutate({ ranges, discountCode: code, startedBy: currentSessionScope() });
+    create.mutate({ ranges, discountCode: code, startedBy: currentSessionScope(), establishmentId: data.establishmentId });
   }
 
   return (
@@ -867,7 +871,8 @@ export function ReservationsPage() {
                     {formatClock(slot.startsAt, timeZone)} – {formatClock(slot.endsAt, timeZone)}
                   </span>
                   <small>
-                    {slot.available ? 'Libre' : 'Ocupada'} · {formatMinor(slot.priceMinor)}
+                    {slot.available ? 'Libre' : 'Ocupada'} ·{' '}
+                    {formatMinor(slot.priceMinor, slot.currency)}
                   </small>
                 </button>
               );
@@ -879,7 +884,7 @@ export function ReservationsPage() {
               {formatClock(selection.range.startsAt, timeZone)} –{' '}
               {formatClock(selection.range.endsAt, timeZone)} ·{' '}
               {formatDuration(selection.range.durationMinutes)} ·{' '}
-              {formatMinor(selection.range.priceMinor)}
+              {formatMinor(selection.range.priceMinor, currency)}
             </p>
           ) : null}
           {selection.kind === 'separate' ? (
@@ -921,7 +926,7 @@ export function ReservationsPage() {
                     </span>
                     <small>
                       {alternative.priceMinor
-                        ? formatMinor(alternative.priceMinor)
+                        ? formatMinor(alternative.priceMinor, currency)
                         : 'Sugerida'}
                     </small>
                   </button>
@@ -953,7 +958,7 @@ export function ReservationsPage() {
                   data.courts,
                   data.customers.data ?? [],
                   data.memberships.data ?? [],
-                  formatMinor(first.totalMinor),
+                  formatMinor(first.totalMinor, first.currency),
                 ),
               );
             }

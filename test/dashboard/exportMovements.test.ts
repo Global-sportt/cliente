@@ -152,7 +152,7 @@ describe('movementRows', () => {
       booking({
         id: `b-${index}`,
         publicCode: `MCK-${1000 + index}`,
-        totalMinor: index < 25 ? '6000000' : '7000000',
+        totalMinor: index < 25 ? '60000' : '70000',
       }),
     );
 
@@ -200,10 +200,30 @@ describe('movementRows', () => {
       'Daniela Restrepo',
       'Confirmada',
       'Efectivo',
-      { value: 90000, type: Number, format: '#,##0.00' },
+      { value: 90000, type: Number, format: '#,##0' },
       'COP',
       'MCK-000001',
     ]);
+  });
+
+  it('ajusta los decimales del Excel a la moneda de cada fila', async () => {
+    const rows = movementRows(
+      [booking({ totalMinor: '12346', currency: 'KWD' })],
+      courts,
+      customers,
+      sampleData.americaBogota,
+    );
+
+    await downloadMovementsXlsx(rows, sampleData.movimientosXlsx);
+
+    const options = writeXlsxFile.mock.calls.at(-1)?.[1] as {
+      columns: Array<{ header: string; cell: (row: unknown) => unknown }>;
+    };
+    expect(options.columns[6]?.cell(rows[0])).toEqual({
+      value: 12.346,
+      type: Number,
+      format: '#,##0.000',
+    });
   });
 
   it('exporta centavos sin perder precisión (10050 → 100,50)', () => {
@@ -232,7 +252,7 @@ describe('movementRows', () => {
     const rows = movementRows(source, courts, customers, sampleData.americaBogota);
     const summary = recaudoSummary(source);
 
-    await downloadRecaudoXlsx(rows, summary, mockDownloadRecaudoXlsx);
+    await downloadRecaudoXlsx(rows, summary, mockDownloadRecaudoXlsx, 'COP');
 
     expect(toFile).toHaveBeenCalledWith('recaudo-club-2026-12-01-2026-12-05.xlsx');
     const sheets = writeXlsxFile.mock.calls.at(-1)?.[0] as Array<{
@@ -255,7 +275,7 @@ describe('movementRows', () => {
       'Cancha Fútbol 5',
       '18:30 – 19:30',
       'Daniela Restrepo',
-      { value: 90000, type: Number, format: '#,##0.00' },
+      { value: 90000, type: Number, format: '#,##0' },
       'Efectivo',
       'Confirmada',
     ]);
@@ -269,17 +289,17 @@ describe('movementRows', () => {
     ]);
     expect(sheets[1]?.data[1]).toEqual([
       'Total recaudado',
-      { value: total, type: Number, format: '#,##0.00' },
+      { value: total, type: Number, format: '#,##0' },
       count,
     ]);
     expect(sheets[1]?.data[2]).toEqual([
       'Efectivo',
-      { value: total, type: Number, format: '#,##0.00' },
+      { value: total, type: Number, format: '#,##0' },
       count,
     ]);
     expect(sheets[1]?.data[5]).toEqual([
       'Canceladas',
-      { value: cancelled, type: Number, format: '#,##0.00' },
+      { value: cancelled, type: Number, format: '#,##0' },
       cancelledCount,
     ]);
   });

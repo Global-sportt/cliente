@@ -18,7 +18,7 @@ function booking(
     endsAt: `${day}T16:00:00.000Z`,
     status,
     paymentMethod,
-    totalMinor: '4500000',
+    totalMinor: '45000',
     discountMinor: '0',
         currency: 'COP',
     expiresAt: null,
@@ -81,19 +81,19 @@ export const dayCloses: DayClose[] = [
     bookingsCount: 4,
     noShowCount: 1,
     cancelledCount: 1,
-    totalMinor: '241000000',
+    totalMinor: '2410000',
     // Agregado de turnos que envía `day-close.service.ts`: dos turnos, con
     // ajustes negativos y ninguno abierto al cerrar.
     shiftsCount: 2,
-    shiftsTotalMinor: '20000000',
-    shiftAdjustmentsMinor: '-200000',
+    shiftsTotalMinor: '200000',
+    shiftAdjustmentsMinor: '-2000',
     openShiftsCount: 0,
     currency: 'COP',
     spaceTotals: [],
   },
 ];
 
-export const readyQuery = <T,>(data: T) => ({
+export const readyQuery = <T>(data: T) => ({
   data,
   isPending: false,
   isError: false,
@@ -166,7 +166,7 @@ export const makeConfirmedEntry = () => ({
   endsAt: '2026-12-05T16:00:00.000Z',
   status: 'confirmed' as const,
   paymentMethod: 'cash' as const,
-  totalMinor: '4500000',
+  totalMinor: '45000',
   discountMinor: '0',
   currency: 'COP' as const,
   cancelledAt: null,
@@ -182,8 +182,8 @@ export const makeConfirmedEntry2 = () => ({
   status: 'confirmed' as const,
   paymentMethod: 'cash' as const,
   // 45.000 cobrados sobre 50.000: el original viaja en `discountMinor`.
-  totalMinor: '4500000',
-  discountMinor: '500000',
+  totalMinor: '45000',
+  discountMinor: '5000',
   currency: 'COP' as const,
   cancelledAt: null,
 });

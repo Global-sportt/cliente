@@ -61,7 +61,7 @@ export const makeCode2 = () => ({ redeemedBy: ['a', 'b'], maxRedemptions: 2 });
 
 export const makeDiscountLabel = () => ({ discountType: 'percent' as const, discountValue: 20 });
 
-export const makeDiscountLabel2 = () => ({ discountType: 'fixed' as const, discountValue: 2000000 });
+export const makeDiscountLabel2 = () => ({ discountType: 'fixed' as const, discountValue: 20000 });
 
 export const mockNormalizeCode = '  die luz 20 ';
 

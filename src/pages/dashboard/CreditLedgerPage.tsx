@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { shouldRetry } from '../../api/client';
 import {
@@ -23,6 +23,7 @@ import {
   isCreditRangeTooLong,
   normalizeCreditFilters,
   summarizeCredits,
+  summarizeCreditsByCurrency,
   toCreditApiFilters,
   type CreditFilterForm,
 } from '../../credits/creditModel';
@@ -87,6 +88,7 @@ export function CreditLedgerPage() {
     [list.data],
   );
   const summary = useMemo(() => summarizeCredits(rows), [rows]);
+  const currencySummaries = useMemo(() => summarizeCreditsByCurrency(rows), [rows]);
 
   const detail = useQuery({
     queryKey: creditKeys.detail(establishmentId ?? 'none', selectedId ?? 'none'),
@@ -274,24 +276,34 @@ export function CreditLedgerPage() {
         className="credit-summary"
         aria-label="Resumen de los créditos cargados"
       >
-        <div className="credit-summary-item">
-          <span>Cartera</span>
-          <strong>{formatMinor(summary.totalMinor)}</strong>
-        </div>
-        <div className="credit-summary-item">
-          <span>Abonado</span>
-          <strong>{formatMinor(summary.paidMinor)}</strong>
-        </div>
-        <div className="credit-summary-item credit-summary-balance">
-          <span>Saldo pendiente</span>
-          <strong>{formatMinor(summary.balanceMinor)}</strong>
-        </div>
-        <div className="credit-summary-item">
-          <span>Créditos</span>
-          <strong>
-            {summary.count} · {summary.openCount} abierto{summary.openCount === 1 ? '' : 's'}
-          </strong>
-        </div>
+        {list.isPending ? (
+          <p role="status">Cargando créditos…</p>
+        ) : (
+          <>
+            {currencySummaries.map((group) => (
+              <Fragment key={group.currency}>
+                <div className="credit-summary-item">
+                  <span>Cartera {group.currency}</span>
+                  <strong>{formatMinor(group.totalMinor, group.currency)}</strong>
+                </div>
+                <div className="credit-summary-item">
+                  <span>Abonado {group.currency}</span>
+                  <strong>{formatMinor(group.paidMinor, group.currency)}</strong>
+                </div>
+                <div className="credit-summary-item credit-summary-balance">
+                  <span>Saldo pendiente {group.currency}</span>
+                  <strong>{formatMinor(group.balanceMinor, group.currency)}</strong>
+                </div>
+              </Fragment>
+            ))}
+            <div className="credit-summary-item">
+              <span>Créditos</span>
+              <strong>
+                {summary.count} · {summary.openCount} abierto{summary.openCount === 1 ? '' : 's'}
+              </strong>
+            </div>
+          </>
+        )}
       </section>
 
       <div className="credit-toolbar">
@@ -379,9 +391,15 @@ export function CreditLedgerPage() {
                       <span className="credit-when">{when.when}</span>
                       <span className="credit-schedule">{when.schedule}</span>
                     </td>
-                    <td className="report-money">{formatMinor(credit.totalMinor)}</td>
-                    <td className="report-money">{formatMinor(credit.paidMinor)}</td>
-                    <td className="report-money">{formatMinor(credit.balanceMinor)}</td>
+                    <td className="report-money">
+                      {formatMinor(credit.totalMinor, credit.currency)}
+                    </td>
+                    <td className="report-money">
+                      {formatMinor(credit.paidMinor, credit.currency)}
+                    </td>
+                    <td className="report-money">
+                      {formatMinor(credit.balanceMinor, credit.currency)}
+                    </td>
                     <td>
                       <span
                         className={`badge ${credit.status === 'closed' ? 'badge-muted' : 'badge-warn'}`}
