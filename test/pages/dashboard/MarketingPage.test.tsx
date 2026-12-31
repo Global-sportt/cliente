@@ -710,4 +710,92 @@ describe('MarketingPage', () => {
     fireEvent.change(input, { target: { files: [file] } });
     expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
   });
+
+  it('mantiene «Comprobar estado» visible y bloquea otros envíos mientras no se verifica', async () => {
+    api.fetchMarketingCampaigns
+      .mockResolvedValueOnce([draftCampaign, secondDraft])
+      .mockRejectedValueOnce(new Error('Sin red'));
+    api.sendMarketingCampaign.mockRejectedValueOnce(
+      new ApiError(0, {
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: 'No pudimos conectar con el servidor.',
+      }),
+    );
+    await renderReady();
+    await screen.findByText('Segundo borrador');
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Enviar por WhatsApp' })[0],
+    );
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar' }));
+
+    expect(
+      await screen.findByText(/No pudimos confirmar si la campaña se envió/),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Comprobar estado' }),
+    ).toBeTruthy();
+    const sendButtons = screen.getAllByRole('button', {
+      name: 'Enviar por WhatsApp',
+    }) as HTMLButtonElement[];
+    expect(sendButtons.every((button) => button.disabled)).toBe(true);
+
+    fireEvent.click(sendButtons[1]);
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Comprobar estado' }),
+    ).toBeTruthy();
+  });
+
+  it('conserva el bloqueo si la campaña no aparece en la lista al verificar', async () => {
+    api.fetchMarketingCampaigns
+      .mockResolvedValueOnce([draftCampaign, sentCampaign])
+      .mockResolvedValueOnce([sentCampaign])
+      .mockResolvedValueOnce([draftCampaign, sentCampaign]);
+    api.sendMarketingCampaign.mockRejectedValueOnce(
+      new ApiError(504, {
+        status: 504,
+        code: 'WHATSAPP_TIMEOUT',
+        message: 'WhatsApp no respondió a tiempo.',
+      }),
+    );
+    await renderReady();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Enviar por WhatsApp' }),
+    );
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar' }));
+
+    expect(
+      await screen.findByText(
+        /no apareció en la lista; su estado sigue sin confirmar/,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Comprobar estado' }),
+    ).toBeTruthy();
+    expect(screen.queryByText('Enviada a 2 de 2 clientes.')).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Comprobar estado' }),
+    );
+
+    expect(
+      await screen.findByText('La campaña sigue en borrador.'),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole('button', {
+            name: 'Enviar por WhatsApp',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Comprobar estado' }),
+    ).toBeNull();
+  });
 });

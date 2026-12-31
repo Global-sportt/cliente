@@ -43,6 +43,12 @@ const STATUS_LABELS: Record<MarketingCampaignStatus, string> = {
   failed: 'Fallida',
 };
 
+const UNKNOWN_SEND_NOTE =
+  'No pudimos confirmar si la campaña se envió. Consultamos su estado; no la reenvíes hasta verificarlo.';
+
+const MISSING_SEND_NOTE =
+  'La campaña no apareció en la lista; su estado sigue sin confirmar. Vuelve a intentar «Comprobar estado».';
+
 function validateDraft(
   title: string,
   message: string,
@@ -305,9 +311,7 @@ export function MarketingPage() {
     setUnknownSendId(campaignId);
     setCheckingSend(true);
     setDone(null);
-    setSendNote(
-      'No pudimos confirmar si la campaña se envió. Consultamos su estado; no la reenvíes hasta verificarlo.',
-    );
+    setSendNote(null);
     try {
       const latest = await queryClient.fetchQuery({
         queryKey: marketingKeys.list(),
@@ -315,14 +319,16 @@ export function MarketingPage() {
         staleTime: 0,
       });
       const current = latest.find((campaign) => campaign.id === campaignId);
-      if (!current || current.status === 'draft') {
+      if (!current) {
+        // Sin la campaña en la respuesta no hay estado confirmado: se conserva
+        // el bloqueo y la acción para volver a comprobarlo.
+        setSendNote(MISSING_SEND_NOTE);
+        return;
+      }
+      if (current.status === 'draft') {
         setUnknownSendId(null);
         setSendNote(
-          error
-            ? apiMessage(error)
-            : current
-              ? 'La campaña sigue en borrador.'
-              : 'La campaña ya no está en la lista.',
+          error ? apiMessage(error) : 'La campaña sigue en borrador.',
         );
         return;
       }
@@ -475,8 +481,9 @@ export function MarketingPage() {
   const bannerSource = bannerPreview ?? bannerUrl;
 
   function openSend(campaign: MarketingCampaign) {
-    if (locked || dirty || unknownSendId === campaign.id) return;
-    // Limpia el error del envío anterior antes de abrir otro diálogo.
+    // Mientras un envío siga sin confirmar no se inicia otro y el aviso con
+    // «Comprobar estado» debe permanecer visible.
+    if (locked || dirty || unknownSendId !== null) return;
     send.reset();
     setSendNote(null);
     setPendingSend(campaign);
@@ -508,9 +515,9 @@ export function MarketingPage() {
           {done}
         </p>
       )}
-      {sendNote && (
+      {(sendNote || unknownSendId) && (
         <div className="dash-form-error" role="alert">
-          <p>{sendNote}</p>
+          <p>{sendNote ?? UNKNOWN_SEND_NOTE}</p>
           {unknownSendId && (
             <button
               type="button"
@@ -712,7 +719,7 @@ export function MarketingPage() {
                           className="dash-lime"
                           onClick={() => openSend(campaign)}
                           disabled={
-                            locked || dirty || unknownSendId === campaign.id
+                            locked || dirty || unknownSendId !== null
                           }
                         >
                           Enviar por WhatsApp
