@@ -224,6 +224,33 @@ export function presignEstablishmentImage(
   );
 }
 
+/** Firma el banner de una campaña de Marketing (`marketing/banners/`). */
+export function presignMarketingBanner(input: {
+  contentType: SpaceImageType;
+  sizeBytes: number;
+}): Promise<UploadTicket> {
+  return requestForCurrentSession<UploadTicket>('/admin/marketing/uploads/banner', {
+    method: 'POST',
+    data: input,
+  });
+}
+
+/** Firma, sube y devuelve la URL pública del banner de la campaña. */
+export async function uploadMarketingBanner(file: File): Promise<string> {
+  const startedBy = currentSessionScope();
+  const validation = validateImageFile(file);
+  if (!validation.ok) throw new Error(validation.error);
+
+  const ticket = await presignMarketingBanner({
+    contentType: validation.contentType,
+    sizeBytes: validation.sizeBytes,
+  });
+  assertSessionScope(startedBy);
+  await uploadToSignedUrl(ticket, file);
+  assertSessionScope(startedBy);
+  return ticket.publicUrl;
+}
+
 /** Firma, sube y devuelve la URL pública del logo o banner de la sede. */
 export async function uploadEstablishmentImage(
   establishmentId: string,
