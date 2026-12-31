@@ -1,13 +1,19 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MapPin } from 'lucide-react';
+import { fetchResidenceCities, type ResidenceCity } from '../../api/client';
 import { shouldRetry } from '../../api/client';
 import { apiMessage } from '../../api/establishments';
 import {
   createMarketingCampaign,
   fetchMarketingCampaigns,
   marketingKeys,
+  previewMarketingAudience,
   sendMarketingCampaign,
   updateMarketingCampaign,
+  type MarketingAudience,
+  type MarketingAudienceInput,
+  type MarketingAudiencePreview,
   type MarketingCampaign,
   type MarketingCampaignStatus,
   type MarketingSendResult,
@@ -19,6 +25,7 @@ import {
 } from '../../api/uploads';
 import { Alert } from '../../components/Alert';
 import { Field } from '../../components/Field';
+import { ResidenceCityField } from '../../components/ResidenceCityField';
 import { ConfirmDialog } from '../../components/dashboard/ConfirmDialog';
 import { useMasterAccess } from '../../dashboard/useMasterAccess';
 
@@ -26,6 +33,8 @@ const TITLE_MIN = 3;
 const TITLE_MAX = 80;
 const MESSAGE_MIN = 10;
 const MESSAGE_MAX = 800;
+const AGE_MIN = 13;
+const AGE_MAX = 100;
 
 const STATUS_LABELS: Record<MarketingCampaignStatus, string> = {
   draft: 'Borrador',
@@ -59,6 +68,62 @@ function sendSummary(result: MarketingSendResult): string {
   return `${parts.join(' · ')}.`;
 }
 
+function parseAgeInput(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) ? parsed : null;
+}
+
+function validateAudience(
+  cityCode: string,
+  minAgeText: string,
+  maxAgeText: string,
+  cities: readonly ResidenceCity[] | undefined,
+): string | null {
+  if (cityCode && cities && !cities.some((city) => city.code === cityCode)) {
+    return 'Selecciona la ciudad de la lista.';
+  }
+  const ranges: Array<[string, string]> = [
+    ['La edad mínima', minAgeText],
+    ['La edad máxima', maxAgeText],
+  ];
+  for (const [label, text] of ranges) {
+    if (!text.trim()) continue;
+    const value = parseAgeInput(text);
+    if (value === null || value < AGE_MIN || value > AGE_MAX) {
+      return `${label} debe ser un número entero entre ${AGE_MIN} y ${AGE_MAX}.`;
+    }
+  }
+  const min = parseAgeInput(minAgeText);
+  const max = parseAgeInput(maxAgeText);
+  if (min !== null && max !== null && min > max) {
+    return 'La edad mínima no puede superar la edad máxima.';
+  }
+  return null;
+}
+
+/** Texto corto de la audiencia guardada en una campaña. */
+function audienceLabel(audience: MarketingAudience): string {
+  const parts: string[] = [];
+  if (audience.cityName) parts.push(audience.cityName);
+  if (audience.minAge !== null && audience.maxAge !== null) {
+    parts.push(`${audience.minAge} a ${audience.maxAge} años`);
+  } else if (audience.minAge !== null) {
+    parts.push(`Desde ${audience.minAge} años`);
+  } else if (audience.maxAge !== null) {
+    parts.push(`Hasta ${audience.maxAge} años`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Todos los clientes';
+}
+
+function previewSummary(preview: MarketingAudiencePreview): string {
+  const parts = [`Se enviará a ${preview.recipients} clientes`];
+  if (preview.skipped > 0) parts.push(`${preview.skipped} omitidos`);
+  if (preview.truncated) parts.push(`tope de ${preview.maxRecipients} por envío`);
+  return `${parts.join(' · ')}.`;
+}
+
 /**
  * Marketing del Maestro.
  *
@@ -70,21 +135,51 @@ function sendSummary(result: MarketingSendResult): string {
 export function MarketingPage() {
   const { isMaster, checking, error, denied } = useMasterAccess();
   const queryClient = useQueryClient();
+  const cityRef = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreview, setBannerPreview] = useState<string | null>(null);
+  const [cityCode, setCityCode] = useState('');
+  const [minAge, setMinAge] = useState('');
+  const [maxAge, setMaxAge] = useState('');
   const [uploading, setUploading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<MarketingCampaign | null>(null);
+
   const campaigns = useQuery({
     queryKey: marketingKeys.list(),
     queryFn: fetchMarketingCampaigns,
     enabled: isMaster,
     retry: (failureCount, queryError) => shouldRetry(failureCount, queryError),
+  });
+
+  const cities = useQuery({
+    queryKey: ['residence-cities', 'CO'],
+    queryFn: fetchResidenceCities,
+    enabled: isMaster,
+    staleTime: Infinity,
+    retry: false,
+  });
+
+  const audienceProblem = validateAudience(cityCode, minAge, maxAge, cities.data);
+  const audience = useMemo<MarketingAudienceInput>(
+    () => ({
+      cityCode: cityCode || null,
+      minAge: parseAgeInput(minAge),
+      maxAge: parseAgeInput(maxAge),
+    }),
+    [cityCode, minAge, maxAge],
+  );
+
+  const preview = useQuery({
+    queryKey: marketingKeys.audiencePreview(audience),
+    queryFn: () => previewMarketingAudience(audience),
+    enabled: isMaster && audienceProblem === null,
+    retry: false,
   });
 
   const refresh = () =>
@@ -104,11 +199,13 @@ export function MarketingPage() {
       title: string;
       message: string;
       bannerUrl: string;
+      audience: MarketingAudienceInput;
     }) =>
       updateMarketingCampaign(input.campaignId, {
         title: input.title,
         message: input.message,
         bannerUrl: input.bannerUrl,
+        audience: input.audience,
       }),
     onSuccess: async (updated) => {
       setDone(`Campaña «${updated.title}» actualizada.`);
@@ -135,6 +232,9 @@ export function MarketingPage() {
     setBannerUrl('');
     setBannerFile(null);
     setBannerPreview(null);
+    setCityCode('');
+    setMinAge('');
+    setMaxAge('');
     setFormError(null);
   }
 
@@ -145,6 +245,9 @@ export function MarketingPage() {
     setBannerUrl(campaign.bannerUrl);
     setBannerFile(null);
     setBannerPreview(null);
+    setCityCode(campaign.audience.cityCode ?? '');
+    setMinAge(campaign.audience.minAge === null ? '' : String(campaign.audience.minAge));
+    setMaxAge(campaign.audience.maxAge === null ? '' : String(campaign.audience.maxAge));
     setFormError(null);
     setDone(null);
   }
@@ -165,7 +268,9 @@ export function MarketingPage() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setDone(null);
-    const problem = validateDraft(title, message, Boolean(bannerFile || bannerUrl));
+    const problem =
+      validateDraft(title, message, Boolean(bannerFile || bannerUrl)) ??
+      audienceProblem;
     if (problem) {
       setFormError(problem);
       return;
@@ -191,6 +296,7 @@ export function MarketingPage() {
       title: title.trim(),
       message: message.trim(),
       bannerUrl: finalBanner,
+      audience,
     };
     try {
       if (selectedId) {
@@ -230,6 +336,15 @@ export function MarketingPage() {
   const list = campaigns.data ?? [];
   const editing = selectedId !== null;
   const bannerSource = bannerPreview ?? bannerUrl;
+  const previewText = audienceProblem
+    ? audienceProblem
+    : preview.isFetching
+      ? 'Contando clientes…'
+      : preview.error
+        ? apiMessage(preview.error)
+        : preview.data
+          ? previewSummary(preview.data)
+          : 'Sin ciudad ni edades se envía a todos los clientes registrados con celular.';
 
   return (
     <section className="dash-page">
@@ -304,6 +419,67 @@ export function MarketingPage() {
               />
             </label>
           </div>
+          <fieldset className="marketing-audience">
+            <legend>Audiencia</legend>
+            <p>
+              Sin ciudad ni edades se envía a todos los clientes registrados con
+              celular.
+            </p>
+            <ResidenceCityField
+              ref={cityRef}
+              name="marketing-city"
+              cities={cities.data ?? []}
+              value={cityCode}
+              onChange={setCityCode}
+              onBlur={() => undefined}
+              loading={cities.isFetching && !cities.data}
+              onRetry={cities.isError ? () => void cities.refetch() : undefined}
+              leading={<MapPin size={16} aria-hidden="true" />}
+              label="Ciudad (opcional)"
+              required={false}
+              error={cities.isError ? 'No se pudo cargar la lista de ciudades.' : undefined}
+              disabled={busy}
+            />
+            {cityCode && (
+              <button
+                type="button"
+                className="dash-payment-secondary"
+                onClick={() => setCityCode('')}
+                disabled={busy}
+              >
+                Todas las ciudades
+              </button>
+            )}
+            <div className="marketing-age-range">
+              <Field
+                label="Edad mínima (opcional)"
+                name="marketing-min-age"
+                type="number"
+                inputMode="numeric"
+                min={AGE_MIN}
+                max={AGE_MAX}
+                value={minAge}
+                onChange={(event) => setMinAge(event.target.value)}
+                placeholder="18"
+                disabled={busy}
+              />
+              <Field
+                label="Edad máxima (opcional)"
+                name="marketing-max-age"
+                type="number"
+                inputMode="numeric"
+                min={AGE_MIN}
+                max={AGE_MAX}
+                value={maxAge}
+                onChange={(event) => setMaxAge(event.target.value)}
+                placeholder="30"
+                disabled={busy}
+              />
+            </div>
+            <p className="dash-field-hint" role="status">
+              {previewText}
+            </p>
+          </fieldset>
           {formError && <p className="dash-form-error">{formError}</p>}
           <Alert error={create.error ?? update.error} />
           <div className="marketing-actions">
@@ -346,6 +522,7 @@ export function MarketingPage() {
                       <strong>{campaign.title}</strong>
                       <small>{STATUS_LABELS[campaign.status]}</small>
                       <p>{campaign.message}</p>
+                      <small>Audiencia: {audienceLabel(campaign.audience)}</small>
                       {campaign.sentAt && (
                         <small>
                           {campaign.sent} enviados · {campaign.failed} fallidos ·{' '}

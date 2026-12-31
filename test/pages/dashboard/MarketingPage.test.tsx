@@ -5,7 +5,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BANNER_URL,
+  audiencePreview,
   bannerFile,
+  cities,
   createdCampaign,
   draftCampaign,
   invalidBannerFile,
@@ -26,12 +28,18 @@ const api = vi.hoisted(() => ({
   createMarketingCampaign: vi.fn(),
   updateMarketingCampaign: vi.fn(),
   sendMarketingCampaign: vi.fn(),
+  previewMarketingAudience: vi.fn(),
   uploadMarketingBanner: vi.fn(),
+  fetchResidenceCities: vi.fn(),
 }));
 
 vi.mock('../../../src/dashboard/useMasterAccess', () => ({
   useMasterAccess: () => master,
 }));
+vi.mock('../../../src/api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/api/client')>();
+  return { ...actual, fetchResidenceCities: api.fetchResidenceCities };
+});
 vi.mock('../../../src/api/marketing', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/api/marketing')>();
   return {
@@ -40,6 +48,7 @@ vi.mock('../../../src/api/marketing', async (importOriginal) => {
     createMarketingCampaign: api.createMarketingCampaign,
     updateMarketingCampaign: api.updateMarketingCampaign,
     sendMarketingCampaign: api.sendMarketingCampaign,
+    previewMarketingAudience: api.previewMarketingAudience,
   };
 });
 vi.mock('../../../src/api/uploads', async (importOriginal) => {
@@ -76,6 +85,8 @@ describe('MarketingPage', () => {
       title: 'Torneo actualizado',
     });
     api.sendMarketingCampaign.mockResolvedValue(sendResult);
+    api.previewMarketingAudience.mockResolvedValue(audiencePreview);
+    api.fetchResidenceCities.mockResolvedValue(cities);
     api.uploadMarketingBanner.mockResolvedValue(uploadedBannerUrl);
     URL.createObjectURL = vi.fn(() => 'blob:banner-preview');
     URL.revokeObjectURL = vi.fn();
@@ -146,6 +157,7 @@ describe('MarketingPage', () => {
       title: 'Nueva temporada',
       message: 'Reserva tu cancha con descuento esta semana.',
       bannerUrl: uploadedBannerUrl,
+      audience: { cityCode: null, minAge: null, maxAge: null },
     });
     expect(
       await screen.findByText('Campaña «Nueva temporada» guardada como borrador.'),
@@ -172,6 +184,7 @@ describe('MarketingPage', () => {
         title: 'Torneo actualizado',
         message: draftCampaign.message,
         bannerUrl: BANNER_URL,
+        audience: { cityCode: null, minAge: null, maxAge: null },
       },
     ]);
     expect(api.uploadMarketingBanner).not.toHaveBeenCalled();
@@ -192,5 +205,87 @@ describe('MarketingPage', () => {
     expect(
       await screen.findByText('Enviada a 2 de 2 clientes · 1 omitidos.'),
     ).toBeTruthy();
+  });
+
+  it('muestra cuántos clientes recibirían la campaña con la audiencia elegida', async () => {
+    renderPage();
+
+    expect(
+      await screen.findByText('Se enviará a 5 clientes · 1 omitidos.'),
+    ).toBeTruthy();
+    expect(api.previewMarketingAudience.mock.calls[0][0]).toEqual({
+      cityCode: null,
+      minAge: null,
+      maxAge: null,
+    });
+  });
+
+  it('crea la campaña con la audiencia de ciudad y rango de edad', async () => {
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'Nueva temporada' },
+    });
+    fireEvent.change(screen.getByLabelText('Mensaje'), {
+      target: { value: 'Reserva tu cancha con descuento esta semana.' },
+    });
+    fireEvent.change(screen.getByLabelText('Subir banner'), {
+      target: { files: [bannerFile()] },
+    });
+    const cityInput = screen.getByLabelText('Ciudad (opcional)');
+    await waitFor(() =>
+      expect((cityInput as HTMLInputElement).placeholder).toBe('Buscar ciudad'),
+    );
+    fireEvent.click(cityInput);
+    fireEvent.click(await screen.findByRole('option', { name: /Medellín/ }));
+    fireEvent.change(screen.getByLabelText('Edad mínima (opcional)'), {
+      target: { value: '18' },
+    });
+    fireEvent.change(screen.getByLabelText('Edad máxima (opcional)'), {
+      target: { value: '30' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear campaña' }));
+
+    await waitFor(() => expect(api.createMarketingCampaign).toHaveBeenCalledTimes(1));
+    expect(api.createMarketingCampaign.mock.calls[0][0]).toEqual({
+      title: 'Nueva temporada',
+      message: 'Reserva tu cancha con descuento esta semana.',
+      bannerUrl: uploadedBannerUrl,
+      audience: { cityCode: '05001', minAge: 18, maxAge: 30 },
+    });
+    await waitFor(() =>
+      expect(api.previewMarketingAudience).toHaveBeenCalledWith({
+        cityCode: '05001',
+        minAge: 18,
+        maxAge: 30,
+      }),
+    );
+  });
+
+  it('no deja crear con un rango de edad imposible', async () => {
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'Nueva temporada' },
+    });
+    fireEvent.change(screen.getByLabelText('Mensaje'), {
+      target: { value: 'Reserva tu cancha con descuento esta semana.' },
+    });
+    fireEvent.change(screen.getByLabelText('Subir banner'), {
+      target: { files: [bannerFile()] },
+    });
+    fireEvent.change(screen.getByLabelText('Edad mínima (opcional)'), {
+      target: { value: '30' },
+    });
+    fireEvent.change(screen.getByLabelText('Edad máxima (opcional)'), {
+      target: { value: '18' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear campaña' }));
+
+    const matches = await screen.findAllByText(
+      'La edad mínima no puede superar la edad máxima.',
+    );
+    expect(matches.length).toBeGreaterThan(0);
+    expect(api.createMarketingCampaign).not.toHaveBeenCalled();
   });
 });

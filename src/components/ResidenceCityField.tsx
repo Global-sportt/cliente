@@ -16,18 +16,23 @@ type Props = {
   onRetry?: () => void;
   leading: ReactNode;
   error?: string;
+  /** Texto de la etiqueta; por defecto, la ciudad de residencia del registro. */
+  label?: ReactNode;
+  /** Marca de obligatorio; por defecto sí. */
+  required?: boolean;
+  disabled?: boolean;
 };
 
 function normalize(text: string) {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }
 
-function label(city: ResidenceCity) {
+function cityLabel(city: ResidenceCity) {
   return city.name + ' · ' + city.department;
 }
 
 export function ResidenceCityField({
-  cities, value, onChange, onBlur, loading, onRetry, error, ...input
+  cities, value, onChange, onBlur, loading, onRetry, error, label, required = true, ...input
 }: Props) {
   const id = useId();
   const [search, setSearch] = useState('');
@@ -36,7 +41,7 @@ export function ResidenceCityField({
   const [active, setActive] = useState(-1);
   const [limit, setLimit] = useState(pageSize);
   const catalog = useMemo(
-    () => cities.map(city => ({ ...city, search: normalize(label(city)) })),
+    () => cities.map(city => ({ ...city, search: normalize(cityLabel(city)) })),
     [cities],
   );
   const selected = cities.find(city => city.code === value);
@@ -91,7 +96,7 @@ export function ResidenceCityField({
     <div className="residence-city">
       <Field
         {...input}
-        label={<>Ciudad de residencia{requiredMark()}</>}
+        label={label ?? <>Ciudad de residencia{requiredMark()}</>}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={open}
@@ -104,10 +109,10 @@ export function ResidenceCityField({
             <path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="1.8" fill="none" />
           </svg>
         }
-        required
+        required={required}
         disabled={loading || !!onRetry}
         error={onRetry ? 'No se pudo cargar la lista de ciudades.' : error}
-        value={selected ? label(selected) : search}
+        value={selected ? cityLabel(selected) : search}
         onFocus={event => {
           event.target.select();
           show(event.currentTarget);
@@ -146,7 +151,7 @@ export function ResidenceCityField({
                 id={id + '-' + city.code}
                 role="option"
                 aria-selected={city.code === value}
-                aria-label={label(city)}
+                aria-label={cityLabel(city)}
                 aria-posinset={index + 1}
                 aria-setsize={options.length}
                 className={index === active ? 'active' : undefined}

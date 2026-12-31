@@ -10,12 +10,31 @@ import { ApiError, requestForCurrentSession } from './client';
 
 export type MarketingCampaignStatus = 'draft' | 'sending' | 'sent' | 'failed';
 
+/**
+ * Audiencia de una campaña: ciudad (DIVIPOLA) y rango de edad, ambos
+ * opcionales. Todo nulo es "todos los clientes registrados".
+ */
+export interface MarketingAudience {
+  cityCode: string | null;
+  cityName: string | null;
+  minAge: number | null;
+  maxAge: number | null;
+}
+
+/** Audiencia que se envía a la API (nulo o vacío limpia el filtro). */
+export interface MarketingAudienceInput {
+  cityCode?: string | null;
+  minAge?: number | null;
+  maxAge?: number | null;
+}
+
 export interface MarketingCampaign {
   id: string;
   title: string;
   message: string;
   bannerUrl: string;
   status: MarketingCampaignStatus;
+  audience: MarketingAudience;
   /** Clientes con celular válido a los que se despachó la campaña. */
   recipients: number;
   sent: number;
@@ -30,6 +49,15 @@ export interface MarketingCampaignInput {
   title: string;
   message: string;
   bannerUrl: string;
+  audience: MarketingAudienceInput;
+}
+
+export interface MarketingAudiencePreview {
+  audience: MarketingAudience;
+  recipients: number;
+  skipped: number;
+  truncated: boolean;
+  maxRecipients: number;
 }
 
 export interface MarketingSendResult {
@@ -44,6 +72,8 @@ export interface MarketingSendResult {
 
 export const marketingKeys = {
   list: () => ['admin', 'marketing', 'campaigns'] as const,
+  audiencePreview: (audience: MarketingAudienceInput) =>
+    ['admin', 'marketing', 'audience', 'preview', audience] as const,
 };
 
 function contractError(code: string, message: string): ApiError {
@@ -64,6 +94,37 @@ function readCount(value: unknown): number | null {
     : null;
 }
 
+function readAge(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 13 && value <= 100
+    ? value
+    : null;
+}
+
+function readNullable<T>(raw: unknown, read: (value: unknown) => T | null): T | null | undefined {
+  if (raw === null) return null;
+  const value = read(raw);
+  return value ?? undefined;
+}
+
+function normalizeAudience(raw: unknown): MarketingAudience | null {
+  if (!isRecord(raw)) return null;
+  const cityCode = readNullable(raw.cityCode, (value) =>
+    typeof value === 'string' && /^\d{5}$/.test(value) ? value : null,
+  );
+  const cityName = readNullable(raw.cityName, (value) => readString(value));
+  const minAge = readNullable(raw.minAge, readAge);
+  const maxAge = readNullable(raw.maxAge, readAge);
+  if (
+    cityCode === undefined ||
+    cityName === undefined ||
+    minAge === undefined ||
+    maxAge === undefined
+  ) {
+    return null;
+  }
+  return { cityCode, cityName, minAge, maxAge };
+}
+
 function readStatus(value: unknown): MarketingCampaignStatus | null {
   return value === 'draft' ||
     value === 'sending' ||
@@ -80,6 +141,7 @@ function normalizeCampaign(raw: unknown): MarketingCampaign | null {
   const message = readString(raw.message);
   const bannerUrl = readString(raw.bannerUrl);
   const status = readStatus(raw.status);
+  const audience = normalizeAudience(raw.audience);
   const recipients = readCount(raw.recipients);
   const sent = readCount(raw.sent);
   const failed = readCount(raw.failed);
@@ -94,6 +156,7 @@ function normalizeCampaign(raw: unknown): MarketingCampaign | null {
     !message ||
     !bannerUrl ||
     !status ||
+    !audience ||
     recipients === null ||
     sent === null ||
     failed === null ||
@@ -111,6 +174,7 @@ function normalizeCampaign(raw: unknown): MarketingCampaign | null {
     message,
     bannerUrl,
     status,
+    audience,
     recipients,
     sent,
     failed,
@@ -150,6 +214,7 @@ export async function createMarketingCampaign(
       title: input.title,
       message: input.message,
       bannerUrl: input.bannerUrl,
+      audience: input.audience,
     },
   });
   return requireCampaign(
@@ -172,6 +237,44 @@ export async function updateMarketingCampaign(
     'MARKETING_UPDATE_CONTRACT_INVALID',
     'La API devolvió una campaña actualizada inválida.',
   );
+}
+
+export async function previewMarketingAudience(
+  audience: MarketingAudienceInput,
+): Promise<MarketingAudiencePreview> {
+  const data = await requestForCurrentSession<unknown>('/admin/marketing/audience/preview', {
+    method: 'POST',
+    data: { audience },
+  });
+  if (!isRecord(data)) {
+    throw contractError(
+      'MARKETING_AUDIENCE_CONTRACT_INVALID',
+      'La API devolvió una medición de audiencia inválida.',
+    );
+  }
+  const normalized = normalizeAudience(data.audience);
+  const recipients = readCount(data.recipients);
+  const skipped = readCount(data.skipped);
+  const maxRecipients = readCount(data.maxRecipients);
+  if (
+    !normalized ||
+    recipients === null ||
+    skipped === null ||
+    maxRecipients === null ||
+    typeof data.truncated !== 'boolean'
+  ) {
+    throw contractError(
+      'MARKETING_AUDIENCE_CONTRACT_INVALID',
+      'La API devolvió una medición de audiencia inválida.',
+    );
+  }
+  return {
+    audience: normalized,
+    recipients,
+    skipped,
+    truncated: data.truncated,
+    maxRecipients,
+  };
 }
 
 export async function sendMarketingCampaign(

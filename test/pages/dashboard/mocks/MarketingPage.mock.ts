@@ -1,4 +1,5 @@
 import type {
+  MarketingAudiencePreview,
   MarketingCampaign,
   MarketingSendResult,
 } from '../../../../src/api/marketing';
@@ -6,12 +7,20 @@ import type {
 export const BANNER_URL =
   'https://cdn.example.test/marketing/banners/banner.jpg';
 
+export const NO_AUDIENCE = {
+  cityCode: null,
+  cityName: null,
+  minAge: null,
+  maxAge: null,
+} as const;
+
 export const draftCampaign: MarketingCampaign = {
   id: '11111111-1111-4111-8111-111111111111',
   title: 'Torneo de fin de semana',
   message: 'Inscribe tu equipo y gana horas de cancha.',
   bannerUrl: BANNER_URL,
   status: 'draft',
+  audience: { ...NO_AUDIENCE },
   recipients: 0,
   sent: 0,
   failed: 0,
@@ -65,3 +74,16 @@ export function bannerFile(): File {
 export function invalidBannerFile(): File {
   return new File(['texto'], 'notas.txt', { type: 'text/plain' });
 }
+
+export const cities = [
+  { code: '05001', name: 'Medellín', department: 'Antioquia' },
+  { code: '11001', name: 'Bogotá', department: 'Bogotá D.C.' },
+];
+
+export const audiencePreview: MarketingAudiencePreview = {
+  audience: { ...NO_AUDIENCE },
+  recipients: 5,
+  skipped: 1,
+  truncated: false,
+  maxRecipients: 200,
+};
