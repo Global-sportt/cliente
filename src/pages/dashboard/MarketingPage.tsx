@@ -19,9 +19,9 @@ import {
   type MarketingSendResult,
 } from '../../api/marketing';
 import {
-  SPACE_IMAGE_ACCEPT,
+  MARKETING_BANNER_ACCEPT,
   uploadMarketingBanner,
-  validateImageFile,
+  validateMarketingBannerFile,
 } from '../../api/uploads';
 import { Alert } from '../../components/Alert';
 import { Field } from '../../components/Field';
@@ -124,6 +124,44 @@ function previewSummary(preview: MarketingAudiencePreview): string {
   return `${parts.join(' · ')}.`;
 }
 
+function ageInputValue(age: number | null): string {
+  return age === null ? '' : String(age);
+}
+
+/** Compara el formulario con la campaña guardada para detectar cambios sin guardar. */
+function hasUnsavedChanges(
+  campaign: MarketingCampaign,
+  form: {
+    title: string;
+    message: string;
+    bannerUrl: string;
+    bannerFile: File | null;
+    cityCode: string;
+    minAge: string;
+    maxAge: string;
+  },
+): boolean {
+  return (
+    form.title.trim() !== campaign.title ||
+    form.message.trim() !== campaign.message ||
+    form.bannerFile !== null ||
+    form.bannerUrl !== campaign.bannerUrl ||
+    form.cityCode !== (campaign.audience.cityCode ?? '') ||
+    form.minAge.trim() !== ageInputValue(campaign.audience.minAge) ||
+    form.maxAge.trim() !== ageInputValue(campaign.audience.maxAge)
+  );
+}
+
+function sendStatusMessage(campaign: MarketingCampaign): string {
+  if (campaign.status === 'sent') {
+    return `Enviada a ${campaign.sent} de ${campaign.recipients} clientes.`;
+  }
+  if (campaign.status === 'sending') {
+    return 'La campaña quedó en envío. Actualizamos su estado; no se puede reenviar.';
+  }
+  return 'La campaña quedó fallida. Revisa la lista antes de intentar otra.';
+}
+
 /**
  * Marketing del Maestro.
  *
@@ -148,7 +186,9 @@ export function MarketingPage() {
   const [uploading, setUploading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [sendNote, setSendNote] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<MarketingCampaign | null>(null);
+  const [unknownSendId, setUnknownSendId] = useState<string | null>(null);
 
   const campaigns = useQuery({
     queryKey: marketingKeys.list(),
@@ -217,13 +257,51 @@ export function MarketingPage() {
     mutationFn: sendMarketingCampaign,
     onSuccess: async (result) => {
       setPendingSend(null);
+      setUnknownSendId(null);
+      setSendNote(null);
       setDone(sendSummary(result));
       if (selectedId === result.campaign.id) resetForm();
       await refresh();
     },
+    onError: async (error, campaignId) => {
+      setPendingSend(null);
+      await reconcileSend(campaignId, error);
+    },
   });
 
   const busy = uploading || create.isPending || update.isPending;
+  // Sin la consulta de campañas no se opera: un 404 deja la vista bloqueada.
+  const locked = busy || !campaigns.isSuccess;
+
+  /**
+   * El envío pudo procesarse aunque la respuesta se pierda: se refresca la
+   * campaña y, mientras su estado no esté confirmado, no se ofrece reenviar.
+   */
+  async function reconcileSend(campaignId: string, error: unknown) {
+    setUnknownSendId(campaignId);
+    setDone(null);
+    setSendNote(
+      'No pudimos confirmar si la campaña se envió. Consultamos su estado; no la reenvíes hasta verificarlo.',
+    );
+    try {
+      const latest = await queryClient.fetchQuery({
+        queryKey: marketingKeys.list(),
+        queryFn: fetchMarketingCampaigns,
+        staleTime: 0,
+      });
+      const current = latest.find((campaign) => campaign.id === campaignId);
+      if (!current || current.status === 'draft') {
+        setUnknownSendId(null);
+        setSendNote(error ? apiMessage(error) : 'La campaña sigue en borrador.');
+        return;
+      }
+      setUnknownSendId(null);
+      setSendNote(null);
+      setDone(sendStatusMessage(current));
+    } catch {
+      // Si no se pudo verificar, el envío queda bloqueado para esa campaña.
+    }
+  }
 
   function resetForm() {
     setSelectedId(null);
@@ -236,9 +314,15 @@ export function MarketingPage() {
     setMinAge('');
     setMaxAge('');
     setFormError(null);
+    create.reset();
+    update.reset();
   }
 
   function selectCampaign(campaign: MarketingCampaign) {
+    if (locked) return;
+    // Cambiar de contexto limpia los errores/éxitos de las mutaciones previas.
+    create.reset();
+    update.reset();
     setSelectedId(campaign.id);
     setTitle(campaign.title);
     setMessage(campaign.message);
@@ -246,16 +330,16 @@ export function MarketingPage() {
     setBannerFile(null);
     setBannerPreview(null);
     setCityCode(campaign.audience.cityCode ?? '');
-    setMinAge(campaign.audience.minAge === null ? '' : String(campaign.audience.minAge));
-    setMaxAge(campaign.audience.maxAge === null ? '' : String(campaign.audience.maxAge));
+    setMinAge(ageInputValue(campaign.audience.minAge));
+    setMaxAge(ageInputValue(campaign.audience.maxAge));
     setFormError(null);
     setDone(null);
   }
 
   function chooseBanner(file: File | null) {
     setFormError(null);
-    if (!file) return;
-    const validation = validateImageFile(file);
+    if (!file || locked) return;
+    const validation = validateMarketingBannerFile(file);
     if (!validation.ok) {
       setFormError(validation.error);
       return;
@@ -267,7 +351,9 @@ export function MarketingPage() {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (locked) return;
     setDone(null);
+    setSendNote(null);
     const problem =
       validateDraft(title, message, Boolean(bannerFile || bannerUrl)) ??
       audienceProblem;
@@ -277,6 +363,7 @@ export function MarketingPage() {
     }
     setFormError(null);
 
+    const startedFor = selectedId;
     let finalBanner = bannerUrl;
     try {
       if (bannerFile) {
@@ -299,8 +386,8 @@ export function MarketingPage() {
       audience,
     };
     try {
-      if (selectedId) {
-        await update.mutateAsync({ campaignId: selectedId, ...payload });
+      if (startedFor) {
+        await update.mutateAsync({ campaignId: startedFor, ...payload });
       } else {
         await create.mutateAsync(payload);
         resetForm();
@@ -335,7 +422,30 @@ export function MarketingPage() {
 
   const list = campaigns.data ?? [];
   const editing = selectedId !== null;
+  const selectedCampaign =
+    selectedId === null
+      ? null
+      : (list.find((campaign) => campaign.id === selectedId) ?? null);
+  const dirty =
+    selectedCampaign !== null &&
+    hasUnsavedChanges(selectedCampaign, {
+      title,
+      message,
+      bannerUrl,
+      bannerFile,
+      cityCode,
+      minAge,
+      maxAge,
+    });
   const bannerSource = bannerPreview ?? bannerUrl;
+
+  function openSend(campaign: MarketingCampaign) {
+    if (locked || dirty || unknownSendId === campaign.id) return;
+    // Limpia el error del envío anterior antes de abrir otro diálogo.
+    send.reset();
+    setSendNote(null);
+    setPendingSend(campaign);
+  }
   const previewText = audienceProblem
     ? audienceProblem
     : preview.isFetching
@@ -363,6 +473,11 @@ export function MarketingPage() {
           {done}
         </p>
       )}
+      {sendNote && (
+        <p className="dash-form-error" role="alert">
+          {sendNote}
+        </p>
+      )}
 
       <div className="dash-split">
         <form
@@ -381,7 +496,7 @@ export function MarketingPage() {
             maxLength={TITLE_MAX}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Torneo de fin de semana"
-            disabled={busy}
+            disabled={locked}
           />
           <label>
             Mensaje
@@ -392,7 +507,7 @@ export function MarketingPage() {
               value={message}
               onChange={(event) => setMessage(event.target.value)}
               placeholder="Inscribe tu equipo y gana horas de cancha."
-              disabled={busy}
+              disabled={locked}
             />
           </label>
           <div className="branding-field">
@@ -410,9 +525,9 @@ export function MarketingPage() {
               Subir banner
               <input
                 type="file"
-                accept={SPACE_IMAGE_ACCEPT}
+                accept={MARKETING_BANNER_ACCEPT}
                 aria-label="Subir banner"
-                disabled={busy}
+                disabled={locked}
                 onChange={(event: ChangeEvent<HTMLInputElement>) =>
                   chooseBanner(event.target.files?.[0] ?? null)
                 }
@@ -438,14 +553,14 @@ export function MarketingPage() {
               label="Ciudad (opcional)"
               required={false}
               error={cities.isError ? 'No se pudo cargar la lista de ciudades.' : undefined}
-              disabled={busy}
+              disabled={locked}
             />
             {cityCode && (
               <button
                 type="button"
                 className="dash-payment-secondary"
                 onClick={() => setCityCode('')}
-                disabled={busy}
+                disabled={locked}
               >
                 Todas las ciudades
               </button>
@@ -461,7 +576,7 @@ export function MarketingPage() {
                 value={minAge}
                 onChange={(event) => setMinAge(event.target.value)}
                 placeholder="18"
-                disabled={busy}
+                disabled={locked}
               />
               <Field
                 label="Edad máxima (opcional)"
@@ -473,7 +588,7 @@ export function MarketingPage() {
                 value={maxAge}
                 onChange={(event) => setMaxAge(event.target.value)}
                 placeholder="30"
-                disabled={busy}
+                disabled={locked}
               />
             </div>
             <p className="dash-field-hint" role="status">
@@ -481,9 +596,9 @@ export function MarketingPage() {
             </p>
           </fieldset>
           {formError && <p className="dash-form-error">{formError}</p>}
-          <Alert error={create.error ?? update.error} />
+          <Alert error={editing ? update.error : create.error} />
           <div className="marketing-actions">
-            <button className="dash-lime" type="submit" disabled={busy}>
+            <button className="dash-lime" type="submit" disabled={locked}>
               {busy ? 'Guardando…' : editing ? 'Guardar cambios' : 'Crear campaña'}
             </button>
             {editing && (
@@ -491,7 +606,7 @@ export function MarketingPage() {
                 type="button"
                 className="dash-payment-secondary"
                 onClick={resetForm}
-                disabled={busy}
+                disabled={locked}
               >
                 Cancelar edición
               </button>
@@ -503,7 +618,9 @@ export function MarketingPage() {
           <h3>Campañas</h3>
           {campaigns.isPending && <p className="dash-empty">Cargando campañas…</p>}
           {campaigns.error && (
-            <p className="dash-form-error">{apiMessage(campaigns.error)}</p>
+            <p className="dash-form-error" role="alert">
+              {apiMessage(campaigns.error)}
+            </p>
           )}
           {campaigns.data && list.length === 0 && (
             <p className="dash-empty">Todavía no hay campañas.</p>
@@ -536,13 +653,17 @@ export function MarketingPage() {
                           type="button"
                           className="dash-payment-secondary"
                           onClick={() => selectCampaign(campaign)}
+                          disabled={locked}
                         >
                           Editar
                         </button>
                         <button
                           type="button"
                           className="dash-lime"
-                          onClick={() => setPendingSend(campaign)}
+                          onClick={() => openSend(campaign)}
+                          disabled={
+                            locked || dirty || unknownSendId === campaign.id
+                          }
                         >
                           Enviar por WhatsApp
                         </button>
@@ -569,7 +690,9 @@ export function MarketingPage() {
         busy={send.isPending}
         error={send.error ? apiMessage(send.error) : null}
         onConfirm={() => {
-          if (pendingSend) send.mutate(pendingSend.id);
+          if (pendingSend && !send.isPending && !dirty) {
+            send.mutate(pendingSend.id);
+          }
         }}
         onClose={() => {
           if (!send.isPending) setPendingSend(null);

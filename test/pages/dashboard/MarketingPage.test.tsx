@@ -56,9 +56,18 @@ vi.mock('../../../src/api/uploads', async (importOriginal) => {
   return { ...actual, uploadMarketingBanner: api.uploadMarketingBanner };
 });
 
+import { ApiError } from '../../../src/api/client';
 import { MarketingPage } from '../../../src/pages/dashboard/MarketingPage';
 
 afterEach(cleanup);
+
+const secondDraft = {
+  ...draftCampaign,
+  id: '44444444-4444-4444-8444-444444444444',
+  title: 'Segundo borrador',
+  message: 'Mensaje del segundo borrador de prueba.',
+  bannerUrl: 'https://cdn.example.test/marketing/banners/segundo.jpg',
+};
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -68,6 +77,16 @@ function renderPage() {
         <MarketingPage />
       </MemoryRouter>
     </QueryClientProvider>,
+  );
+}
+
+/** Monta la vista y espera a que la consulta de campañas habilite el formulario. */
+async function renderReady() {
+  renderPage();
+  await waitFor(() =>
+    expect(
+      (screen.getByRole('button', { name: 'Crear campaña' }) as HTMLButtonElement).disabled,
+    ).toBe(false),
   );
 }
 
@@ -101,7 +120,7 @@ describe('MarketingPage', () => {
   });
 
   it('lista las campañas con su estado y solo deja editar o enviar borradores', async () => {
-    renderPage();
+    await renderReady();
 
     await screen.findByText('Torneo de fin de semana');
     expect(screen.getByText('Vacaciones de mitad de año')).toBeTruthy();
@@ -112,7 +131,7 @@ describe('MarketingPage', () => {
   });
 
   it('exige banner antes de crear la campaña', async () => {
-    renderPage();
+    await renderReady();
 
     fireEvent.change(screen.getByLabelText('Título'), {
       target: { value: 'Nueva temporada' },
@@ -127,18 +146,18 @@ describe('MarketingPage', () => {
   });
 
   it('rechaza un banner que no es imagen', async () => {
-    renderPage();
+    await renderReady();
 
     fireEvent.change(screen.getByLabelText('Subir banner'), {
       target: { files: [invalidBannerFile()] },
     });
 
-    expect(await screen.findByText('Usa una imagen JPG, PNG o WebP.')).toBeTruthy();
+    expect(await screen.findByText('Usa una imagen JPG o PNG.')).toBeTruthy();
     expect(api.uploadMarketingBanner).not.toHaveBeenCalled();
   });
 
   it('sube el banner y crea el borrador con el título y el mensaje', async () => {
-    renderPage();
+    await renderReady();
 
     fireEvent.change(screen.getByLabelText('Título'), {
       target: { value: ' Nueva temporada ' },
@@ -165,7 +184,7 @@ describe('MarketingPage', () => {
   });
 
   it('edita el borrador seleccionado sin volver a subir el banner', async () => {
-    renderPage();
+    await renderReady();
 
     await screen.findByText('Torneo de fin de semana');
     fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
@@ -191,7 +210,7 @@ describe('MarketingPage', () => {
   });
 
   it('envía la campaña tras confirmar y muestra el resultado', async () => {
-    renderPage();
+    await renderReady();
 
     await screen.findByText('Torneo de fin de semana');
     fireEvent.click(screen.getByRole('button', { name: 'Enviar por WhatsApp' }));
@@ -208,7 +227,7 @@ describe('MarketingPage', () => {
   });
 
   it('muestra cuántos clientes recibirían la campaña con la audiencia elegida', async () => {
-    renderPage();
+    await renderReady();
 
     expect(
       await screen.findByText('Se enviará a 5 clientes · 1 omitidos.'),
@@ -221,7 +240,7 @@ describe('MarketingPage', () => {
   });
 
   it('crea la campaña con la audiencia de ciudad y rango de edad', async () => {
-    renderPage();
+    await renderReady();
 
     fireEvent.change(screen.getByLabelText('Título'), {
       target: { value: 'Nueva temporada' },
@@ -263,7 +282,7 @@ describe('MarketingPage', () => {
   });
 
   it('no deja crear con un rango de edad imposible', async () => {
-    renderPage();
+    await renderReady();
 
     fireEvent.change(screen.getByLabelText('Título'), {
       target: { value: 'Nueva temporada' },
@@ -287,5 +306,284 @@ describe('MarketingPage', () => {
     );
     expect(matches.length).toBeGreaterThan(0);
     expect(api.createMarketingCampaign).not.toHaveBeenCalled();
+  });
+
+  it('rechaza un banner WebP: la API solo admite JPG o PNG', async () => {
+    await renderReady();
+    const webp = new File(['banner'], 'banner.webp', { type: 'image/webp' });
+    fireEvent.change(screen.getByLabelText('Subir banner'), {
+      target: { files: [webp] },
+    });
+
+    expect(await screen.findByText('Usa una imagen JPG o PNG.')).toBeTruthy();
+    expect(api.uploadMarketingBanner).not.toHaveBeenCalled();
+  });
+
+  it('bloquea el formulario y las acciones si falla la consulta de campañas', async () => {
+    api.fetchMarketingCampaigns.mockRejectedValueOnce(
+      new ApiError(404, {
+        status: 404,
+        code: 'NOT_FOUND',
+        message: 'No se encontró la ruta de campañas.',
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('No se encontró la ruta de campañas.')).toBeTruthy();
+    expect((screen.getByLabelText('Título') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Mensaje') as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Subir banner') as HTMLInputElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Crear campaña' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Editar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Enviar por WhatsApp' })).toBeNull();
+  });
+
+  it('limpia el error de creación al pasar a editar un borrador', async () => {
+    api.createMarketingCampaign.mockRejectedValueOnce(
+      new ApiError(400, {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'El título ya existe.',
+      }),
+    );
+    await renderReady();
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'Nueva temporada' },
+    });
+    fireEvent.change(screen.getByLabelText('Mensaje'), {
+      target: { value: 'Reserva tu cancha con descuento esta semana.' },
+    });
+    fireEvent.change(screen.getByLabelText('Subir banner'), {
+      target: { files: [bannerFile()] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear campaña' }));
+    expect(await screen.findByText('El título ya existe.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    expect(screen.queryByText('El título ya existe.')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'Torneo actualizado' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(api.updateMarketingCampaign).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByText('Campaña «Torneo actualizado» actualizada.'),
+    ).toBeTruthy();
+    expect(screen.queryByText('El título ya existe.')).toBeNull();
+  });
+
+  it('no envía una campaña con cambios sin guardar', async () => {
+    await renderReady();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'Torneo sin guardar' },
+    });
+
+    expect(
+      (screen.getByRole('button', { name: 'Enviar por WhatsApp' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar edición' }));
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Enviar por WhatsApp' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+  });
+
+  it('bloquea el envío mientras hay un guardado pendiente', async () => {
+    await renderReady();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'Torneo actualizado' },
+    });
+    let resolveUpdate: ((campaign: typeof draftCampaign) => void) | undefined;
+    api.updateMarketingCampaign.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveUpdate = resolve;
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(api.updateMarketingCampaign).toHaveBeenCalledTimes(1));
+
+    expect(
+      (screen.getByRole('button', { name: 'Enviar por WhatsApp' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Editar' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    resolveUpdate?.({ ...draftCampaign, title: 'Torneo actualizado' });
+    expect(
+      await screen.findByText('Campaña «Torneo actualizado» actualizada.'),
+    ).toBeTruthy();
+  });
+
+  it('bloquea el cambio de campaña mientras se sube el banner', async () => {
+    api.fetchMarketingCampaigns.mockResolvedValue([draftCampaign, secondDraft]);
+    let resolveUpload: ((url: string) => void) | undefined;
+    api.uploadMarketingBanner.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveUpload = resolve;
+      }),
+    );
+    await renderReady();
+    await screen.findByText('Segundo borrador');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[0]);
+    fireEvent.change(screen.getByLabelText('Subir banner'), {
+      target: { files: [bannerFile()] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(api.uploadMarketingBanner).toHaveBeenCalledTimes(1));
+
+    const editButtons = screen.getAllByRole('button', {
+      name: 'Editar',
+    }) as HTMLButtonElement[];
+    expect(editButtons.every((button) => button.disabled)).toBe(true);
+    // Aunque se pulse la otra campaña durante la subida, el formulario no cambia.
+    fireEvent.click(editButtons[1]);
+    expect((screen.getByLabelText('Título') as HTMLInputElement).value).toBe(
+      draftCampaign.title,
+    );
+
+    resolveUpload?.(uploadedBannerUrl);
+    await waitFor(() => expect(api.updateMarketingCampaign).toHaveBeenCalledTimes(1));
+    expect(api.updateMarketingCampaign.mock.calls[0][0]).toBe(draftCampaign.id);
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('button', { name: 'Editar' })
+          .every((button) => !(button as HTMLButtonElement).disabled),
+      ).toBe(true),
+    );
+
+    // Ya sin subida pendiente, B conserva su propio banner.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[1]);
+    expect((screen.getByLabelText('Título') as HTMLInputElement).value).toBe(
+      secondDraft.title,
+    );
+    expect(
+      (screen.getByRole('img', { name: 'Banner de la campaña' }) as HTMLImageElement)
+        .src,
+    ).toBe(secondDraft.bannerUrl);
+  });
+
+  it('refresca la campaña tras un envío incierto y no ofrece reenviarla', async () => {
+    api.fetchMarketingCampaigns
+      .mockResolvedValueOnce([draftCampaign, sentCampaign])
+      .mockResolvedValue([
+        {
+          ...draftCampaign,
+          status: 'sent',
+          recipients: 2,
+          sent: 2,
+          sentAt: '2026-12-31T12:00:00.000Z',
+        },
+        sentCampaign,
+      ]);
+    api.sendMarketingCampaign.mockRejectedValueOnce(
+      new ApiError(504, {
+        status: 504,
+        code: 'WHATSAPP_TIMEOUT',
+        message: 'WhatsApp no respondió a tiempo.',
+      }),
+    );
+    await renderReady();
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar por WhatsApp' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar' }));
+
+    expect(await screen.findByText('Enviada a 2 de 2 clientes.')).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Enviar por WhatsApp' })).toBeNull(),
+    );
+  });
+
+  it('mantiene bloqueado el reenvío cuando no puede verificar el estado', async () => {
+    api.fetchMarketingCampaigns
+      .mockResolvedValueOnce([draftCampaign, sentCampaign])
+      .mockRejectedValueOnce(new Error('Sin red'));
+    api.sendMarketingCampaign.mockRejectedValueOnce(
+      new ApiError(0, {
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: 'No pudimos conectar con el servidor.',
+      }),
+    );
+    await renderReady();
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar por WhatsApp' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar' }));
+
+    expect(
+      await screen.findByText(/No pudimos confirmar si la campaña se envió/),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Enviar por WhatsApp' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true),
+    );
+  });
+
+  it('muestra el error y permite reintentar si el refresco confirma el borrador', async () => {
+    api.fetchMarketingCampaigns.mockResolvedValue([draftCampaign, sentCampaign]);
+    api.sendMarketingCampaign.mockRejectedValueOnce(
+      new ApiError(400, {
+        status: 400,
+        code: 'MARKETING_TEMPLATE_NOT_READY',
+        message: 'Revisa la plantilla antes de enviar.',
+      }),
+    );
+    await renderReady();
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar por WhatsApp' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar' }));
+
+    expect(await screen.findByText('Revisa la plantilla antes de enviar.')).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Enviar por WhatsApp' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+  });
+
+  it('limpia el error de envío al abrir el diálogo de otra campaña', async () => {
+    api.fetchMarketingCampaigns.mockResolvedValue([draftCampaign, secondDraft]);
+    api.sendMarketingCampaign.mockRejectedValueOnce(
+      new ApiError(400, {
+        status: 400,
+        code: 'MARKETING_TEMPLATE_NOT_READY',
+        message: 'La plantilla aún no está aprobada.',
+      }),
+    );
+    await renderReady();
+    await screen.findByText('Segundo borrador');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Enviar por WhatsApp' })[0]);
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar' }));
+    expect(await screen.findByText('La plantilla aún no está aprobada.')).toBeTruthy();
+
+    await waitFor(() =>
+      expect(
+        (
+          screen.getAllByRole('button', {
+            name: 'Enviar por WhatsApp',
+          })[1] as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Enviar por WhatsApp' })[1]);
+    const secondDialog = await screen.findByRole('alertdialog');
+    expect(within(secondDialog).getByText(/Segundo borrador/)).toBeTruthy();
+    expect(
+      within(secondDialog).queryByText('La plantilla aún no está aprobada.'),
+    ).toBeNull();
   });
 });
