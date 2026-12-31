@@ -159,6 +159,7 @@ function hasUnsavedChanges(
     bannerUrl: string;
     bannerFile: File | null;
     cityCode: string;
+    citySearch: string;
     minAge: string;
     maxAge: string;
   },
@@ -169,6 +170,7 @@ function hasUnsavedChanges(
     form.bannerFile !== null ||
     form.bannerUrl !== campaign.bannerUrl ||
     form.cityCode !== (campaign.audience.cityCode ?? '') ||
+    form.citySearch.trim() !== '' ||
     ageInputDiffers(form.minAge, campaign.audience.minAge) ||
     ageInputDiffers(form.maxAge, campaign.audience.maxAge)
   );
@@ -475,6 +477,7 @@ export function MarketingPage() {
       bannerUrl,
       bannerFile,
       cityCode,
+      citySearch,
       minAge,
       maxAge,
     });

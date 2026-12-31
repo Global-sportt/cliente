@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -57,9 +57,13 @@ vi.mock('../../../src/api/uploads', async (importOriginal) => {
 });
 
 import { ApiError } from '../../../src/api/client';
+import { marketingKeys } from '../../../src/api/marketing';
 import { MarketingPage } from '../../../src/pages/dashboard/MarketingPage';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const secondDraft = {
   ...draftCampaign,
@@ -69,8 +73,11 @@ const secondDraft = {
   bannerUrl: 'https://cdn.example.test/marketing/banners/segundo.jpg',
 };
 
+let activeQueryClient: QueryClient;
+
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  activeQueryClient = client;
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/panel/admin/marketing']}>
@@ -701,14 +708,46 @@ describe('MarketingPage', () => {
   it('limpia el input de archivo para volver a elegir el mismo banner', async () => {
     await renderReady();
     const input = screen.getByLabelText('Subir banner') as HTMLInputElement;
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!;
+    const setValue = vi.fn((value: string) => descriptor.set!.call(input, value));
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      get: () => descriptor.get!.call(input),
+      set: setValue,
+    });
     const file = bannerFile();
 
     fireEvent.change(input, { target: { files: [file] } });
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
-    expect(input.value).toBe('');
+    expect(setValue).toHaveBeenCalledWith('');
+    setValue.mockClear();
 
     fireEvent.change(input, { target: { files: [file] } });
     expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+    expect(setValue).toHaveBeenCalledWith('');
+  });
+
+  it('bloquea el envío si hay una ciudad escrita sin seleccionar al editar un borrador', async () => {
+    await renderReady();
+    const cityInput = screen.getByLabelText('Ciudad (opcional)');
+    await waitFor(() =>
+      expect((cityInput as HTMLInputElement).placeholder).toBe('Buscar ciudad'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    const sendButton = () =>
+      screen.getByRole('button', {
+        name: 'Enviar por WhatsApp',
+      }) as HTMLButtonElement;
+    expect(sendButton().disabled).toBe(false);
+
+    fireEvent.change(cityInput, { target: { value: 'Bogotá' } });
+    expect(sendButton().disabled).toBe(true);
+
+    fireEvent.change(cityInput, { target: { value: '' } });
+    expect(sendButton().disabled).toBe(false);
   });
 
   it('mantiene «Comprobar estado» visible y bloquea otros envíos mientras no se verifica', async () => {
@@ -733,12 +772,25 @@ describe('MarketingPage', () => {
     expect(
       await screen.findByText(/No pudimos confirmar si la campaña se envió/),
     ).toBeTruthy();
+
+    // La lista se recarga con éxito sin pasar por reconcileSend: el bloqueo
+    // por envío incierto debe seguir activo aunque la consulta ya no falle.
+    api.fetchMarketingCampaigns.mockResolvedValue([draftCampaign, secondDraft]);
+    await act(async () => {
+      await activeQueryClient.refetchQueries({ queryKey: marketingKeys.list() });
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Título') as HTMLInputElement).disabled,
+      ).toBe(false),
+    );
     expect(
       screen.getByRole('button', { name: 'Comprobar estado' }),
     ).toBeTruthy();
     const sendButtons = screen.getAllByRole('button', {
       name: 'Enviar por WhatsApp',
     }) as HTMLButtonElement[];
+    expect(sendButtons).toHaveLength(2);
     expect(sendButtons.every((button) => button.disabled)).toBe(true);
 
     fireEvent.click(sendButtons[1]);
@@ -752,7 +804,7 @@ describe('MarketingPage', () => {
   it('conserva el bloqueo si la campaña no aparece en la lista al verificar', async () => {
     api.fetchMarketingCampaigns
       .mockResolvedValueOnce([draftCampaign, sentCampaign])
-      .mockResolvedValueOnce([sentCampaign])
+      .mockResolvedValueOnce([secondDraft])
       .mockResolvedValueOnce([draftCampaign, sentCampaign]);
     api.sendMarketingCampaign.mockRejectedValueOnce(
       new ApiError(504, {
@@ -777,6 +829,13 @@ describe('MarketingPage', () => {
       screen.getByRole('button', { name: 'Comprobar estado' }),
     ).toBeTruthy();
     expect(screen.queryByText('Enviada a 2 de 2 clientes.')).toBeNull();
+    await screen.findByText('Segundo borrador');
+    const blockedSend = screen.getByRole('button', {
+      name: 'Enviar por WhatsApp',
+    }) as HTMLButtonElement;
+    expect(blockedSend.disabled).toBe(true);
+    fireEvent.click(blockedSend);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Comprobar estado' }),
