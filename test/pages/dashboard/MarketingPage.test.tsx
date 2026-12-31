@@ -333,6 +333,9 @@ describe('MarketingPage', () => {
     expect((screen.getByLabelText('Título') as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText('Mensaje') as HTMLTextAreaElement).disabled).toBe(true);
     expect((screen.getByLabelText('Subir banner') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Ciudad (opcional)') as HTMLInputElement).disabled).toBe(
+      true,
+    );
     expect(
       (screen.getByRole('button', { name: 'Crear campaña' }) as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -529,6 +532,24 @@ describe('MarketingPage', () => {
           .disabled,
       ).toBe(true),
     );
+
+    api.fetchMarketingCampaigns.mockResolvedValue([
+      {
+        ...draftCampaign,
+        status: 'sent',
+        recipients: 2,
+        sent: 2,
+        sentAt: '2026-12-31T12:00:00.000Z',
+      },
+      sentCampaign,
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Comprobar estado' }));
+
+    expect(await screen.findByText('Enviada a 2 de 2 clientes.')).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Comprobar estado' })).toBeNull(),
+    );
+    expect(screen.queryByRole('button', { name: 'Enviar por WhatsApp' })).toBeNull();
   });
 
   it('muestra el error y permite reintentar si el refresco confirma el borrador', async () => {
@@ -585,5 +606,108 @@ describe('MarketingPage', () => {
     expect(
       within(secondDialog).queryByText('La plantilla aún no está aprobada.'),
     ).toBeNull();
+  });
+
+  it('no guarda si hay una ciudad escrita sin seleccionar y permite vaciar el campo', async () => {
+    await renderReady();
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'Nueva temporada' },
+    });
+    fireEvent.change(screen.getByLabelText('Mensaje'), {
+      target: { value: 'Reserva tu cancha con descuento esta semana.' },
+    });
+    fireEvent.change(screen.getByLabelText('Subir banner'), {
+      target: { files: [bannerFile()] },
+    });
+    const cityInput = screen.getByLabelText('Ciudad (opcional)');
+    await waitFor(() =>
+      expect((cityInput as HTMLInputElement).placeholder).toBe('Buscar ciudad'),
+    );
+
+    fireEvent.change(cityInput, { target: { value: 'Bogotá' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear campaña' }));
+
+    const errors = await screen.findAllByText(
+      'Selecciona una ciudad de la lista o deja el campo vacío.',
+    );
+    expect(errors.length).toBeGreaterThan(0);
+    expect(api.createMarketingCampaign).not.toHaveBeenCalled();
+
+    fireEvent.change(cityInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear campaña' }));
+
+    await waitFor(() => expect(api.createMarketingCampaign).toHaveBeenCalledTimes(1));
+    expect(api.createMarketingCampaign.mock.calls[0][0].audience).toEqual({
+      cityCode: null,
+      minAge: null,
+      maxAge: null,
+    });
+  });
+
+  it('limpia la búsqueda de ciudad al cambiar de campaña', async () => {
+    await renderReady();
+    await screen.findByText('Torneo de fin de semana');
+    const cityInput = screen.getByLabelText('Ciudad (opcional)');
+    await waitFor(() =>
+      expect((cityInput as HTMLInputElement).placeholder).toBe('Buscar ciudad'),
+    );
+    fireEvent.change(cityInput, { target: { value: 'Bogotá' } });
+    expect((cityInput as HTMLInputElement).value).toBe('Bogotá');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+
+    expect((cityInput as HTMLInputElement).value).toBe('');
+  });
+
+  it('trata 18.0 como la misma edad guardada 18 al detectar cambios', async () => {
+    const withAge = {
+      ...draftCampaign,
+      audience: { cityCode: null, cityName: null, minAge: 18, maxAge: 30 },
+    };
+    api.fetchMarketingCampaigns.mockResolvedValue([withAge, sentCampaign]);
+    await renderReady();
+    await screen.findByText('Torneo de fin de semana');
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    const sendButton = () =>
+      screen.getByRole('button', { name: 'Enviar por WhatsApp' }) as HTMLButtonElement;
+
+    fireEvent.change(screen.getByLabelText('Edad mínima (opcional)'), {
+      target: { value: '18.0' },
+    });
+    expect(sendButton().disabled).toBe(false);
+
+    fireEvent.change(screen.getByLabelText('Edad mínima (opcional)'), {
+      target: { value: '18.5' },
+    });
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it('muestra la audiencia guardada en la confirmación del envío', async () => {
+    api.fetchMarketingCampaigns.mockResolvedValue([
+      {
+        ...draftCampaign,
+        audience: { cityCode: '11001', cityName: 'Bogotá', minAge: 18, maxAge: 30 },
+      },
+      sentCampaign,
+    ]);
+    await renderReady();
+    await screen.findByText('Torneo de fin de semana');
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar por WhatsApp' }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(/Audiencia: Bogotá · 18 a 30 años/)).toBeTruthy();
+  });
+
+  it('limpia el input de archivo para volver a elegir el mismo banner', async () => {
+    await renderReady();
+    const input = screen.getByLabelText('Subir banner') as HTMLInputElement;
+    const file = bannerFile();
+
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe('');
+
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
   });
 });

@@ -77,10 +77,14 @@ function parseAgeInput(value: string): number | null {
 
 function validateAudience(
   cityCode: string,
+  citySearchText: string,
   minAgeText: string,
   maxAgeText: string,
   cities: readonly ResidenceCity[] | undefined,
 ): string | null {
+  if (!cityCode && citySearchText.trim()) {
+    return 'Selecciona una ciudad de la lista o deja el campo vacío.';
+  }
   if (cityCode && cities && !cities.some((city) => city.code === cityCode)) {
     return 'Selecciona la ciudad de la lista.';
   }
@@ -128,6 +132,18 @@ function ageInputValue(age: number | null): string {
   return age === null ? '' : String(age);
 }
 
+/**
+ * Compara una edad escrita con la guardada usando la misma normalización del
+ * guardado (`18.0` y `18` son la misma edad). Un texto inválido sigue contando
+ * como cambio pendiente.
+ */
+function ageInputDiffers(text: string, saved: number | null): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return saved !== null;
+  const parsed = parseAgeInput(trimmed);
+  return parsed === null || parsed !== saved;
+}
+
 /** Compara el formulario con la campaña guardada para detectar cambios sin guardar. */
 function hasUnsavedChanges(
   campaign: MarketingCampaign,
@@ -147,8 +163,8 @@ function hasUnsavedChanges(
     form.bannerFile !== null ||
     form.bannerUrl !== campaign.bannerUrl ||
     form.cityCode !== (campaign.audience.cityCode ?? '') ||
-    form.minAge.trim() !== ageInputValue(campaign.audience.minAge) ||
-    form.maxAge.trim() !== ageInputValue(campaign.audience.maxAge)
+    ageInputDiffers(form.minAge, campaign.audience.minAge) ||
+    ageInputDiffers(form.maxAge, campaign.audience.maxAge)
   );
 }
 
@@ -181,6 +197,7 @@ export function MarketingPage() {
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreview, setBannerPreview] = useState<string | null>(null);
   const [cityCode, setCityCode] = useState('');
+  const [citySearch, setCitySearch] = useState('');
   const [minAge, setMinAge] = useState('');
   const [maxAge, setMaxAge] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -189,6 +206,7 @@ export function MarketingPage() {
   const [sendNote, setSendNote] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<MarketingCampaign | null>(null);
   const [unknownSendId, setUnknownSendId] = useState<string | null>(null);
+  const [checkingSend, setCheckingSend] = useState(false);
 
   const campaigns = useQuery({
     queryKey: marketingKeys.list(),
@@ -205,7 +223,13 @@ export function MarketingPage() {
     retry: false,
   });
 
-  const audienceProblem = validateAudience(cityCode, minAge, maxAge, cities.data);
+  const audienceProblem = validateAudience(
+    cityCode,
+    citySearch,
+    minAge,
+    maxAge,
+    cities.data,
+  );
   const audience = useMemo<MarketingAudienceInput>(
     () => ({
       cityCode: cityCode || null,
@@ -279,6 +303,7 @@ export function MarketingPage() {
    */
   async function reconcileSend(campaignId: string, error: unknown) {
     setUnknownSendId(campaignId);
+    setCheckingSend(true);
     setDone(null);
     setSendNote(
       'No pudimos confirmar si la campaña se envió. Consultamos su estado; no la reenvíes hasta verificarlo.',
@@ -292,7 +317,13 @@ export function MarketingPage() {
       const current = latest.find((campaign) => campaign.id === campaignId);
       if (!current || current.status === 'draft') {
         setUnknownSendId(null);
-        setSendNote(error ? apiMessage(error) : 'La campaña sigue en borrador.');
+        setSendNote(
+          error
+            ? apiMessage(error)
+            : current
+              ? 'La campaña sigue en borrador.'
+              : 'La campaña ya no está en la lista.',
+        );
         return;
       }
       setUnknownSendId(null);
@@ -300,6 +331,8 @@ export function MarketingPage() {
       setDone(sendStatusMessage(current));
     } catch {
       // Si no se pudo verificar, el envío queda bloqueado para esa campaña.
+    } finally {
+      setCheckingSend(false);
     }
   }
 
@@ -311,6 +344,7 @@ export function MarketingPage() {
     setBannerFile(null);
     setBannerPreview(null);
     setCityCode('');
+    setCitySearch('');
     setMinAge('');
     setMaxAge('');
     setFormError(null);
@@ -330,6 +364,7 @@ export function MarketingPage() {
     setBannerFile(null);
     setBannerPreview(null);
     setCityCode(campaign.audience.cityCode ?? '');
+    setCitySearch('');
     setMinAge(ageInputValue(campaign.audience.minAge));
     setMaxAge(ageInputValue(campaign.audience.maxAge));
     setFormError(null);
@@ -474,9 +509,19 @@ export function MarketingPage() {
         </p>
       )}
       {sendNote && (
-        <p className="dash-form-error" role="alert">
-          {sendNote}
-        </p>
+        <div className="dash-form-error" role="alert">
+          <p>{sendNote}</p>
+          {unknownSendId && (
+            <button
+              type="button"
+              className="dash-payment-secondary"
+              onClick={() => void reconcileSend(unknownSendId, null)}
+              disabled={checkingSend}
+            >
+              {checkingSend ? 'Comprobando…' : 'Comprobar estado'}
+            </button>
+          )}
+        </div>
       )}
 
       <div className="dash-split">
@@ -528,9 +573,12 @@ export function MarketingPage() {
                 accept={MARKETING_BANNER_ACCEPT}
                 aria-label="Subir banner"
                 disabled={locked}
-                onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                  chooseBanner(event.target.files?.[0] ?? null)
-                }
+                onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                  const file = event.target.files?.[0] ?? null;
+                  // Permite volver a elegir el mismo archivo después de limpiar el formulario.
+                  event.target.value = '';
+                  chooseBanner(file);
+                }}
               />
             </label>
           </div>
@@ -546,6 +594,8 @@ export function MarketingPage() {
               cities={cities.data ?? []}
               value={cityCode}
               onChange={setCityCode}
+              search={citySearch}
+              onSearchChange={setCitySearch}
               onBlur={() => undefined}
               loading={cities.isFetching && !cities.data}
               onRetry={cities.isError ? () => void cities.refetch() : undefined}
@@ -682,7 +732,7 @@ export function MarketingPage() {
         title="Enviar campaña por WhatsApp"
         description={
           pendingSend
-            ? `Se enviará «${pendingSend.title}» con el banner y el mensaje a los clientes registrados con celular. Un envío no se puede repetir.`
+            ? `Se enviará «${pendingSend.title}» con el banner y el mensaje a los clientes registrados con celular. Audiencia: ${audienceLabel(pendingSend.audience)}. Un envío no se puede repetir.`
             : ''
         }
         confirmLabel={send.isPending ? 'Enviando…' : 'Enviar'}
