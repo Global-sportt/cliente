@@ -46,6 +46,7 @@ import { ShiftOverviewPage } from './pages/dashboard/ShiftOverviewPage';
 import { TeamPage } from './pages/dashboard/TeamPage';
 import { MasterEstablishmentsPage } from './pages/dashboard/MasterEstablishmentsPage';
 import { MasterPlansPage } from './pages/dashboard/MasterPlansPage';
+import { MarketingPage } from './pages/dashboard/MarketingPage';
 import { PasswordsPage } from './pages/dashboard/PasswordsPage';
 import { PromocionesPage } from './pages/dashboard/PromocionesPage';
 import { ReportsPage } from './pages/dashboard/ReportsPage';
@@ -200,6 +201,7 @@ export default function App() {
             <Route path={PANEL_ACCESS['/panel/configuracion'].path} element={<PanelGuard section="/panel/configuracion"><SettingsPage /></PanelGuard>} />
             <Route path="/panel/contrasenas" element={<PasswordsPage />} />
             <Route path="/panel/admin/planes" element={<MasterPlansPage />} />
+            <Route path="/panel/admin/marketing" element={<MarketingPage />} />
             <Route
               path="/panel/admin/establecimientos"
               element={<MasterEstablishmentsPage />}

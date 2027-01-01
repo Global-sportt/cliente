@@ -16,27 +16,50 @@ type Props = {
   onRetry?: () => void;
   leading: ReactNode;
   error?: string;
+  /** Texto de la etiqueta; por defecto, la ciudad de residencia del registro. */
+  label?: ReactNode;
+  /** Marca de obligatorio; por defecto sí. */
+  required?: boolean;
+  disabled?: boolean;
+  /** Texto de búsqueda controlado por el padre (opcional). */
+  search?: string;
+  /** Avisa cada cambio del texto de búsqueda. */
+  onSearchChange?: (text: string) => void;
 };
 
 function normalize(text: string) {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }
 
-function label(city: ResidenceCity) {
+function cityLabel(city: ResidenceCity) {
   return city.name + ' · ' + city.department;
 }
 
 export function ResidenceCityField({
-  cities, value, onChange, onBlur, loading, onRetry, error, ...input
+  cities,
+  value,
+  onChange,
+  onBlur,
+  loading,
+  onRetry,
+  error,
+  label,
+  required = true,
+  disabled = false,
+  search: searchText,
+  onSearchChange,
+  ...input
 }: Props) {
   const id = useId();
-  const [search, setSearch] = useState('');
+  const [internalSearch, setInternalSearch] = useState('');
   const [open, setOpen] = useState(false);
   const [above, setAbove] = useState(false);
   const [active, setActive] = useState(-1);
   const [limit, setLimit] = useState(pageSize);
+  const search = searchText ?? internalSearch;
+  const unavailable = disabled || loading || !!onRetry;
   const catalog = useMemo(
-    () => cities.map(city => ({ ...city, search: normalize(label(city)) })),
+    () => cities.map(city => ({ ...city, search: normalize(cityLabel(city)) })),
     [cities],
   );
   const selected = cities.find(city => city.code === value);
@@ -45,13 +68,19 @@ export function ResidenceCityField({
     () => term ? catalog.filter(city => city.search.includes(term)) : catalog,
     [catalog, term],
   );
-  const activeId = open && options[active] ? id + '-' + options[active].code : undefined;
+  const activeId = open && !unavailable && options[active] ? id + '-' + options[active].code : undefined;
+
+  function updateSearch(text: string) {
+    if (searchText === undefined) setInternalSearch(text);
+    onSearchChange?.(text);
+  }
 
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeId]);
 
   function show(input: HTMLInputElement) {
+    if (unavailable) return;
     const { top, bottom } = input.getBoundingClientRect();
     const below = window.innerHeight - bottom;
     setAbove(below < 240 && top > below);
@@ -65,12 +94,14 @@ export function ResidenceCityField({
   }
 
   function select(city: ResidenceCity) {
+    if (unavailable) return;
     onChange(city.code);
-    setSearch('');
+    updateSearch('');
     close();
   }
 
   function handleKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (unavailable) return;
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') close();
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -91,11 +122,11 @@ export function ResidenceCityField({
     <div className="residence-city">
       <Field
         {...input}
-        label={<>Ciudad de residencia{requiredMark()}</>}
+        label={label ?? <>Ciudad de residencia{requiredMark()}</>}
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
+        aria-expanded={open && !unavailable}
+        aria-controls={open && !unavailable ? id : undefined}
         aria-activedescendant={activeId}
         autoComplete="off"
         placeholder={loading ? 'Cargando ciudades…' : 'Buscar ciudad'}
@@ -104,30 +135,32 @@ export function ResidenceCityField({
             <path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="1.8" fill="none" />
           </svg>
         }
-        required
-        disabled={loading || !!onRetry}
+        required={required}
+        disabled={unavailable}
         error={onRetry ? 'No se pudo cargar la lista de ciudades.' : error}
-        value={selected ? label(selected) : search}
+        value={selected ? cityLabel(selected) : search}
         onFocus={event => {
+          if (unavailable) return;
           event.target.select();
           show(event.currentTarget);
         }}
         onClick={event => {
+          if (unavailable) return;
           if (selected) event.currentTarget.select();
           show(event.currentTarget);
         }}
         onBlur={() => { close(); onBlur(); }}
         onChange={event => {
           onChange('');
-          setSearch(event.target.value);
+          updateSearch(event.target.value);
           if (!open) show(event.currentTarget);
           setActive(-1);
           setLimit(pageSize);
         }}
         onKeyDown={handleKey}
       />
-      {onRetry && <button type="button" onClick={onRetry} disabled={loading}>Reintentar</button>}
-      {open && (
+      {onRetry && !disabled && <button type="button" onClick={onRetry} disabled={loading}>Reintentar</button>}
+      {open && !unavailable && (
         <div className={above ? 'residence-options residence-options-above' : 'residence-options'}>
           <ul
             key={term}
@@ -146,7 +179,7 @@ export function ResidenceCityField({
                 id={id + '-' + city.code}
                 role="option"
                 aria-selected={city.code === value}
-                aria-label={label(city)}
+                aria-label={cityLabel(city)}
                 aria-posinset={index + 1}
                 aria-setsize={options.length}
                 className={index === active ? 'active' : undefined}

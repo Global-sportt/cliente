@@ -12974,3 +12974,68 @@ a.odash-action:hover {
   overflow-wrap: anywhere;
 }
 
+
+/* Marketing del Maestro: campanas publicitarias por WhatsApp. */
+.marketing-campaign {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.marketing-campaign-banner {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.marketing-campaign-body {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+}
+
+.marketing-campaign-body p {
+  margin: 0;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.marketing-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+
+.marketing-audience {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.marketing-audience legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+
+.marketing-audience > p {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.marketing-age-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+

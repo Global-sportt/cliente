@@ -253,6 +253,9 @@ describe('DashboardLayout', () => {
     expect(screen.getByRole('link', { name: /^Planes$/ }).getAttribute('href')).toBe(
       '/panel/admin/planes',
     );
+    expect(screen.getByRole('link', { name: /^Marketing$/ }).getAttribute('href')).toBe(
+      '/panel/admin/marketing',
+    );
   });
 
   it('saluda al equipo con el nombre del usuario', () => {

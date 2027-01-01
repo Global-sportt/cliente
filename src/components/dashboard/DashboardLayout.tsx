@@ -12,6 +12,7 @@ import {
   KeyRound,
   LayoutGrid,
   LogOut,
+  Megaphone,
   Menu,
   MessageSquare,
   Newspaper,
@@ -206,6 +207,14 @@ export function DashboardLayout() {
                 Planes
               </NavLink>
               <NavLink
+                to="/panel/admin/marketing"
+                className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
+                onClick={() => setNavOpen(false)}
+              >
+                <NavIcon name="marketing" />
+                Marketing
+              </NavLink>
+              <NavLink
                 to="/panel/contrasenas"
                 className={({ isActive }) => (isActive ? 'dash-link is-active' : 'dash-link')}
                 onClick={() => setNavOpen(false)}
@@ -311,6 +320,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   wallet: Wallet,
   chart: BarChart3,
   plan: CreditCard,
+  marketing: Megaphone,
   settings: Settings,
   key: KeyRound,
   chat: MessageSquare,

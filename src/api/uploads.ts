@@ -26,6 +26,16 @@ export const SPACE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 
 export const SPACE_IMAGE_ACCEPT = SPACE_IMAGE_TYPES.join(',');
 
+/**
+ * Banner de Marketing: la API solo admite JPEG o PNG (WebP queda fuera) y
+ * hasta 5 000 000 bytes (límite de imagen de WhatsApp). Se valida aquí para no
+ * gastar la firma en un archivo que el servidor va a rechazar.
+ */
+export const MARKETING_BANNER_TYPES = ['image/jpeg', 'image/png'] as const;
+export type MarketingBannerType = (typeof MARKETING_BANNER_TYPES)[number];
+export const MARKETING_BANNER_MAX_BYTES = 5_000_000;
+export const MARKETING_BANNER_ACCEPT = MARKETING_BANNER_TYPES.join(',');
+
 export interface UploadTicket {
   uploadUrl: string;
   method: 'PUT';
@@ -81,6 +91,27 @@ export function validateImageFile(file: {
   return {
     ok: true,
     contentType: file.type as SpaceImageType,
+    sizeBytes: file.size,
+  };
+}
+
+/** Valida el banner de Marketing antes de pedir la URL firmada. */
+export function validateMarketingBannerFile(file: {
+  type: string;
+  size: number;
+}): ImageValidation {
+  if (!MARKETING_BANNER_TYPES.includes(file.type as MarketingBannerType)) {
+    return { ok: false, error: 'Usa una imagen JPG o PNG.' };
+  }
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return { ok: false, error: 'La imagen está vacía o no se pudo leer.' };
+  }
+  if (file.size > MARKETING_BANNER_MAX_BYTES) {
+    return { ok: false, error: 'La imagen supera 5 MB.' };
+  }
+  return {
+    ok: true,
+    contentType: file.type as MarketingBannerType,
     sizeBytes: file.size,
   };
 }
@@ -222,6 +253,33 @@ export function presignEstablishmentImage(
       data: { kind: 'establishment', ...input },
     },
   );
+}
+
+/** Firma el banner de una campaña de Marketing (`marketing/banners/`): JPEG o PNG. */
+export function presignMarketingBanner(input: {
+  contentType: MarketingBannerType;
+  sizeBytes: number;
+}): Promise<UploadTicket> {
+  return requestForCurrentSession<UploadTicket>('/admin/marketing/uploads/banner', {
+    method: 'POST',
+    data: input,
+  });
+}
+
+/** Firma, sube y devuelve la URL pública del banner de la campaña. */
+export async function uploadMarketingBanner(file: File): Promise<string> {
+  const startedBy = currentSessionScope();
+  const validation = validateMarketingBannerFile(file);
+  if (!validation.ok) throw new Error(validation.error);
+
+  const ticket = await presignMarketingBanner({
+    contentType: validation.contentType as MarketingBannerType,
+    sizeBytes: validation.sizeBytes,
+  });
+  assertSessionScope(startedBy);
+  await uploadToSignedUrl(ticket, file);
+  assertSessionScope(startedBy);
+  return ticket.publicUrl;
 }
 
 /** Firma, sube y devuelve la URL pública del logo o banner de la sede. */
